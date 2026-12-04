@@ -17,6 +17,9 @@ jobs:
           distribution: temurin
           java-version: '23'
           cache: maven
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
       # RigsTest decodes under unicorn.
       - run: python3 -m pip install --quiet unicorn
       # ConsistencyTest reads the sizes of the decoders against a build.

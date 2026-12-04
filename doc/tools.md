@@ -46,6 +46,15 @@ the program over the units before it.
 ParserTest checks the program against a search over every parse of short
 inputs.
 
+## The Go tree
+
+    cd go && go build ./cmd/maat ./cmd/dmaat
+
+`go/cmd/maat` and `go/cmd/dmaat` read the flags of the Java tools and
+write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
+the API. GoParityTest packs and unpacks its inputs under ten sets of flags
+in both trees and compares the files and the outputs.
+
 ## The Java API
 
 `MaatPacker.pack(bytes, options)` returns the file and its figures;
@@ -56,9 +65,9 @@ registers for a rewind; `MaatFormat` reads and writes the header.
 
     bin/suite [maven argument ...]
 
-The Java suite, the rigs in it, and a count of skipped tests that must
-read 0. It requires rmac and Python's unicorn, which RigsTest and
-ConsistencyTest use.
+The Java suite, the rigs in it, the Go tests, and a count of skipped
+tests that must read 0. It requires go, which GoParityTest uses, and rmac
+and Python's unicorn, which RigsTest and ConsistencyTest use.
 
 ## The rigs
 

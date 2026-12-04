@@ -1,0 +1,149 @@
+// Package maat packs and unpacks the MAAT format, byte for byte as the Java
+// tree of this repository does: doc/SPEC.md defines the format, and
+// GoParityTest reads the two trees against each other.
+package maat
+
+import (
+	"encoding/binary"
+	"fmt"
+)
+
+// The header and the limits of the format, as MaatFormat defines them.
+const (
+	Magic        = 0x4D410000 // 'MA', the top half of every signature
+	Version      = 1          // the third byte of the signature
+	HeaderSize   = 20         // the bytes before the stream
+	NoRewind     = -1         // the rewind field of a stream without a rewind
+	MatchMost    = 127        // the longest match, copy or call of one token, in units
+	RunMost      = 64         // the longest literal run at k = 1, and of a repeat
+	WideRunMost  = 255        // the longest literal run at k = 2 or 4, in units
+	NearMost     = 255        // the furthest offset of the one-byte form, in units
+	FarMost      = 32768      // the furthest offset a match reaches, in bytes
+	BackMost     = 32767      // the furthest a copy or a span begins before its token ends
+	SpanMost     = 255        // the most stream bytes one call replays
+	offsetRewind = 8
+)
+
+// Signature is magic, version and k in one long.
+func Signature(unit int) uint32 {
+	return Magic | Version<<8 | uint32(unit)
+}
+
+// IsUnitSize reports whether unit is 1, 2 or 4.
+func IsUnitSize(unit int) bool {
+	return unit == 1 || unit == 2 || unit == 4
+}
+
+// CheckUnit is the reason unit is an error, or an empty string.
+func CheckUnit(unit int) string {
+	if IsUnitSize(unit) {
+		return ""
+	}
+	return fmt.Sprintf("unit size %d is not 1, 2 or 4", unit)
+}
+
+// RunMostAt is the longest literal run of one token at unit size unit.
+func RunMostAt(unit int) int {
+	if unit == 1 {
+		return RunMost
+	}
+	return WideRunMost
+}
+
+// RunHead is the bytes of a literal run before its literals.
+func RunHead(unit int) int {
+	if unit == 1 {
+		return 1
+	}
+	return 2
+}
+
+// ReachMost is the widest reach at unit size unit, in units.
+func ReachMost(unit int) int {
+	return FarMost / unit
+}
+
+// File is a file read back: the unit size, the output size in bytes, the
+// rewind point in bytes or NoRewind, the reach in units, the period and the
+// cap, and the stream.
+type File struct {
+	Unit, Size, Rewind, Reach, Period, Cap int
+	Stream                                 []byte
+}
+
+// Write returns the header and the stream, as a file.
+func Write(f File) []byte {
+	out := make([]byte, HeaderSize+len(f.Stream))
+	binary.BigEndian.PutUint32(out[0:], Signature(f.Unit))
+	binary.BigEndian.PutUint32(out[4:], uint32(f.Size))
+	binary.BigEndian.PutUint32(out[offsetRewind:], uint32(int32(f.Rewind)))
+	binary.BigEndian.PutUint16(out[12:], uint16(f.Reach))
+	binary.BigEndian.PutUint16(out[14:], uint16(f.Period))
+	binary.BigEndian.PutUint16(out[16:], uint16(f.Cap))
+	copy(out[HeaderSize:], f.Stream)
+	return out
+}
+
+// Read reads a file and checks the header, with the reason where the bytes
+// are not a MAAT file of this version.
+func Read(b []byte) (File, error) {
+	if len(b) < HeaderSize {
+		return File{}, fmt.Errorf("too short to be a MAAT file")
+	}
+	signature := binary.BigEndian.Uint32(b)
+	if signature&0xFFFF0000 != Magic {
+		return File{}, fmt.Errorf("not a MAAT file")
+	}
+	if version := int(signature >> 8 & 0xFF); version != Version {
+		return File{}, fmt.Errorf("MAAT format version %d, not %d", version, Version)
+	}
+	unit := int(signature & 0xFF)
+	if problem := CheckUnit(unit); problem != "" {
+		return File{}, fmt.Errorf("%s", problem)
+	}
+	size := int(int32(binary.BigEndian.Uint32(b[4:])))
+	if size <= 0 || size%unit != 0 {
+		return File{}, fmt.Errorf("output size %d is not a whole number of %d-byte units", size, unit)
+	}
+	rewind := int(int32(binary.BigEndian.Uint32(b[offsetRewind:])))
+	if rewind != NoRewind && (rewind < 0 || rewind >= size || rewind%unit != 0) {
+		return File{}, fmt.Errorf("rewind point %d is not a unit of the output", rewind)
+	}
+	reach := int(binary.BigEndian.Uint16(b[12:]))
+	if reach < 1 || reach > ReachMost(unit) {
+		return File{}, fmt.Errorf("reach %d is not 1..%d units", reach, ReachMost(unit))
+	}
+	period := int(binary.BigEndian.Uint16(b[14:]))
+	capped := int(binary.BigEndian.Uint16(b[16:]))
+	if (period == 0) != (capped == 0) {
+		return File{}, fmt.Errorf("a period of %d with a cap of %d", period, capped)
+	}
+	if binary.BigEndian.Uint16(b[18:]) != 0 {
+		return File{}, fmt.Errorf("bytes 18 and 19 of the header are not zero")
+	}
+	stream := append([]byte(nil), b[HeaderSize:]...)
+	return File{unit, size, rewind, reach, period, capped, stream}, nil
+}
+
+// Split returns the input as k-byte units, big-endian, padded with zeros
+// to a whole number of units.
+func Split(data []byte, unit int) []uint32 {
+	count := (len(data) + unit - 1) / unit
+	units := make([]uint32, count)
+	for i := range units {
+		var value uint32
+		for at := i * unit; at < i*unit+unit; at++ {
+			value <<= 8
+			if at < len(data) {
+				value |= uint32(data[at])
+			}
+		}
+		units[i] = value
+	}
+	return units
+}
+
+// PaddedLength is the padded length in bytes: the output of a decoder.
+func PaddedLength(length, unit int) int {
+	return (length + unit - 1) / unit * unit
+}

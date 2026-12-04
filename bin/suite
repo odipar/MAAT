@@ -10,6 +10,11 @@ set -e
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+# GoParityTest builds the Go tools and reads them against the Java tree.
+if ! command -v go >/dev/null 2>&1; then
+    echo "suite: GoParityTest builds the Go tools, and go is not on the path" >&2
+    exit 2
+fi
 # ConsistencyTest and RigsTest assemble the decoders with rmac, which they
 # run from the path, and RigsTest decodes under unicorn, which python3
 # imports.
@@ -42,4 +47,6 @@ if [ "$skipped" != 0 ]; then
 fi
 java=$(echo "$said" | sed -n 's/^Tests run: \([0-9]*\).*/\1/p')
 
-echo "suite: $java tests, 0 skipped"
+# The Go tree's tests, and its format.
+(cd go && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
+echo "suite: $java tests and the Go tree, 0 skipped"

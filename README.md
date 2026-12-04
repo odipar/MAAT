@@ -51,6 +51,7 @@ through a ring in counted calls, as DTX does, and
 | path | contents |
 |---|---|
 | `src/main/java/org/maat` | the packer `maat`, the unpacker `dmaat` and the reference decoder |
+| `go` | the Go module `github.com/odipar/maat/go`: the same packer, decoder and commands, which write the same bytes |
 | `68k` | the three decoders |
 | `68k/test/emu` | the Unicorn rigs that decode every packed file on a 68000 |
 | `doc` | the format, the decoders, the tools, the requirements and the glossary |

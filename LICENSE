@@ -3,17 +3,20 @@ MAAT License
 
 MAAT is an Atari ST compression project: a byte-coded LZ format at a unit
 of 1, 2 or 4 bytes for the plain 68000. It contains the MAAT 68000
-decoders and the Java maat and dmaat tools and reference implementation.
+decoders, the Java maat and dmaat tools and reference implementation,
+and the same tools and implementation in Go.
 It follows the dual licensing structure of ST4
 (https://github.com/odipar/ST4):
 
 1. THE COMPRESSOR - the Java packer and parser (MaatPacker, MaatParser,
-   Matches, MaatStream and Maat) - is available under the BSD 3-Clause
+   Matches, MaatStream and Maat) and the Go packer and parser
+   (go/maat/packer.go, parser.go, stream.go and go/cmd/maat) - is available under the BSD 3-Clause
    License below. In practice this is relevant only if you modify its
    source code and/or incorporate the compressor within your own products;
    if you only run it to compress files, you can ignore these conditions.
 
-2. THE DECOMPRESSORS - the Java MaatDecoder and Dmaat, and the MAAT
+2. THE DECOMPRESSORS - the Java MaatDecoder and Dmaat, the Go decoder
+   (go/maat/decoder.go, format.go and go/cmd/dmaat), and the MAAT
    decoders in 68k/ (MAAT.S, MAAT_wrap.S and MAAT_ring.S) - can be used
    freely within your own programs (for any platform), even for commercial
    releases. The only condition is that you must indicate somehow in your
@@ -24,7 +27,7 @@ Attribution
 
 * The MAAT format and the differences from ST4 and from MinYMiser's
   tokens are Copyright (c) 2026 Robbert van Dalen.
-* The Java tools, the MAAT 68000 decoders and the emulation rigs were
+* The Java and Go tools, the MAAT 68000 decoders and the emulation rigs were
   written by Claude (Anthropic's Claude Code) under the direction of Robbert
   van Dalen. The ring arithmetic of the decoders follows ST4_wrap.S and
   ST4_ring.S of ST4; the style check and the cycle tables are copies of
