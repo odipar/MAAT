@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Maat/Maat.csproj" />
+    <Project Path="src/Maat.Cli/Maat.Cli.csproj" />
+    <Project Path="src/Dmaat.Cli/Dmaat.Cli.csproj" />
+  </Folder>
+</Solution>

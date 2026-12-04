@@ -11,3 +11,7 @@ target/
 
 ### The rigs under 68k/test/emu ###
 __pycache__/
+
+### The C# tree ###
+csharp/**/bin/
+csharp/**/obj/

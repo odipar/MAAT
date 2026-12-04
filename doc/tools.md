@@ -55,6 +55,17 @@ write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
 the API. GoParityTest packs and unpacks its inputs under ten sets of flags
 in both trees and compares the files and the outputs.
 
+## The C# tree
+
+    cd csharp && dotnet build Maat.slnx -c Release
+
+`csharp/src/Maat.Cli` builds `maat` and `csharp/src/Dmaat.Cli` builds
+`dmaat`, with the flags of the Java tools and the same bytes;
+`MaatPacker.Pack`, `MaatDecoder.Decode` and `MaatFormat.Read` in
+`csharp/src/Maat` are the API. CSharpParityTest packs and unpacks the
+inputs of GoParityTest under its ten sets of flags in both trees and
+compares the files and the outputs.
+
 ## The Java API
 
 `MaatPacker.pack(bytes, options)` returns the file and its figures;
@@ -66,8 +77,9 @@ registers for a rewind; `MaatFormat` reads and writes the header.
     bin/suite [maven argument ...]
 
 The Java suite, the rigs in it, the Go tests, and a count of skipped
-tests that must read 0. It requires go, which GoParityTest uses, and rmac
-and Python's unicorn, which RigsTest and ConsistencyTest use.
+tests that must read 0. It requires go and dotnet, which GoParityTest and
+CSharpParityTest use, and rmac and Python's unicorn, which RigsTest and
+ConsistencyTest use.
 
 ## The rigs
 

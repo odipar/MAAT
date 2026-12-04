@@ -63,7 +63,8 @@ R4.1. The Java tree is the reference. The Go tree, the module
 `github.com/odipar/maat/go`, packs and unpacks every input to the same
 bytes. GoParityTest, and the Go tests in `go/maat`.
 
-R4.2. A C# tree that writes the same bytes is left to a later version.
+R4.2. The C# tree under `csharp` packs and unpacks every input to the
+same bytes. CSharpParityTest.
 
 ## R5. Releases
 

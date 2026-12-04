@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>dmaat</AssemblyName>
+    <RootNamespace>Maat.CommandLine</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Maat/Maat.csproj" />
+  </ItemGroup>
+</Project>

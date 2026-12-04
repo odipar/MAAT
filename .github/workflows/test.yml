@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       # RigsTest decodes under unicorn.
       - run: python3 -m pip install --quiet unicorn
       # ConsistencyTest reads the sizes of the decoders against a build.

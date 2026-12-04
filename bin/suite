@@ -15,6 +15,11 @@ if ! command -v go >/dev/null 2>&1; then
     echo "suite: GoParityTest builds the Go tools, and go is not on the path" >&2
     exit 2
 fi
+# CSharpParityTest builds the C# tools and reads them against the Java tree.
+if ! command -v dotnet >/dev/null 2>&1; then
+    echo "suite: CSharpParityTest builds the C# tools, and dotnet is not on the path" >&2
+    exit 2
+fi
 # ConsistencyTest and RigsTest assemble the decoders with rmac, which they
 # run from the path, and RigsTest decodes under unicorn, which python3
 # imports.
@@ -49,4 +54,4 @@ java=$(echo "$said" | sed -n 's/^Tests run: \([0-9]*\).*/\1/p')
 
 # The Go tree's tests, and its format.
 (cd go && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
-echo "suite: $java tests and the Go tree, 0 skipped"
+echo "suite: $java tests, the Go tree and the C# tree, 0 skipped"
