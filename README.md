@@ -57,6 +57,7 @@ through a ring in counted calls, as DTX does, and
 | `68k/test/emu` | the Unicorn rigs that decode every packed file on a 68000 |
 | `doc` | the format, the decoders, the tools, the requirements and the glossary |
 | `bin` | the tools and `bin/suite` |
+| `release` | the scripts that build a release ([doc/RELEASES.md](doc/RELEASES.md)) |
 
 ## Lineage
 

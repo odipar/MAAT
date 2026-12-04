@@ -1,0 +1,52 @@
+# The releases
+
+What a release contains is defined here, and each one published is listed
+below it.
+
+## What a release contains
+
+`release/publish.sh` writes `dist/release` ([tools.md](tools.md)), and
+`release/manifest.sh` the manifest in it:
+
+- one zip a platform, over six: `win-x64`, `win-arm64`, `osx-x64`,
+  `osx-arm64`, `linux-x64` and `linux-arm64`. A zip has `maat` and `dmaat`
+  in it as executables, with no runtime to install beside them
+- `MANIFEST.txt`: every zip's size and sha256, what is in it, and the
+  source commit the release was built from
+
+The version names every zip. It is read out of `pom.xml`, or named as the
+script's one argument.
+
+The six are built from `go/`, since `go build` cross-compiles to any target
+from any host: a release build runs the Go tree alone. The three trees
+write the same bytes ([requirements.md](requirements.md), R4), so a release
+is built from one of them. Before the release directory is written, the
+pair built for the host runs from outside the repository with an empty
+environment, a file in and the same bytes back.
+
+## The tags
+
+A release is tagged `go/vX.Y.Z`, which also versions the Go module
+`github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
+a tag with the directory in front of it. The number is the tools', not the
+format's: the format is 1 ([SPEC.md](SPEC.md)), and a module is versioned
+from v0.
+
+## Published
+
+### go/v0.1.1, 2026-12-04
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.1.1>, built from the
+commit tagged `go/v0.1.1`. The first release with executables.
+
+- **The C# tree.** `csharp/` packs and unpacks every input to the bytes of
+  the Java tree, and CSharpParityTest compares the two under the flags of
+  GoParityTest (R4.2).
+- **Packing is as it was.** The Java tree, the Go tree and the 68000
+  decoders are those of `go/v0.1.0`, so a file packed by either release is
+  the same.
+
+### go/v0.1.0, 2026-12-04
+
+The Go module, tagged without executables: the packer, the decoder and
+the two commands of the Java tree in Go (R4.1).

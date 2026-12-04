@@ -72,6 +72,16 @@ compares the files and the outputs.
 `MaatDecoder` decodes a refill at a time and saves and restores its
 registers for a rewind; `MaatFormat` reads and writes the header.
 
+## release/publish.sh
+
+    release/publish.sh [version]
+
+Builds `maat` and `dmaat` from the Go tree for six platforms, one zip a
+platform in `dist/release`, and `MANIFEST.txt` beside them with
+`release/manifest.sh`. `TARGETS` names fewer platforms and `OUT` another
+directory. [RELEASES.md](RELEASES.md) defines a release and lists each one
+published.
+
 ## bin/suite
 
     bin/suite [maven argument ...]

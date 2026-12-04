@@ -69,3 +69,6 @@ same bytes. CSharpParityTest.
 ## R5. Releases
 
 `bin/suite` runs every test and reads the count of skipped tests as 0.
+A release is the tools of the Go tree for six platforms (RELEASES.md), and
+the newest release RELEASES.md lists is the version of `pom.xml`.
+ConsistencyTest.

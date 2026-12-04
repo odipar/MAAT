@@ -15,3 +15,6 @@ __pycache__/
 ### The C# tree ###
 csharp/**/bin/
 csharp/**/obj/
+
+### Releases ###
+dist/
