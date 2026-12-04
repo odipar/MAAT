@@ -1,0 +1,27 @@
+package org.maat;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * The rigs under 68k/test/emu, each a process: every file the packer writes
+ * decoded by the three 68000 decoders under Unicorn. bin/suite requires
+ * python3 with unicorn and rmac, so these do not skip there.
+ */
+final class RigsTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"m68k_cycles.py", "test_maat_wrap.py", "test_maat_ring.py",
+        "test_maat_loops.py"})
+    void theRigPasses(String rig) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("python3", rig)
+                .directory(Path.of("68k/test/emu").toFile())
+                .redirectErrorStream(true).start();
+        String said = new String(process.getInputStream().readAllBytes());
+        assertEquals(0, process.waitFor(), said);
+    }
+}

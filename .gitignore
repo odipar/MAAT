@@ -1,0 +1,13 @@
+### Editors, and what the desktop leaves ###
+.idea
+*.iml
+.vscode/
+.DS_Store
+.claude/worktrees/
+
+### The Java tree ###
+target/
+*.class
+
+### The rigs under 68k/test/emu ###
+__pycache__/

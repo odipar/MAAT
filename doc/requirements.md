@@ -1,0 +1,67 @@
+# Requirements
+
+The requirements of this repository, each with the test that checks it.
+
+## R0. The house style
+
+Every document, code comment and string reads against AGENTS.md and the
+constructs STRUCK.md lists. HouseStyleTest.
+
+## R1. The format
+
+R1.1. SPEC.md defines every byte of a file and every step of a decoder,
+without naming a program or a source file.
+
+R1.2. A token is a whole number of bytes, and at k = 2 and k = 4 an even
+number, so a decoder reads every token and every literal at the width of
+its unit.
+
+R1.3. A decoder reads the next token only where units are still to write,
+so a refill of a period reads the tokens that begin in it.
+
+## R2. The packer
+
+R2.1. The parse without copies and calls is the fewest bytes of literal
+runs, repeats and matches under the cap. ParserTest, against a search over
+every parse of short inputs.
+
+R2.2. Copies and calls are written only where they cost less than the
+program's path, so a stream with them is at most the stream without.
+RoundTripTest.
+
+R2.3. Every file is read back by the reference decoder before the packer
+returns it: three passes where it loops, and the cap a period at a time on
+the first pass. RoundTripTest.
+
+R2.4. A loop of at most M units ends in the loop token, and a longer one is
+a rewind whose loop section reaches back to R at the furthest.
+RoundTripTest, test_maat_loops.py.
+
+## R3. The decoders
+
+R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and
+4, decode every stream the packer writes, byte for byte. The rigs under
+68k/test/emu, through RigsTest.
+
+R3.2. The state is the eight registers a DTX reader moves, `d0-d2/a0-a2/
+a4-a5`, and a rewind restores them all but `a1`; only `d3`, `d4`, `d5` and
+`a3` are clobbered. The rigs check that `d6`, `d7` and `a6` survive every
+call.
+
+R3.3. A word or a long is read and written at an even address. The rigs
+fail a call that does otherwise.
+
+R3.4. A call of MAAT_wrap.S of one period reads at most the cap of tokens
+on the first pass, and twice the cap on a pass replayed by rewind.
+test_maat_wrap.py, test_maat_loops.py.
+
+R3.5. decoders.md records the size of every build. ConsistencyTest.
+
+## R4. The trees
+
+The Java tree is the reference. A Go and a C# tree that write the same
+bytes are left to a later version, as DTX reads them from its three trees.
+
+## R5. Releases
+
+`bin/suite` runs every test and reads the count of skipped tests as 0.

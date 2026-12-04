@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""The loops of MAAT under the three decoders: the loop token, and the
+rewind, where a caller saves the registers but a1 at the rewind point and
+restores them at O, every pass.
+
+Every input is packed with a loop point at a third of it, which a ring of
+256 bytes replays by rewind where the loop is longer than the reach, and
+with a loop point half the reach before its end, which the loop token
+plays. Each file is decoded for three passes and compared with the input
+and two repeats of its loop section:
+
+- MAAT_wrap.S in calls of one period, the call that a mark falls inside
+  split there, as a DTX reader splits a refill, with the cap of three
+  tokens a period on the first pass and six on every pass after;
+- MAAT_ring.S in calls of seeded random budgets, cut at the marks;
+- MAAT.S into one buffer, in calls cut at the marks.
+
+    python3 68k/test/emu/test_maat_loops.py
+"""
+
+import random
+import sys
+
+import maat68k as m
+
+PERIOD = 16
+CAP = 3
+SAVED = [m.D[0], m.D[1], m.D[2], m.A[0], m.A[2], m.A[4], m.A[5]]
+
+
+def marks(size, rewind, loop, passes):
+    """The units a call is cut at, and what the caller does there."""
+    if rewind is None:
+        return []
+    out = [(rewind, "save")]
+    for p in range(1, passes):
+        out.append((size + (p - 1) * loop, "restore"))
+    return out
+
+
+def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None):
+    """The output of `passes` passes, in calls of the sizes `budgets` returns
+    for the units done,
+    cut at the marks; and the most tokens a call of one period read."""
+    total = size + (passes - 1) * loop
+    cut = marks(size, rewind, loop, passes)
+    saved = None
+    out = bytearray()
+    done = 0
+    most = []
+    while done < total:
+        budget = min(budgets(done), total - done)
+        while cut and cut[0][0] == done:
+            what = cut.pop(0)[1]
+            if what == "save":
+                saved = [machine.get(r) for r in SAVED]
+            else:
+                for r, v in zip(SAVED, saved):
+                    machine.set(r, v)
+        if cut:
+            budget = min(budget, cut[0][0] - done)
+        start = machine.get(m.A[1])
+        if ring and start == m.RING + ring:
+            start = m.RING
+        machine.reads = 0
+        machine.call(name, d3=budget)
+        end = machine.get(m.A[1])
+        out += machine.read(start, end - start)
+        done += (end - start) // unit
+        most.append((done, machine.reads))
+        if ring and name == "MAAT_resume" and machine.labels.get("maat_short") is None \
+                and end == m.RING + ring:
+            machine.set(m.A[1], m.RING)
+    return bytes(out), most
+
+
+def periods(most, size, period):
+    """The most tokens read in a period that lies in the first pass, and in
+    any other: the period where a pass ends has units of two passes."""
+    count = {}
+    for done, reads in most:
+        key = (done - 1) // period
+        count[key] = count.get(key, 0) + reads
+    whole = size // period
+    return (max((v for k, v in count.items() if k < whole), default=0),
+            max((v for k, v in count.items() if k >= whole), default=0))
+
+
+def expected_output(data, unit, rewind_units, loop, passes):
+    base = m.padded(data, unit)
+    body = base[len(base) - loop * unit:]
+    return base + body * (passes - 1)
+
+
+def main():
+    rnd = random.Random(3)
+    count = 0
+    ring = 256
+    for name, data in m.inputs():
+        for unit in (1, 2, 4):
+            n = (len(data) + unit - 1) // unit
+            reach = ring // unit
+            points = {n // 3}
+            if n > reach:
+                points.add(n - reach // 2)
+            for point in sorted(points):
+                if point >= n:
+                    continue
+                file = m.pack(data, "-k%d" % unit, "-m%d" % reach, "-p%d" % PERIOD,
+                              "-t%d" % CAP, "-r%d" % point)
+                _, size, rewind, _, _, _ = m.header(file)
+                size //= unit
+                rewind_units = None if rewind is None else rewind // unit
+                loop = n - point
+                want = expected_output(data, unit, rewind_units, loop, 3)
+
+                code, labels = m.assemble("MAAT_wrap.S", unit)
+                machine = m.Machine(code, labels, file[20:])
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring)
+                got, most = drive(machine, "MAAT_resume", unit, size, rewind_units, loop,
+                                  3, lambda done: PERIOD - done % PERIOD, ring)
+                assert got == want, "%s k=%d -r%d: MAAT_wrap.S differs" % (name, unit, point)
+                first, later = periods(most, size, PERIOD)
+                assert first <= CAP and later <= 2 * CAP, \
+                    "%s k=%d -r%d: %d and %d tokens a period" % (name, unit, point, first, later)
+
+                code, labels = m.assemble("MAAT_ring.S", unit)
+                machine = m.Machine(code, labels, file[20:])
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring)
+                got, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop, 3,
+                               lambda done: rnd.randrange(1, 2 * reach), ring)
+                assert got == want, "%s k=%d -r%d: MAAT_ring.S differs" % (name, unit, point)
+
+                code, labels = m.assemble("MAAT.S", unit)
+                machine = m.Machine(code, labels, file[20:])
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING)
+                got, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop, 3,
+                               lambda done: rnd.randrange(1, 300))
+                assert got == want, "%s k=%d -r%d: MAAT.S differs" % (name, unit, point)
+                count += 1
+                print("  %-8s k=%d -r%-5d %s" % (name, unit, point,
+                                                  "by rewind" if rewind is not None
+                                                  else "by the loop token"))
+    print("test_maat_loops: %d files, three passes under three decoders" % count)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

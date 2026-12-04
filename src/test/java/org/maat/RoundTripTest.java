@@ -1,0 +1,154 @@
+package org.maat;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The packer against the reference decoder, at every unit, reach, cap and
+ * loop the inputs here cover. The packer reads every file back before it
+ * returns it, so a pack that returns is a round trip; these tests check the
+ * figures around it and the file against MaatFormat.read.
+ */
+final class RoundTripTest {
+
+    static List<byte[]> inputs() {
+        Random random = new Random(11);
+        List<byte[]> out = new ArrayList<>();
+        out.add(new byte[] {42});
+        out.add(new byte[] {1, 2, 3, 4, 5, 6, 7});
+        byte[] flat = new byte[700];
+        Arrays.fill(flat, (byte) 0x33);
+        out.add(flat);
+        byte[] noise = new byte[900];
+        random.nextBytes(noise);
+        out.add(noise);
+        byte[] column = new byte[2500];
+        for (int i = 0; i < column.length; i++) {
+            column[i] = (byte) (new int[] {0, 7, 7, 12, 3}[(i / 11) % 5] + (i / 300) % 4);
+        }
+        out.add(column);
+        byte[] far = new byte[6000];
+        random.nextBytes(far);
+        for (int i = 2100; i < far.length; i++) {
+            if (random.nextInt(10) < 8) {
+                far[i] = far[i - (i / 37 % 2 == 0 ? 300 : 2000)];
+            }
+        }
+        out.add(far);
+        return out;
+    }
+
+    @Test
+    void everyInputReadsBackAtEveryUnitReachAndCap() {
+        for (byte[] input : inputs()) {
+            for (int unit : new int[] {1, 2, 4}) {
+                for (int reach : new int[] {16, 64, 1024, MaatFormat.reachMost(unit)}) {
+                    for (int cap : new int[] {0, 2, 3, 5}) {
+                        MaatPacker.Options options = MaatPacker.Options.of(unit)
+                                .withReach(reach).withCap(cap == 0 ? 0 : 16, cap);
+                        MaatPacker.Result result = MaatPacker.pack(input, options);
+                        MaatFormat.File file = MaatFormat.read(result.file());
+                        assertEquals(Units.paddedLength(input.length, unit), file.size());
+                        assertArrayEquals(Arrays.copyOf(input, file.size()),
+                                MaatDecoder.decode(file, 1));
+                        assertTrue(result.mostReads() <= cap);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void copiesAndCallsCostLessThanThePlainParse() {
+        for (byte[] input : inputs()) {
+            for (int unit : new int[] {1, 2, 4}) {
+                MaatPacker.Options options = MaatPacker.Options.of(unit).withReach(64)
+                        .withCap(16, 3);
+                int full = MaatPacker.pack(input, options).stream();
+                int plain = MaatPacker.pack(input, options.plain()).stream();
+                assertTrue(full <= plain, full + " bytes against " + plain);
+            }
+        }
+    }
+
+    @Test
+    void aLoopReadsBackForThreePasses() {
+        for (byte[] input : inputs()) {
+            for (int unit : new int[] {1, 2, 4}) {
+                int units = (input.length + unit - 1) / unit;
+                for (int loop : new int[] {0, units / 2, units - 1}) {
+                    MaatPacker.Options options = MaatPacker.Options.of(unit).withReach(32)
+                            .withCap(8, 2).withLoop(loop);
+                    MaatPacker.Result result = MaatPacker.pack(input, options);
+                    MaatFormat.File file = MaatFormat.read(result.file());
+                    byte[] padded = Arrays.copyOf(input, file.size());
+                    byte[] body = Arrays.copyOfRange(padded, loop * unit, padded.length);
+                    byte[] want = Arrays.copyOf(padded, padded.length + 2 * body.length);
+                    System.arraycopy(body, 0, want, padded.length, body.length);
+                    System.arraycopy(body, 0, want, padded.length + body.length, body.length);
+                    assertArrayEquals(want, MaatDecoder.decode(file, 3));
+                    assertEquals(units - loop <= 32, result.loopUnits() > 0);
+                    assertEquals(units - loop > 32, file.rewind() >= 0);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aCapThatNoParseKeepsIsAnError() {
+        byte[] noise = new byte[300];
+        new Random(5).nextBytes(noise);
+        // 64 literals a token at most, and one token a period of 100
+        assertThrows(IllegalArgumentException.class, () -> MaatPacker.pack(noise,
+                MaatPacker.Options.of(1).withCap(100, 1)));
+    }
+
+    @Test
+    void theHeaderReadsBackAndAWrongOneIsAnError() {
+        MaatFormat.File file = new MaatFormat.File(2, 8, 4, 100, 16, 3, new byte[] {0, 0, 0, 0});
+        byte[] bytes = MaatFormat.write(file);
+        assertEquals(0x4D410102, MaatFormat.longAt(bytes, 0));
+        MaatFormat.File back = MaatFormat.read(bytes);
+        assertEquals(file.unit(), back.unit());
+        assertEquals(file.rewind(), back.rewind());
+        assertEquals(file.reach(), back.reach());
+        assertEquals(file.cap(), back.cap());
+        byte[] wrong = bytes.clone();
+        wrong[2] = 2;
+        assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(wrong));
+        byte[] odd = bytes.clone();
+        odd[7] = 9;
+        assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(odd));
+        assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(new byte[10]));
+    }
+
+    @Test
+    void theReferenceDecoderRejectsABrokenStream() {
+        // each stream breaks one rule of doc/SPEC.md 5
+        byte[][] broken = {
+            {(byte) 0x80, 1, 0, 0},                 // a literal, then the end code cut short
+            {1, (byte) 0xFF, 0, 0, 0, 0},           // a match before the first byte
+            {(byte) 0x80, 1, 1, 0, 0, 0, 0, 0, 0, 0}, // a match with the reserved word 0
+            {0, 0, 0, 1, 0, 0, 0, 0},               // a span of zero with a reserved word
+            {(byte) 0x80, 1, 0, 1, 0, 3, 0, 0, 0, 0}, // a call whose span runs past it
+        };
+        for (byte[] stream : broken) {
+            MaatDecoder decoder = new MaatDecoder(stream, 1, 256);
+            assertThrows(IllegalStateException.class, () -> {
+                decoder.refill(1);
+                decoder.refill(1);
+                decoder.refill(1);
+            });
+        }
+        MaatDecoder wide = new MaatDecoder(new byte[] {(byte) 0x81, 1, 0, 0}, 2, 256);
+        assertThrows(IllegalStateException.class, () -> wide.refill(1));
+    }
+}

@@ -1,0 +1,196 @@
+# MAAT format, version 1
+
+MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
+stream of tokens. Every token is a whole number of bytes, and a decoder
+reads one byte to learn the kind and the length of a token. This document
+defines the file, the tokens, and the decoding of a stream, in terms an
+implementer can check.
+
+## 1. Terms
+
+- **unit**: k bytes, the size of every literal, match and copy. A length
+  or an offset counts units unless this document says bytes.
+- **output**: the units a stream decodes to, O bytes, a multiple of k.
+- **ring**: the memory the output is written through, N bytes, a multiple
+  of k. A match reads the ring.
+- **reach**: M, the furthest a match reaches back, in units. A ring of
+  M·k bytes or more decodes the stream.
+- **token**: one operation of the stream, from its control byte to the
+  first byte of the next token.
+- **period** and **cap**: a reader that refills P units at a time reads at
+  most the cap of tokens a refill (section 6).
+
+## 2. The file
+
+A file is a header of twenty bytes and the stream. Every field is
+big-endian.
+
+| offset | bytes | field |
+|---:|---:|---|
+| 0 | 4 | the signature: `M`, `A`, the version 1, and k |
+| 4 | 4 | O, the output in bytes |
+| 8 | 4 | the rewind point in bytes, or `$FFFFFFFF` where the stream does not rewind |
+| 12 | 2 | M, the reach in units, 1 to 32768/k |
+| 14 | 2 | P, the period in units, or 0 for a stream without a cap |
+| 16 | 2 | the cap, tokens a period, or 0 where P is 0 |
+| 18 | 2 | zero |
+| 20 | .. | the stream |
+
+The stream runs to the end of the file. The stream begins at byte 20, a
+multiple of 4, so a stream on a long boundary in memory has every even
+byte of it on an even address.
+
+## 3. Tokens
+
+A token begins with its control byte, `c`. At k = 2 and k = 4 every token
+is an even number of bytes and begins at an even byte of the stream.
+
+### 3.1 Literal run
+
+At k = 1, `c` = `10nnnnnn`: n + 1 literal bytes follow, 1 to 64.
+
+At k = 2 and k = 4, `c` = `$80` and one byte `n` follows, 1 to 255: n
+literal units follow, n·k bytes. A control byte of `$81` to `$FF` is an
+error at these units.
+
+The decoder writes the literals in order. The next token begins behind the
+last literal.
+
+### 3.2 Repeat
+
+At k = 1 only, `c` = `11nnnnnn`: the byte before the write position, n + 1
+times, 1 to 64. This is the match of 3.3 at an offset of one unit.
+
+### 3.3 Match
+
+`c` = `0nnnnnnn` with n from 1 to 127, then one byte `b`.
+
+- `b` from 1 to 255: a match of n units at an offset of 256 - b units.
+- `b` = 0: a word `w` follows, hh then ll. Where `w` is `$8000` to `$FFFF`,
+  a match of n units at an offset of 65536 - `w` bytes, a multiple of k.
+  Where `w` is 1 to `$7FFF`, a copy of 3.4. A `w` of 0 is an error.
+
+A match writes, n times, the unit that the offset reaches back from the
+write position. A match longer than its offset reads units it writes.
+
+### 3.4 Copy
+
+The form `0nnnnnnn 00 w` with `w` from 1 to `$7FFF`: n units of the stream,
+from the byte `w` bytes before the end of this token. The stream is read as
+data, from that byte for n·k bytes; at k = 2 and k = 4 that byte is even.
+The next token begins behind this one: a copy leaves the stream position
+as it was.
+
+### 3.5 Call
+
+`c` = 0, then a byte `m` from 1 to 255, then a word `w` from 1 to `$7FFF`:
+the m bytes of the stream from the byte `w` bytes before the end of this
+token, the span, are read as tokens, and then the stream goes on behind
+this token. The span is whole tokens, each a literal run, a repeat, a match
+or a copy. The span ends at or before the first byte of this token.
+
+A token of the span is decoded at the write position where the span reaches
+it, so a match in a span reads the ring as it is then.
+
+### 3.6 End code
+
+`c` = 0, `m` = 0 and `w` = 0: the output has ended. A decoder that reads
+the end code reads it again at every read after, and its output ends there.
+
+### 3.7 Loop token
+
+`c` = 0, `m` = 0 and `w` from `$8000` to `$FFFF`: a match at an offset of
+65536 - `w` bytes, a multiple of k and at most M·k, of 65535 units. After
+those units a decoder reads this token again, so the match goes on without
+an end.
+
+### 3.8 The control byte, in one table
+
+| `c` | k = 1 | k = 2 or 4 |
+|---|---|---|
+| `$00` | call, loop token or end code (3.5 to 3.7) | the same |
+| `$01` to `$7F` | match or copy of n = `c` units (3.3, 3.4) | the same |
+| `$80` to `$BF` | literal run of `c` - `$7F` bytes (3.1) | `$80`: literal run of n units (3.1) |
+| `$C0` to `$FF` | repeat of `c` - `$BF` bytes (3.2) | an error |
+
+## 4. Decoding
+
+A decoder keeps the stream position, the write position, the units left
+of the token in hand, the source of those units, and, inside a span, where
+the span ends and where the stream goes on behind the call.
+
+The source is the ring at an offset, for a match, a repeat and the loop
+token, or a position in the stream, for a literal run and a copy. A unit
+from the ring is read at the write position less the offset; where that is
+before the first byte of the ring, it is read N bytes further on. The write
+position wraps to the first byte of the ring behind its last.
+
+To decode u units, a decoder repeats until u units are written:
+
+1. Where units of the token in hand are left, it writes the fewer of those
+   and of the units still to write, from the source, and the source moves
+   on by what it wrote.
+2. Otherwise it reads the next token. Where the stream position is the end
+   of a span, the stream position becomes the position behind the call
+   first. A call sets the span and the position behind it, and the decoder
+   reads the first token of the span.
+
+A decoder reads a token only where units are still to write and the token
+in hand has ended. So the tokens that u units read are the tokens that
+begin in those units, the calls among them, and a loop token where the
+units reach the end of a pass. A decoder may also read the next token as
+soon as the token in hand ends; the output is the same.
+
+## 5. What is an error
+
+A stream is an error where a decoder of section 4 would:
+
+1. read a control byte the unit does not define (3.8), a `w` of 0 in a
+   match, or a `w` of 1 to `$7FFF` with `m` = 0;
+2. read a token at an odd byte of the stream, or copy from an odd byte, at
+   k = 2 or 4;
+3. read a byte past the end of the stream;
+4. read a match at an offset beyond the ring, or before the first byte of
+   the output, or of part of a unit;
+5. read a call inside a span, or a loop token or the end code inside a
+   span, or a token of a span that runs past the end of the span;
+6. read the end code, or a loop token, before the output has O bytes, or
+   read a token other than the end code or a loop token at O bytes;
+7. read a loop token in a stream with a rewind point.
+
+A literal run of no units is an error. A packer writes each match at an
+offset of at most M units.
+
+## 6. The cap
+
+Where P is above 0, the stream keeps a cap: in every period of P units of
+the first pass, units j·P to j·P + P - 1, at most the cap of tokens begin,
+calls counted, and a loop token counted in the period where the pass ends.
+A reader that refills a period at a time, reading tokens as section 4
+defines, reads at most the cap of tokens a refill.
+
+A pass replayed by rewind (section 7) begins at R, which may lie inside a
+period, so a refill there covers parts of two periods of the first pass and
+reads at most twice the cap.
+
+## 7. Loops
+
+A stream loops in one of two ways, and a stream without either ends with
+the end code at O.
+
+**The loop token.** A loop of L units, from the loop point R to O, with L
+at most M: the stream ends with the loop token at an offset of L·k bytes.
+The output is the pass and then the loop section, units R to O, without
+an end.
+
+**The rewind.** A loop longer than M: the header records R·k, and the
+stream ends with the end code. A caller saves the state of the decoder
+where the output reaches R, the first time, and restores it every time the
+output reaches the end of a pass, all but the write position. Every match
+of a token that begins at or after R reaches back to R at the furthest,
+and the tokens before R end at R, so every pass decodes the same units.
+
+## 8. Versions
+
+The version is the third byte of the signature. A decoder reads the
+version it was written for, and a file of another version is an error.

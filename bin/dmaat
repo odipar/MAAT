@@ -1,0 +1,4 @@
+#!/bin/sh
+# A MAAT file back into the bytes it packed: standard input in, standard
+# output out, the report on standard error. doc/tools.md.
+exec "$(dirname -- "$0")/maat-run" org.maat.Dmaat "$@"
