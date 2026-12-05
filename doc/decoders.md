@@ -8,8 +8,8 @@ is [SPEC.md](SPEC.md).
 | decoder | k = 1 | k = 2 | k = 4 | calls |
 |---|---:|---:|---:|---|
 | [MAAT.S](../68k/MAAT.S) | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
-| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 314 B | 296 B | 304 B | `MAAT_init`, `MAAT_resume` |
-| [MAAT_ring.S](../68k/MAAT_ring.S) | 360 B | 346 B | 354 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_ring.S](../68k/MAAT_ring.S) | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
 
 ConsistencyTest assembles each with rmac and reads the table back.
 
@@ -39,16 +39,16 @@ Eight registers, in the order a DTX reader moves them with
 | `a2` | the stream source of a literal run or a copy |
 | `a4` | where the span of a call ends, or 0 outside a call |
 | `a5` | where the stream goes on behind a call |
-| `d0.w` | `-ring_start.low`, in the ring decoders |
+| `d0.l` | N in the upper word and `-ring_start.low` in the lower, in the ring decoders |
 | `d1.w` | the units left of the token in hand |
-| `d2.l` | N in the upper word, in the ring decoders; the source in the lower: `-offset` bytes back from `a1` where negative, `a2` where 0 |
+| `d2.w` | the source: `-offset` bytes back from `a1` where negative, `a2` where 0 |
 
 A match keeps its offset rather than an address, so the source is `a1`
 plus `d2.w`, back in the ring by N where that is before its first byte. A
 rewind restores every register but `a1`, and a token in hand at the rewind
 point decodes against the ring where `a1` is then. The ring's place in
-memory is `d0` and `d2`, written by `MAAT_init`, so the code does not move
-with the ring.
+memory is `d0`, written by `MAAT_init`, so the code does not move with the
+ring.
 
 Only `d6`, `d7` and `a6` survive a call, and in MAAT.S `d0` too. `d3.w` is
 the budget in units on the way in.

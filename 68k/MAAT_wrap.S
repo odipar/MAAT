@@ -32,10 +32,10 @@
 ;   a2.l  the stream source of literals and copies
 ;   a4.l  where the span of a call ends, or 0 outside a call
 ;   a5.l  where the stream goes on behind a call
-;   d0.w  -ring_start.low
+;   d0.l  N : -ring_start.low
 ;   d1.w  units left of the token in hand
-;   d2.l  N : the source, -offset bytes back from a1 where negative, a2
-;         where zero
+;   d2.w  the source, -offset bytes back from a1 where negative, a2 where
+;         zero
 ;
 ;   init in      a0.l the stream, a1.l the ring's first byte, d3.w N
 ;   resume in    d3.w this call's budget in units
@@ -121,7 +121,7 @@ maat_fits:
         bcc.s   maat_wrapped
         move.w  d5,d4                   ; the segment stops at the end
 maat_wrapped:
-        move.l  d2,d5
+        move.l  d0,d5
         clr.w   d5
         swap    d5                      ; N, zero-extended
         adda.l  d5,a3
@@ -146,7 +146,7 @@ maat_copy:
         sub.w   d4,d1                   ; the units from the token
         sub.w   d4,d3                   ; and from the budget
         cmp.w   #17,d4
-        bcc.w   maat_long               ; 17 or more: the counted ladder
+        bcc.s   maat_long               ; 17 or more: the counted ladder
         add.w   d4,d4
         neg.w   d4
         jmp     maat_copied(pc,d4.w)
@@ -169,19 +169,36 @@ maat_read:
         move.b  (a0)+,d1                ; the control byte
         bmi.s   maat_run
         beq.s   maat_zero
-        moveq   #-1,d5
-        move.b  (a0)+,d5                ; minus the offset, in one byte
+        moveq   #-1,d2
+        move.b  (a0)+,d2                ; minus the offset, in one byte
         beq.s   maat_far
         .if MAAT_UNIT>1
-        add.w   d5,d5                   ; which counts units: to bytes
+        add.w   d2,d2                   ; which counts units: to bytes
         .endif
         .if MAAT_UNIT=4
-        add.w   d5,d5
+        add.w   d2,d2
         .endif
-        move.w  d5,d2                   ; N stays above
         bra.w   maat_segment
 maat_return:
         rts
+
+; The counted ladder, for 17 units or more, within a short branch of
+; maat_copy.
+maat_long:
+        moveq   #15,d5
+        and.w   d4,d5
+        sub.w   d5,d4                   ; 16 times the passes
+        add.w   d5,d5
+        neg.w   d5
+        jmp     maat_ladder_end(pc,d5.w)
+maat_ladder:
+        .rept   16
+        MAAT_MOVE
+        .endr
+maat_ladder_end:
+        sub.w   #16,d4
+        bcc.s   maat_ladder
+        bra.s   maat_copied
 
 maat_back:
         movea.l a5,a0
@@ -192,15 +209,10 @@ maat_back:
 ; how far before the end of this token a copy of the stream begins.
 maat_far:
         MAAT_WORD
-        .if MAAT_UNIT=1
-        tst.w   d5
-        .endif
-        bpl.s   maat_from
         move.w  d5,d2
-        bra.w   maat_segment
-maat_from:
-        movea.l a0,a2
-        suba.w  d5,a2
+        bmi.w   maat_segment            ; a match
+        movea.l a0,a2                   ; a copy
+        suba.w  d2,a2
         clr.w   d2
         bra.w   maat_segment
 
@@ -241,39 +253,24 @@ maat_zero:
         movea.l a0,a5                   ; the stream goes on here
         suba.w  d5,a0                   ; the span begins that far back
         lea     (a0,d1.w),a4            ; and ends d1 bytes on
-        bra.s   maat_read
+        bra.w   maat_read
 maat_tail:
         subq.l  #4,a0
         tst.w   d5
-        beq.s   maat_return             ; the end code
+        bne.s   maat_loop
+        rts                             ; the end code
+maat_loop:
         move.w  d5,d2                   ; the loop: a match 65535 units long,
         moveq   #-1,d1                  ; and the token again after it
         bra.w   maat_segment
 
-; The counted ladder, for 17 units or more.
-maat_long:
-        moveq   #15,d5
-        and.w   d4,d5
-        sub.w   d5,d4                   ; 16 times the passes
-        add.w   d5,d5
-        neg.w   d5
-        jmp     maat_ladder_end(pc,d5.w)
-maat_ladder:
-        .rept   16
-        MAAT_MOVE
-        .endr
-maat_ladder_end:
-        sub.w   #16,d4
-        bcc.s   maat_ladder
-        bra.w   maat_copied
-
 ; MAAT_init: a0 = the stream, a1 = the ring's first byte, d3.w = N.
 MAAT_init:
-        moveq   #0,d0
+        move.w  d3,d0
+        swap    d0
+        clr.w   d0                      ; N above
         sub.w   a1,d0                   ; -ring_start.low, exact modulo 65536
-        move.w  d3,d2
-        swap    d2
-        clr.w   d2                      ; N above
+        moveq   #0,d2
         moveq   #0,d1                   ; no token in hand
         suba.l  a4,a4                   ; outside a call
         movea.l a0,a2

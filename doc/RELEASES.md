@@ -34,6 +34,25 @@ from v0.
 
 ## Published
 
+### go/v0.1.3, 2026-12-05
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.1.3>, built from the
+commit tagged `go/v0.1.3`.
+
+- **The ring decoders keep N in `d0`.** `MAAT_ring.S` and `MAAT_wrap.S`
+  keep N in the upper word of `d0`, beside `-ring_start.low`, and the
+  source in `d2.w` alone (decoders.md, The state). A match with a one-byte
+  offset loads it into `d2` with no move after, 4 cycles less, and a far
+  match branches once in place of twice, 8 less.
+- **`MAAT_wrap.S` reaches its ladder with a short branch.** The ladder
+  for 17 units or more is within a `bcc.s` of the segment, 4 cycles less a
+  segment. On the capped setups of `test_maat_wrap.py` a call costs 1.5,
+  1.7 and 1.3 per cent fewer cycles on the mean at units of 1, 2 and 4,
+  and the decoder is 308, 292 and 300 bytes against 314, 296 and 304.
+  `MAAT_ring.S` is 354, 342 and 350 bytes against 360, 346 and 354.
+- **The packers are `go/v0.1.2`'s.** A file packed by either release is
+  the same.
+
 ### go/v0.1.2, 2026-12-05
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.1.2>, built from the
