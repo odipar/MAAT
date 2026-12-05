@@ -34,6 +34,20 @@ from v0.
 
 ## Published
 
+### go/v0.1.2, 2026-12-05
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.1.2>, built from the
+commit tagged `go/v0.1.2`.
+
+- **A cap costs about a pack without it where the stream keeps it
+  (R2.5).** Under a cap the packer parses without the cap first, and writes
+  that stream where every refill of its first pass reads at most the cap
+  of tokens. The program under the cap, whose work grows with the cap,
+  runs only where a refill reads more. In the three trees.
+- **A stream can differ from `go/v0.1.1`'s under a cap.** Where two
+  parses under the cap are the fewest bytes, the parse without the cap can
+  be the other one; the size is the same.
+
 ### go/v0.1.1, 2026-12-04
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.1.1>, built from the

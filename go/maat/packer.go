@@ -48,10 +48,36 @@ func Pack(data []byte, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("the loop point %d is not a unit of the input, which is %d units",
 			o.Loop, n)
 	}
-	r := newParser(units, parseOptions{unit, o.Reach, o.Period, o.Cap, o.Calls, o.Copies})
-	levels := 1
 	if o.Cap > 0 {
-		levels = o.Cap + 1
+		// The program without the cap is the fewest bytes of any parse, so
+		// where its stream keeps the cap it is the fewest under it (R2.5),
+		// and the program under the cap, whose work grows with the cap, is
+		// left out.
+		free, err := parse(data, units, o, false)
+		if err != nil {
+			return Result{}, err
+		}
+		if free.MostReads <= o.Cap {
+			return free, nil
+		}
+	}
+	return parse(data, units, o, true)
+}
+
+// parse parses and writes units, by the program under the cap where capped
+// is set and by the program without it otherwise; the file records the
+// period and the cap of o either way.
+func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) {
+	unit := o.Unit
+	n := len(units)
+	period, cap := 0, 0
+	if capped {
+		period, cap = o.Period, o.Cap
+	}
+	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies})
+	levels := 1
+	if cap > 0 {
+		levels = cap + 1
 	}
 	loopUnits, rewind := 0, -1
 	switch {
@@ -62,8 +88,8 @@ func Pack(data []byte, o Options) (Result, error) {
 		r.tail(Token{Kind: End})
 	case n-o.Loop <= o.Reach:
 		terminal := make([]int, levels)
-		if o.Cap > 0 {
-			terminal[o.Cap] = inf
+		if cap > 0 {
+			terminal[cap] = inf
 		}
 		loopUnits = n - o.Loop
 		if _, err := r.write(r.plan(0, n, terminal), 0); err != nil {
@@ -101,12 +127,16 @@ func Pack(data []byte, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if capped && most > o.Cap {
+		return Result{}, fmt.Errorf("a refill read %d tokens under a cap of %d", most, o.Cap)
+	}
 	return Result{Write(f), unit, n * unit, len(stream), len(r.tokens), r.copies, r.calls,
 		loopUnits, rewind, most}, nil
 }
 
 // check reads a file back: three passes against the input, and the first
-// pass a period at a time against the cap.
+// pass a period at a time. It returns the most tokens a refill read, or 0
+// without a cap.
 func check(f File, padded []byte, loopUnits, rewind int) (int, error) {
 	unit := f.Unit
 	loops := loopUnits > 0 || rewind >= 0
@@ -141,9 +171,6 @@ func check(f File, padded []byte, loopUnits, rewind int) (int, error) {
 			return 0, err
 		}
 		most = max(most, d.Reads())
-	}
-	if most > f.Cap {
-		return 0, fmt.Errorf("a refill read %d tokens under a cap of %d", most, f.Cap)
 	}
 	return most, nil
 }

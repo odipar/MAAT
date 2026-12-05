@@ -72,9 +72,34 @@ public static class MaatPacker
             throw new ArgumentException($"the loop point {o.Loop} is not a unit of the input,"
                     + $" which is {n} units");
         }
-        MaatParser r = new(units, new ParseOptions(unit, o.Reach, o.Period, o.Cap, o.Calls,
+        if (o.Cap > 0)
+        {
+            // The program without the cap is the fewest bytes of any parse,
+            // so where its stream keeps the cap it is the fewest under it
+            // (R2.5), and the program under the cap, whose work grows with
+            // the cap, is left out.
+            Result free = Parse(data, units, o, false);
+            if (free.MostReads <= o.Cap)
+            {
+                return free;
+            }
+        }
+        return Parse(data, units, o, true);
+    }
+
+    /// <summary>The units parsed and written, by the program under the cap
+    /// where <paramref name="capped"/> is set and by the program without it
+    /// otherwise; the file records the period and the cap of
+    /// <paramref name="o"/> either way.</summary>
+    private static Result Parse(byte[] data, uint[] units, Options o, bool capped)
+    {
+        int unit = o.Unit;
+        int n = units.Length;
+        int period = capped ? o.Period : 0;
+        int cap = capped ? o.Cap : 0;
+        MaatParser r = new(units, new ParseOptions(unit, o.Reach, period, cap, o.Calls,
                 o.Copies));
-        int levels = o.Cap > 0 ? o.Cap + 1 : 1;
+        int levels = cap > 0 ? cap + 1 : 1;
         int loopUnits = 0, rewind = -1;
         if (o.Loop < 0)
         {
@@ -84,9 +109,9 @@ public static class MaatPacker
         else if (n - o.Loop <= o.Reach)
         {
             int[] terminal = new int[levels];
-            if (o.Cap > 0)
+            if (cap > 0)
             {
-                terminal[o.Cap] = MaatParser.Inf;
+                terminal[cap] = MaatParser.Inf;
             }
             loopUnits = n - o.Loop;
             r.Write(r.Program(0, n, terminal), 0);
@@ -115,12 +140,18 @@ public static class MaatPacker
         byte[] padded = new byte[n * unit];
         data.CopyTo(padded, 0);
         int most = Check(f, padded, loopUnits, rewind);
+        if (capped && most > o.Cap)
+        {
+            throw new InvalidOperationException($"a refill read {most} tokens under a cap"
+                    + $" of {o.Cap}");
+        }
         return new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
                 r.Copies, r.Calls, loopUnits, rewind, most);
     }
 
     /// <summary>A file read back: three passes against the input, and the
-    /// first pass a period at a time against the cap.</summary>
+    /// first pass a period at a time. Returns the most tokens a refill read,
+    /// or 0 without a cap.</summary>
     private static int Check(MaatFormat.File f, byte[] padded, int loopUnits, int rewind)
     {
         int unit = f.Unit;
@@ -147,11 +178,6 @@ public static class MaatPacker
         {
             d.Refill(Math.Min(f.Period, f.Size / unit - at));
             most = Math.Max(most, d.Reads);
-        }
-        if (most > f.Cap)
-        {
-            throw new InvalidOperationException($"a refill read {most} tokens under a cap"
-                    + $" of {f.Cap}");
         }
         return most;
     }
