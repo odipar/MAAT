@@ -90,10 +90,33 @@ public final class MaatPacker {
             throw new IllegalArgumentException("the loop point " + options.loop()
                     + " is not a unit of the input, which is " + n + " units");
         }
+        if (options.cap() > 0) {
+            // The program without the cap is the fewest bytes of any parse,
+            // so where its stream keeps the cap it is the fewest under it
+            // (R2.5), and the program under the cap, whose work grows with
+            // the cap, is left out.
+            Result free = parse(data, units, options, false);
+            if (free.mostReads() <= options.cap()) {
+                return free;
+            }
+        }
+        return parse(data, units, options, true);
+    }
+
+    /**
+     * Parses and writes {@code units}, by the program under the cap where
+     * {@code capped} is set and by the program without it otherwise; the
+     * file records the period and the cap of {@code options} either way.
+     */
+    private static Result parse(byte[] data, int[] units, Options options, boolean capped) {
+        int unit = options.unit();
+        int n = units.length;
+        int period = capped ? options.period() : 0;
+        int cap = capped ? options.cap() : 0;
         MaatParser.Options how = new MaatParser.Options(unit, options.reach(),
-                options.period(), options.cap(), options.calls(), options.copies());
+                period, cap, options.calls(), options.copies());
         MaatParser parser = new MaatParser(units, how);
-        int levels = options.cap() > 0 ? options.cap() + 1 : 1;
+        int levels = cap > 0 ? cap + 1 : 1;
         int loop = options.loop();
         int loopUnits = 0;
         int rewind = -1;
@@ -104,8 +127,8 @@ public final class MaatPacker {
             // the last token, which loops, begins where the pass ends, and
             // is a token of that period
             int[] terminal = new int[levels];
-            if (options.cap() > 0) {
-                terminal[options.cap()] = MaatParser.INF;
+            if (cap > 0) {
+                terminal[cap] = MaatParser.INF;
             }
             loopUnits = n - loop;
             parser.write(parser.plan(0, n, terminal), 0);
@@ -130,14 +153,18 @@ public final class MaatPacker {
                 options.period(), options.cap(), stream);
         byte[] bytes = MaatFormat.write(file);
         int mostReads = check(file, Arrays.copyOf(data, n * unit), loopUnits, rewind);
+        if (capped && mostReads > options.cap()) {
+            throw new IllegalStateException("a refill read " + mostReads
+                    + " tokens under a cap of " + options.cap());
+        }
         return new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
                 parser.copies(), parser.calls(), loopUnits, rewind, mostReads);
     }
 
     /**
      * Reads a file back: three passes against the input, and the first pass
-     * a period at a time against the cap. Returns the most tokens a refill
-     * read.
+     * a period at a time. Returns the most tokens a refill read, or 0
+     * without a cap.
      */
     private static int check(MaatFormat.File file, byte[] padded, int loopUnits, int rewind) {
         int unit = file.unit();
@@ -160,10 +187,6 @@ public final class MaatPacker {
         for (int at = 0; at < file.size() / unit; at += file.period()) {
             decoder.refill(Math.min(file.period(), file.size() / unit - at));
             most = Math.max(most, decoder.reads());
-        }
-        if (most > file.cap()) {
-            throw new IllegalStateException("a refill read " + most
-                    + " tokens under a cap of " + file.cap());
         }
         return most;
     }

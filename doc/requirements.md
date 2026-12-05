@@ -37,6 +37,12 @@ R2.4. A loop of at most M units ends in the loop token, and a longer one is
 a rewind whose loop section reaches back to R at the furthest.
 RoundTripTest, test_maat_loops.py.
 
+R2.5. Under a cap, the packer parses without the cap first and writes that
+stream where every refill of its first pass reads at most the cap of
+tokens: the program without the cap is the fewest bytes of any parse, so
+its parse is also the fewest under the cap (R2.1). The program under the
+cap runs only where a refill reads more. RoundTripTest.
+
 ## R3. The decoders
 
 R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and

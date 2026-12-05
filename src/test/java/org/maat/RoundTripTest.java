@@ -103,6 +103,21 @@ final class RoundTripTest {
     }
 
     @Test
+    void aStreamThatKeepsTheCapIsTheStreamWithoutIt() {
+        for (byte[] input : inputs()) {
+            for (int unit : new int[] {1, 2, 4}) {
+                MaatPacker.Options free = MaatPacker.Options.of(unit).withReach(64);
+                MaatPacker.Result plain = MaatPacker.pack(input, free);
+                MaatPacker.Result capped = MaatPacker.pack(input, free.withCap(16, 16));
+                MaatFormat.File file = MaatFormat.read(capped.file());
+                assertArrayEquals(MaatFormat.read(plain.file()).stream(), file.stream());
+                assertEquals(16, file.cap());
+                assertEquals(16, file.period());
+            }
+        }
+    }
+
+    @Test
     void aCapThatNoParseKeepsIsAnError() {
         byte[] noise = new byte[300];
         new Random(5).nextBytes(noise);
