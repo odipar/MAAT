@@ -12,7 +12,7 @@ import (
 	"github.com/odipar/maat/go/maat"
 )
 
-const usage = `Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] < input > output.maat
+const usage = `Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -22,6 +22,8 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] < inpu
   -tC     Cap: at most C tokens begin in one period (with -p)
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
+  -dD     Depth: at most D calls open at once; a span may
+          contain calls where D is above 1 (default 6)
   -plain  Leave out copies and calls
   -silent Leave the report off standard error`
 
@@ -47,6 +49,7 @@ func count(n int, one, many string) string {
 
 func main() {
 	unit, reach, period, capped, loop := 1, -1, 0, 0, -1
+	depth := maat.Depth
 	plain, silent := false, false
 	args := os.Args[1:]
 	i := 0
@@ -67,6 +70,8 @@ func main() {
 			capped = number(arg[2:], 1)
 		case strings.HasPrefix(arg, "-r"):
 			loop = number(arg[2:], 0)
+		case strings.HasPrefix(arg, "-d"):
+			depth = number(arg[2:], 1)
 		default:
 			fail("Invalid parameter " + arg)
 		}
@@ -92,7 +97,7 @@ func main() {
 		fail("Cannot read standard input")
 	}
 	result, err := maat.Pack(input, maat.Options{Unit: unit, Reach: reach, Period: period,
-		Cap: capped, Loop: loop, Calls: !plain, Copies: !plain})
+		Cap: capped, Loop: loop, Calls: !plain, Copies: !plain, Depth: depth})
 	if err != nil {
 		fail(err.Error())
 	}
@@ -116,10 +121,11 @@ func main() {
 	} else if result.Rewind >= 0 {
 		looping = fmt.Sprintf(", loops from unit %d by rewind", loop)
 	}
-	fmt.Fprintf(os.Stderr, "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls%s%s\n",
+	fmt.Fprintf(os.Stderr, "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls %d deep%s%s\n",
 		count(len(input), "byte", "bytes"), padded, len(result.File),
 		100.0*float64(len(result.File))/float64(len(input)),
-		count(result.Tokens, "token", "tokens"), result.Copies, result.Calls, capping, looping)
+		count(result.Tokens, "token", "tokens"), result.Copies, result.Calls, result.Depth,
+		capping, looping)
 	if result.Rewind >= 0 {
 		fmt.Fprintf(os.Stderr, "The loop is longer than the reach of %d units, so the decoder"+
 			" does not loop it alone: save its registers at unit %d and restore them"+

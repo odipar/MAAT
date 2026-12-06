@@ -54,9 +54,10 @@ internal sealed class Matches
 }
 
 /// <summary>How a stream is parsed. A period of 0 leaves the parse without
-/// a cap.</summary>
+/// a cap; Depth is D, and Tries the latest tokens a call is tried
+/// at.</summary>
 internal readonly record struct ParseOptions(int Unit, int Reach, int Period, int Cap,
-        bool Calls, bool Copies)
+        bool Calls, bool Copies, int Depth, int Tries)
 {
     internal bool Capped => Cap > 0;
 }
@@ -74,7 +75,10 @@ internal sealed class Plan(int from, int size, int[][] cost, int[][] choice, Mat
 }
 
 /// <summary>The program and the pass forward of MaatParser in the Java
-/// tree.</summary>
+/// tree. Where D is above 1, a span may contain a call whose calls go less
+/// than D deep: the replay reads such a call whole, the tokens of its span
+/// in the order a decoder reads them, and a call is as deep as the deepest
+/// call of its span and one more.</summary>
 internal sealed class MaatParser
 {
     /// <summary>A value no parse reaches.</summary>
@@ -91,10 +95,16 @@ internal sealed class MaatParser
     internal readonly List<Token> Tokens = [];
     private readonly List<int> placed = [];
     private readonly List<int> sizes = [];
+    private readonly List<int> firsts = [];     // a call's first token
+    private readonly List<int> depths = [];     // how deep a call goes
     private readonly Dictionary<ulong, List<int>> callIndex = [];
     private readonly Dictionary<ulong, List<int>> copyIndex = [];
     internal int Copies;
     internal int Calls;
+
+    /// <summary>D of the stream: the deepest call written, 1 at the
+    /// least.</summary>
+    internal int Deepest = 1;
 
     internal MaatParser(uint[] input, ParseOptions o)
     {
@@ -202,7 +212,12 @@ internal sealed class MaatParser
     /// ends.</summary>
     /// <exception cref="ArgumentException">where no parse keeps the
     /// cap</exception>
-    internal int Write(Plan p, int begun)
+    internal int Write(Plan p, int begun) => Write(p, begun, false);
+
+    /// <summary>Writes the tokens of a planned section as Write(p, begun)
+    /// does; where closed is set, a call ends before the section ends, so
+    /// no call is open at its end (SPEC.md 7).</summary>
+    internal int Write(Plan p, int begun, bool closed)
     {
         int q0 = 0, t = begun;
         if (p.Cost[t][0] >= Inf)
@@ -222,7 +237,7 @@ internal sealed class MaatParser
                 ChooseNear => new Token(TokenKind.Match, pick >> 3, p.M.NearOffset[q0]),
                 _ => new Token(TokenKind.Match, pick >> 3, p.M.FarOffset[q0]),
             };
-            int tokenEnd = -1;
+            int tokenEnd = -1, first = -1, deep = 0;
             if (o.Copies && Key(at) is ulong copyKey
                     && copyIndex.TryGetValue(copyKey, out List<int>? sources))
             {
@@ -241,25 +256,31 @@ internal sealed class MaatParser
                 }
             }
             if (o.Calls && (!o.Capped || t + 1 < o.Cap) && Key(at) is ulong callKey
-                    && callIndex.TryGetValue(callKey, out List<int>? firsts))
+                    && callIndex.TryGetValue(callKey, out List<int>? froms))
             {
-                foreach (int first in firsts)
+                foreach (int from in froms)
                 {
-                    List<int> reach = Replay(first, at, t, p);
-                    for (int k = 0; k < reach.Count; k += 3)
+                    List<int> reach = Replay(from, at, t, p);
+                    for (int k = 0; k < reach.Count; k += 4)
                     {
+                        if (closed && reach[k] == p.From + p.Size)
+                        {
+                            continue;
+                        }
                         int v = 4 + p.Cost[reach[k + 2]][reach[k] - p.From];
                         if (v < best)
                         {
                             best = v;
-                            token = new Token(TokenKind.Call, reach[k] - at, placed[first],
+                            token = new Token(TokenKind.Call, reach[k] - at, placed[from],
                                     reach[k + 1]);
                             tokenEnd = reach[k + 2];
+                            first = from;
+                            deep = reach[k + 3] + 1;
                         }
                     }
                 }
             }
-            Emit(token, at);
+            Emit(token, at, first, deep);
             t = token.Kind == TokenKind.Call ? tokenEnd : After(at, token.Length, t);
             q0 += token.Length;
             if (p.Cost[t][q0] >= Inf)
@@ -274,8 +295,16 @@ internal sealed class MaatParser
     {
         Stream.Write(t);
         Tokens.Add(t);
+        firsts.Add(-1);
+        depths.Add(0);
     }
 
+    /// <summary>The places a call to the tokens from first on may end, as
+    /// quadruples: the unit, the span in bytes, the count of tokens begun
+    /// and how deep the calls of the span go. A replay stops at a call D
+    /// deep, at the end of the section, at a token that does not write the
+    /// input there, or at the cap; a call of the span is replayed whole or
+    /// not at all.</summary>
     private List<int> Replay(int first, int at, int begun, Plan p)
     {
         List<int> out_ = [];
@@ -283,41 +312,99 @@ internal sealed class MaatParser
         {
             return out_;
         }
-        int here = at, span = 0, count = begun + 1;
+        int here = at, span = 0, deep = 0, count = begun + 1;
+        List<int> sequence = [];
         for (int which = first; which < Tokens.Count; which++)
         {
             Token token = Tokens[which];
-            int length = token.Length;
-            if (token.Kind == TokenKind.Call || here + length > p.From + p.Size
-                    || span + sizes[which] > MaatFormat.SpanMost)
+            if (span + sizes[which] > MaatFormat.SpanMost)
             {
                 break;
             }
-            if (o.Capped && count >= o.Cap)
+            sequence.Clear();
+            sequence.Add(which);
+            if (token.Kind == TokenKind.Call)
+            {
+                if (depths[which] >= o.Depth)
+                {
+                    break;
+                }
+                Leaves(firsts[which], token.Span, sequence);
+            }
+            int h = here, c = count;
+            bool fits = true;
+            foreach (int k in sequence)
+            {
+                Token leaf = Tokens[k];
+                if (o.Capped && c >= o.Cap)
+                {
+                    fits = false;
+                    break;
+                }
+                if (leaf.Kind == TokenKind.Call)
+                {
+                    c++;
+                    continue;
+                }
+                if (!Writes(leaf, h, p))
+                {
+                    fits = false;
+                    break;
+                }
+                c = After(h, leaf.Length, c);
+                h += leaf.Length;
+            }
+            if (!fits)
             {
                 break;
             }
-            bool same = token.Kind switch
-            {
-                TokenKind.Literals => SameUnits(here, token.Value, length),
-                TokenKind.Copy => SameBytes(here, token.Value, length),
-                TokenKind.Repeat => here - 1 >= p.From && SameUnits(here, here - 1, length),
-                TokenKind.Match => here - token.Value >= p.From
-                        && SameUnits(here, here - token.Value, length),
-                _ => false,
-            };
-            if (!same)
-            {
-                break;
-            }
-            count = After(here, length, count);
-            here += length;
+            here = h;
+            count = c;
             span += sizes[which];
+            deep = Math.Max(deep, depths[which]);
             out_.Add(here);
             out_.Add(span);
             out_.Add(count);
+            out_.Add(deep);
         }
         return out_;
+    }
+
+    /// <summary>Adds to out_ the tokens a span of span bytes from token
+    /// first on replays, in the order a decoder reads them: a call, then the
+    /// tokens of its span.</summary>
+    private void Leaves(int first, int span, List<int> out_)
+    {
+        int got = 0;
+        for (int k = first; got < span; k++)
+        {
+            out_.Add(k);
+            if (Tokens[k].Kind == TokenKind.Call)
+            {
+                Leaves(firsts[k], Tokens[k].Span, out_);
+            }
+            got += sizes[k];
+        }
+    }
+
+    /// <summary>Whether a token other than a call, replayed at unit here,
+    /// writes the input there.</summary>
+    private bool Writes(Token token, int here, Plan p)
+    {
+        int length = token.Length;
+        if (here + length > p.From + p.Size)
+        {
+            return false;
+        }
+        return token.Kind switch
+        {
+            TokenKind.Literals => SameUnits(here, token.Value, length),
+            TokenKind.Copy => SameBytes(here, token.Value, length),
+            TokenKind.Repeat => here - 1 >= p.From && SameUnits(here, here - 1, length),
+            TokenKind.Match => here - token.Value >= p.From
+                    && SameUnits(here, here - token.Value, length),
+            _ => false,
+        };
     }
 
     private bool SameUnits(int here, int there, int length)
@@ -367,7 +454,7 @@ internal sealed class MaatParser
         return length;
     }
 
-    private void Emit(Token token, int at)
+    private void Emit(Token token, int at, int first, int deep)
     {
         int unit = o.Unit;
         int start = Stream.Write(token);
@@ -379,6 +466,7 @@ internal sealed class MaatParser
         else if (token.Kind == TokenKind.Call)
         {
             Calls++;
+            Deepest = Math.Max(Deepest, deep);
         }
         if (token.Kind == TokenKind.Literals && o.Copies)
         {
@@ -393,11 +481,13 @@ internal sealed class MaatParser
                 Remember(copyIndex, key, s, 32);
             }
         }
-        if (token.Kind != TokenKind.Call && Key(at) is ulong callKey)
+        if ((token.Kind != TokenKind.Call || o.Depth > 1) && Key(at) is ulong callKey)
         {
-            Remember(callIndex, callKey, Tokens.Count, 16);
+            Remember(callIndex, callKey, Tokens.Count, o.Tries);
         }
         Tokens.Add(token);
+        firsts.Add(token.Kind == TokenKind.Call ? first : -1);
+        depths.Add(token.Kind == TokenKind.Call ? deep : 0);
         placed.Add(start);
         sizes.Add(size);
     }

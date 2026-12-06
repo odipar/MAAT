@@ -18,11 +18,26 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The C# tree against this one, byte for byte, on the inputs and the flags
- * of GoParityTest: one input and one set of flags pack to one file in
- * either tree, and the two unpackers write the same output. bin/suite
- * requires dotnet, so this does not skip there.
+ * of GoParityTest and the flags of D = 1 and 2 below: one input and one
+ * set of flags pack to one file in either tree, and the two unpackers
+ * write the same output. bin/suite requires dotnet, so this does not skip
+ * there.
  */
 final class CSharpParityTest {
+
+    /** The flags of GoParityTest, and a D of 1 and of 2. */
+    static final List<List<String>> FLAGS = flags();
+
+    private static List<List<String>> flags() {
+        List<List<String>> out = new ArrayList<>(GoParityTest.FLAGS);
+        out.add(List.of("-k1", "-d1"));
+        out.add(List.of("-k1", "-d2"));
+        out.add(List.of("-k2", "-m128", "-p16", "-t3", "-d2"));
+        out.add(List.of("-k4", "-m64", "-p8", "-t2", "-d1"));
+        out.add(List.of("-k1", "-m64", "-r10", "-d2"));
+        out.add(List.of("-k4", "-m32", "-p16", "-t3", "-r3", "-d1"));
+        return out;
+    }
 
     private static Path built = Path.of(".");
 
@@ -77,7 +92,7 @@ final class CSharpParityTest {
     @Test
     void everyInputPacksAndUnpacksTheSameInBothTrees() throws Exception {
         for (byte[] input : GoParityTest.inputs()) {
-            for (List<String> flags : GoParityTest.FLAGS) {
+            for (List<String> flags : FLAGS) {
                 int unit = Integer.parseInt(flags.get(0).substring(2));
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;

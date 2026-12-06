@@ -2,7 +2,7 @@
 
 ## maat
 
-    bin/maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] < input > output.maat
+    bin/maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
 
 Packs standard input into a MAAT file on standard output. The report goes
 to standard error.
@@ -14,6 +14,7 @@ to standard error.
 | `-pP` | the period: a reader refills P units at a time |
 | `-tC` | the cap: at most C tokens begin in a period; with `-p` |
 | `-rR` | the loop point: after the last unit the output goes on from unit R, without an end |
+| `-dD` | the depth: at most D calls open at once, 1 to 255; the default is 6, and a file whose calls are 1 deep is version 1 |
 | `-plain` | leave copies and calls out |
 | `-silent` | leave the report out |
 
@@ -43,6 +44,12 @@ four bytes and the program's value behind it cost less than the path. The
 loop of a rewind is planned first, and its values at the loop point end
 the program over the units before it.
 
+Where D is above 1, a call is tried at the 64 latest tokens that begin
+with the four bytes at the write position, calls among them, and the
+replay reads a call of the span whole where its calls go less than D deep:
+a call is as deep as the deepest call of its span and one more. Before a
+rewind point a call ends before R, so no call is open there (SPEC.md 7).
+
 ParserTest checks the program against a search over every parse of short
 inputs.
 
@@ -52,8 +59,8 @@ inputs.
 
 `go/cmd/maat` and `go/cmd/dmaat` read the flags of the Java tools and
 write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
-the API. GoParityTest packs and unpacks its inputs under ten sets of flags
-in both trees and compares the files and the outputs.
+the API. GoParityTest packs and unpacks its inputs under twelve sets of
+flags in both trees and compares the files and the outputs.
 
 ## The C# tree
 
@@ -63,8 +70,8 @@ in both trees and compares the files and the outputs.
 `dmaat`, with the flags of the Java tools and the same bytes;
 `MaatPacker.Pack`, `MaatDecoder.Decode` and `MaatFormat.Read` in
 `csharp/src/Maat` are the API. CSharpParityTest packs and unpacks the
-inputs of GoParityTest under its ten sets of flags in both trees and
-compares the files and the outputs.
+inputs of GoParityTest under the sets of flags of GoParityTest and six of
+a D, in both trees, and compares the files and the outputs.
 
 ## The Java API
 
@@ -93,13 +100,15 @@ ConsistencyTest use.
 
 ## The rigs
 
-Under 68k/test/emu, each runs alone with `python3`:
+Under 68k/test/emu, each runs alone with `python3`. Each packs every input
+with `-d1` and with `-d6`, and decodes a file of `-d1` with the build of
+`MAAT_DEPTH` 1 and a file of `-d6` with the build of `MAAT_DEPTH` 6:
 
 | rig | what it checks |
 |---|---|
-| `test_maat_wrap.py` | MAAT_wrap.S in calls of one period through rings of 64, 256 and 4096 bytes, every unit, with and without a cap, and the tokens a call reads against the cap |
-| `test_maat_ring.py` | MAAT_ring.S in calls of random budgets, its done state, and MAAT.S in one call and in resumed calls |
-| `test_maat_loops.py` | the loop token and the rewind under all three decoders, for three passes, and the cap on the first pass and on the passes after |
+| `test_maat_wrap.py` | MAAT_wrap.S in calls of one period through rings of 64, 256 and 4096 bytes, every unit, with and without a cap, the tokens a call reads against the cap, and the calls open at once against D |
+| `test_maat_ring.py` | MAAT_ring.S in calls of random budgets, its done state, an empty stack of open calls after the end code, a file of `-d1` under the build of `MAAT_DEPTH` 6 too, and MAAT.S in one call and in resumed calls |
+| `test_maat_loops.py` | the loop token and the rewind under all three decoders, for three passes, the cap on the first pass and on the passes after, MAAT_wrap.S outside a call at the rewind point of a file of `-d6`, and MAAT.S and MAAT_ring.S, which may have a call open there, with the stack of open calls saved and restored with the registers |
 | `m68k_cycles.py` | the cycle tables, against the encodings of the M68000 user's manual |
 
 `$MAAT_CORPUS`, a directory, adds its files to the inputs of every rig.

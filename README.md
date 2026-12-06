@@ -22,13 +22,18 @@ Seven tokens, each a whole number of bytes ([doc/SPEC.md](doc/SPEC.md)):
 | repeat | 1 | writes the unit before, again, at k = 1 |
 | match | 2 or 4 | writes units from up to 255 units back, or up to 32768 bytes |
 | copy | 4 | writes units of the stream, read as data |
-| call | 4 | replays a span of earlier tokens |
+| call | 4 | replays a span of earlier tokens, calls among them |
 | loop token | 4 | matches the loop section without an end |
 | end code | 4 | ends the output |
 
 A loop shorter than the reach ends in the loop token; a longer one is a
 rewind, where the caller saves the decoder's registers at the loop point
 and restores them at the end, as ST4 defines it.
+
+A span may contain calls, so a call of a bar replays the calls of its
+patterns. The header records D, the most calls open at once, and a
+decoder keeps a stack of D calls. A file of D = 1 is version 1 of the
+format, and a file of a D above 1 version 2.
 
 ## Quick start
 
@@ -37,7 +42,8 @@ and restores them at the end, as ST4 defines it.
     bin/dmaat < column.maat > column.out
 
 `-m128` packs for a ring of 128 units, `-p16 -t3` caps a refill of 16 units
-at three tokens. [doc/tools.md](doc/tools.md) lists every flag.
+at three tokens, and calls go 6 deep by default (`-d1` for version 1).
+[doc/tools.md](doc/tools.md) lists every flag.
 
 ## The decoders
 

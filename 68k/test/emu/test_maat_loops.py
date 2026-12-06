@@ -3,11 +3,16 @@
 rewind, where a caller saves the registers but a1 at the rewind point and
 restores them at O, every pass.
 
-Every input is packed with a loop point at a third of it, which a ring of
-256 bytes replays by rewind where the loop is longer than the reach, and
-with a loop point half the reach before its end, which the loop token
-plays. Each file is decoded for three passes and compared with the input
-and two repeats of its loop section:
+Every input is packed at a D of 1 and of 6 with a loop point at a third of
+it, which a ring of 256 bytes replays by rewind where the loop is longer
+than the reach, and with a loop point half the reach before its end, which
+the loop token plays. Each file is decoded by the builds of that
+MAAT_DEPTH for three passes and compared with the input and two repeats of
+its loop section. At version 2 MAAT_wrap.S of MAAT_DEPTH 6 is outside a
+call at the rewind point with an empty stack of open calls, and the
+registers are the whole state there. MAAT.S and MAAT_ring.S read the next
+token as soon as the one in hand ends, so a call may be open at the rewind
+point, and the caller saves the stack of open calls with the registers:
 
 - MAAT_wrap.S in calls of one period, the call that a mark falls inside
   split there, as a DTX reader splits a refill, with the cap of three
@@ -38,13 +43,21 @@ def marks(size, rewind, loop, passes):
     return out
 
 
-def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None):
+def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None, depth=1,
+          ahead=False):
     """The output of `passes` passes, in calls of the sizes `budgets` returns
-    for the units done,
-    cut at the marks; and the most tokens a call of one period read."""
+    for the units done, cut at the marks; the most tokens a call of one
+    period read; and whether a call was open at the rewind point.
+
+    At a MAAT_DEPTH above 1, a decoder that reads the next token as soon as
+    the one in hand ends, `ahead`, may open calls at the rewind point, and
+    the caller saves the stack of open calls with the registers there. The
+    other decoder is outside a call there with an empty stack."""
     total = size + (passes - 1) * loop
     cut = marks(size, rewind, loop, passes)
     saved = None
+    frames = b""
+    opened = False
     out = bytearray()
     done = 0
     most = []
@@ -53,10 +66,20 @@ def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None):
         while cut and cut[0][0] == done:
             what = cut.pop(0)[1]
             if what == "save":
+                opened = machine.get(m.A[4]) != 0
+                if depth > 1 and ahead:
+                    top = machine.get(m.A[5])
+                    frames = machine.read(top, m.CALLS_TOP - top)
+                elif depth > 1:
+                    assert not opened, "a call open at the rewind point"
+                    assert machine.get(m.A[5]) == m.CALLS_TOP, \
+                        "the stack of open calls is not empty at the rewind point"
                 saved = [machine.get(r) for r in SAVED]
             else:
                 for r, v in zip(SAVED, saved):
                     machine.set(r, v)
+                if frames:
+                    machine.mu.mem_write(m.CALLS_TOP - len(frames), frames)
         if cut:
             budget = min(budget, cut[0][0] - done)
         start = machine.get(m.A[1])
@@ -71,7 +94,7 @@ def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None):
         if ring and name == "MAAT_resume" and machine.labels.get("maat_short") is None \
                 and end == m.RING + ring:
             machine.set(m.A[1], m.RING)
-    return bytes(out), most
+    return bytes(out), most, opened
 
 
 def periods(most, size, period):
@@ -95,6 +118,9 @@ def expected_output(data, unit, rewind_units, loop, passes):
 def main():
     rnd = random.Random(3)
     count = 0
+    deepest = 0
+    rewound = 0
+    open_at_rewind = 0
     ring = 256
     for name, data in m.inputs():
         for unit in (1, 2, 4):
@@ -103,45 +129,60 @@ def main():
             points = {n // 3}
             if n > reach:
                 points.add(n - reach // 2)
-            for point in sorted(points):
+            for point, depth in sorted((p, d) for p in points for d in m.DEPTHS):
                 if point >= n:
                     continue
                 file = m.pack(data, "-k%d" % unit, "-m%d" % reach, "-p%d" % PERIOD,
-                              "-t%d" % CAP, "-r%d" % point)
+                              "-t%d" % CAP, "-r%d" % point, "-d%d" % depth)
                 _, size, rewind, _, _, _ = m.header(file)
                 size //= unit
                 rewind_units = None if rewind is None else rewind // unit
                 loop = n - point
                 want = expected_output(data, unit, rewind_units, loop, 3)
+                case = "%s k=%d -r%d -d%d" % (name, unit, point, depth)
 
-                code, labels = m.assemble("MAAT_wrap.S", unit)
+                code, labels = m.decoder("MAAT_wrap.S", unit, depth)
                 machine = m.Machine(code, labels, file[20:])
-                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring)
-                got, most = drive(machine, "MAAT_resume", unit, size, rewind_units, loop,
-                                  3, lambda done: PERIOD - done % PERIOD, ring)
-                assert got == want, "%s k=%d -r%d: MAAT_wrap.S differs" % (name, unit, point)
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
+                got, most, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop,
+                                     3, lambda done: PERIOD - done % PERIOD, ring, depth)
+                assert got == want, "%s: MAAT_wrap.S differs" % case
                 first, later = periods(most, size, PERIOD)
                 assert first <= CAP and later <= 2 * CAP, \
-                    "%s k=%d -r%d: %d and %d tokens a period" % (name, unit, point, first, later)
+                    "%s: %d and %d tokens a period" % (case, first, later)
+                assert machine.stacked() <= depth
 
-                code, labels = m.assemble("MAAT_ring.S", unit)
+                code, labels = m.decoder("MAAT_ring.S", unit, depth)
                 machine = m.Machine(code, labels, file[20:])
-                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring)
-                got, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop, 3,
-                               lambda done: rnd.randrange(1, 2 * reach), ring)
-                assert got == want, "%s k=%d -r%d: MAAT_ring.S differs" % (name, unit, point)
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
+                got, _, opened = drive(machine, "MAAT_resume", unit, size, rewind_units, loop,
+                                       3, lambda done: rnd.randrange(1, 2 * reach), ring,
+                                       depth, ahead=True)
+                assert got == want, "%s: MAAT_ring.S differs" % case
+                assert machine.stacked() <= depth
 
-                code, labels = m.assemble("MAAT.S", unit)
+                code, labels = m.decoder("MAAT.S", unit, depth)
                 machine = m.Machine(code, labels, file[20:])
-                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING)
-                got, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop, 3,
-                               lambda done: rnd.randrange(1, 300))
-                assert got == want, "%s k=%d -r%d: MAAT.S differs" % (name, unit, point)
+                machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, a5=m.CALLS_TOP)
+                got, _, opened_too = drive(machine, "MAAT_resume", unit, size, rewind_units,
+                                           loop, 3, lambda done: rnd.randrange(1, 300),
+                                           depth=depth, ahead=True)
+                assert got == want, "%s: MAAT.S differs" % case
+                assert machine.stacked() <= depth
+                deepest = max(deepest, machine.stacked())
+                if rewind is not None and depth > 1:
+                    rewound += 1
+                    open_at_rewind += opened + opened_too
                 count += 1
-                print("  %-8s k=%d -r%-5d %s" % (name, unit, point,
-                                                  "by rewind" if rewind is not None
-                                                  else "by the loop token"))
-    print("test_maat_loops: %d files, three passes under three decoders" % count)
+                print("  %-8s k=%d -r%-5d -d%d %s" % (name, unit, point, depth,
+                                                       "by rewind" if rewind is not None
+                                                       else "by the loop token"))
+    assert deepest > 1, "no file opened a call inside a span"
+    assert rewound, "no file of D above 1 rewinds"
+    assert open_at_rewind, "no decoder of MAAT_DEPTH 6 had a call open at a rewind point"
+    print("test_maat_loops: %d files, three passes under three decoders; %d files of -d6"
+          " rewind, with a call open at the rewind point %d times" % (
+              count, rewound, open_at_rewind))
     return 0
 
 

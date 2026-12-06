@@ -54,10 +54,12 @@ func newMatches(input []uint32, from, to, reach int) *matches {
 }
 
 // parseOptions is how a stream is parsed. A period of 0 leaves the parse
-// without a cap.
+// without a cap; depth is D, and tries the latest tokens a call is tried
+// at.
 type parseOptions struct {
 	unit, reach, period, cap int
 	calls, copies            bool
+	depth, tries             int
 }
 
 func (o parseOptions) capped() bool { return o.cap > 0 }
@@ -71,7 +73,11 @@ type plan struct {
 
 func (p *plan) value(begun int) int { return p.cost[begun][0] }
 
-// parser is the program and the pass forward of MaatParser.
+// parser is the program and the pass forward of MaatParser. Where D is
+// above 1, a span may contain a call whose calls go less than D deep: the
+// replay reads such a call whole, the tokens of its span in the order a
+// decoder reads them, and a call is as deep as the deepest call of its span
+// and one more.
 type parser struct {
 	input     []uint32
 	o         parseOptions
@@ -79,15 +85,18 @@ type parser struct {
 	tokens    []Token
 	placed    []int
 	sizes     []int
+	firsts    []int // the first token of a call, or -1
+	depths    []int // how deep a call goes, or 0
 	callIndex map[uint64][]int
 	copyIndex map[uint64][]int
 	copies    int
 	calls     int
+	deepest   int
 }
 
 func newParser(input []uint32, o parseOptions) *parser {
 	return &parser{input: input, o: o, stream: NewStream(input, o.unit),
-		callIndex: map[uint64][]int{}, copyIndex: map[uint64][]int{}}
+		callIndex: map[uint64][]int{}, copyIndex: map[uint64][]int{}, deepest: 1}
 }
 
 func (r *parser) after(at, length, begun int) int {
@@ -183,8 +192,10 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 }
 
 // write writes the tokens of a planned section, from begun tokens begun in
-// its first period, and returns the count where it ends.
-func (r *parser) write(p *plan, begun int) (int, error) {
+// its first period, and returns the count where it ends. Where closed is
+// set, a call ends before the section ends, so no call is open at its end
+// (doc/SPEC.md 7).
+func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 	q0, t := 0, begun
 	if p.cost[t][0] >= inf {
 		return 0, fmt.Errorf("no parse of units %d to %d keeps a cap of %d tokens in %d units",
@@ -205,7 +216,7 @@ func (r *parser) write(p *plan, begun int) (int, error) {
 		default:
 			token = Token{Kind: Match, Length: pick >> 3, Value: p.m.farOffset[q0]}
 		}
-		tokenEnd := -1
+		tokenEnd, first, deep := -1, -1, 0
 		if r.o.copies {
 			key, ok := r.key(at)
 			if ok {
@@ -223,20 +234,25 @@ func (r *parser) write(p *plan, begun int) (int, error) {
 		if r.o.calls && (!r.o.capped() || t+1 < r.o.cap) {
 			key, ok := r.key(at)
 			if ok {
-				for _, first := range r.callIndex[key] {
-					reach := r.replay(first, at, t, p)
-					for k := 0; k < len(reach); k += 3 {
+				for _, from := range r.callIndex[key] {
+					reach := r.replay(from, at, t, p)
+					for k := 0; k < len(reach); k += 4 {
+						if closed && reach[k] == p.from+p.size {
+							continue
+						}
 						if v := 4 + p.cost[reach[k+2]][reach[k]-p.from]; v < best {
 							best = v
 							token = Token{Kind: Call, Length: reach[k] - at,
-								Value: r.placed[first], Span: reach[k+1]}
+								Value: r.placed[from], Span: reach[k+1]}
 							tokenEnd = reach[k+2]
+							first = from
+							deep = reach[k+3] + 1
 						}
 					}
 				}
 			}
 		}
-		r.emit(token, at)
+		r.emit(token, at, first, deep)
 		if token.Kind == Call {
 			t = tokenEnd
 		} else {
@@ -253,43 +269,95 @@ func (r *parser) write(p *plan, begun int) (int, error) {
 func (r *parser) tail(t Token) {
 	r.stream.Write(t)
 	r.tokens = append(r.tokens, t)
+	r.firsts = append(r.firsts, -1)
+	r.depths = append(r.depths, 0)
 }
 
+// replay returns the places a call to the tokens from first on may end, as
+// quadruples: the unit, the span in bytes, the count of tokens begun and
+// how deep the calls of the span go. A replay stops at a call D deep, at
+// the end of the section, at a token that does not write the input there,
+// or at the cap; a call of the span is replayed whole or not at all.
 func (r *parser) replay(first, at, begun int, p *plan) []int {
 	var out []int
 	if r.stream.Size()+4-r.placed[first] > BackMost {
 		return nil
 	}
-	here, span, count := at, 0, begun+1
+	here, span, deep, count := at, 0, 0, begun+1 // the call
+	var sequence []int
 	for which := first; which < len(r.tokens); which++ {
 		token := r.tokens[which]
-		length := token.Length
-		if token.Kind == Call || here+length > p.from+p.size || span+r.sizes[which] > SpanMost {
+		if span+r.sizes[which] > SpanMost {
 			break
 		}
-		if r.o.capped() && count >= r.o.cap {
+		sequence = append(sequence[:0], which)
+		if token.Kind == Call {
+			if r.depths[which] >= r.o.depth {
+				break
+			}
+			sequence = r.leaves(r.firsts[which], token.Span, sequence)
+		}
+		h, c, fits := here, count, true
+		for _, k := range sequence {
+			leaf := r.tokens[k]
+			if r.o.capped() && c >= r.o.cap {
+				fits = false
+				break
+			}
+			if leaf.Kind == Call {
+				c++
+				continue
+			}
+			if !r.writes(leaf, h, p) {
+				fits = false
+				break
+			}
+			c = r.after(h, leaf.Length, c)
+			h += leaf.Length
+		}
+		if !fits {
 			break
 		}
-		same := false
-		switch token.Kind {
-		case Literals:
-			same = r.sameUnits(here, token.Value, length)
-		case Copy:
-			same = r.sameBytes(here, token.Value, length)
-		case Repeat:
-			same = here-1 >= p.from && r.sameUnits(here, here-1, length)
-		case Match:
-			same = here-token.Value >= p.from && r.sameUnits(here, here-token.Value, length)
-		}
-		if !same {
-			break
-		}
-		count = r.after(here, length, count)
-		here += length
+		here, count = h, c
 		span += r.sizes[which]
-		out = append(out, here, span, count)
+		deep = max(deep, r.depths[which])
+		out = append(out, here, span, count, deep)
 	}
 	return out
+}
+
+// leaves appends to out the tokens a span of span bytes from token first
+// on replays, in the order a decoder reads them: a call, then the tokens
+// of its span.
+func (r *parser) leaves(first, span int, out []int) []int {
+	for k, got := first, 0; got < span; k++ {
+		out = append(out, k)
+		if r.tokens[k].Kind == Call {
+			out = r.leaves(r.firsts[k], r.tokens[k].Span, out)
+		}
+		got += r.sizes[k]
+	}
+	return out
+}
+
+// writes reports whether a token other than a call, replayed at unit here,
+// writes the input there.
+func (r *parser) writes(token Token, here int, p *plan) bool {
+	length := token.Length
+	if here+length > p.from+p.size {
+		return false
+	}
+	switch token.Kind {
+	case Literals:
+		return r.sameUnits(here, token.Value, length)
+	case Copy:
+		return r.sameBytes(here, token.Value, length)
+	case Repeat:
+		return here-1 >= p.from && r.sameUnits(here, here-1, length)
+	case Match:
+		return here-token.Value >= p.from && r.sameUnits(here, here-token.Value, length)
+	}
+	return false
 }
 
 func (r *parser) sameUnits(here, there, length int) bool {
@@ -328,7 +396,7 @@ func (r *parser) copyLength(source, at int, p *plan) int {
 	return length
 }
 
-func (r *parser) emit(token Token, at int) {
+func (r *parser) emit(token Token, at, first, deep int) {
 	unit := r.o.unit
 	start := r.stream.Write(token)
 	size := r.stream.Size() - start
@@ -337,6 +405,7 @@ func (r *parser) emit(token Token, at int) {
 		r.copies++
 	case Call:
 		r.calls++
+		r.deepest = max(r.deepest, deep)
 	}
 	if token.Kind == Literals && r.o.copies {
 		step := 2
@@ -351,12 +420,17 @@ func (r *parser) emit(token Token, at int) {
 			remember(r.copyIndex, key, s, 32)
 		}
 	}
-	if token.Kind != Call {
+	if token.Kind != Call || r.o.depth > 1 {
 		if key, ok := r.key(at); ok {
-			remember(r.callIndex, key, len(r.tokens), 16)
+			remember(r.callIndex, key, len(r.tokens), r.o.tries)
 		}
 	}
+	if token.Kind != Call {
+		first, deep = -1, 0
+	}
 	r.tokens = append(r.tokens, token)
+	r.firsts = append(r.firsts, first)
+	r.depths = append(r.depths, deep)
 	r.placed = append(r.placed, start)
 	r.sizes = append(r.sizes, size)
 }

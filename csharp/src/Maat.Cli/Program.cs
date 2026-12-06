@@ -5,7 +5,7 @@ using System.Globalization;
 using Maat;
 
 const string usage = """
-Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] < input > output.maat
+Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -15,11 +15,13 @@ Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] < input > output.maat
   -tC     Cap: at most C tokens begin in one period (with -p)
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
+  -dD     Depth: at most D calls open at once; a span may
+          contain calls where D is above 1 (default 6)
   -plain  Leave out copies and calls
   -silent Leave the report off standard error
 """;
 
-int unit = 1, reach = -1, period = 0, capped = 0, loop = -1;
+int unit = 1, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
 bool plain = false, silent = false;
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
@@ -52,6 +54,10 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     else if (arg.StartsWith("-r", StringComparison.Ordinal))
     {
         loop = Number(arg[2..], 0);
+    }
+    else if (arg.StartsWith("-d", StringComparison.Ordinal))
+    {
+        depth = Number(arg[2..], 1);
     }
     else
     {
@@ -86,7 +92,7 @@ MaatPacker.Result result;
 try
 {
     result = MaatPacker.Pack(input, new MaatPacker.Options(unit, reach, period, capped, loop,
-            !plain, !plain));
+            !plain, !plain, depth));
 }
 catch (Exception e) when (e is ArgumentException or InvalidOperationException
         or InvalidDataException)
@@ -110,7 +116,8 @@ string percent = (100.0 * result.File.Length / input.Length)
         .ToString("F1", CultureInfo.InvariantCulture);
 Console.Error.WriteLine($"Packed {Count(input.Length, "byte", "bytes")}{padded} into"
         + $" {result.File.Length} ({percent}%): {Count(result.Tokens, "token", "tokens")},"
-        + $" {result.Copies} copies, {result.Calls} calls{capping}{looping}");
+        + $" {result.Copies} copies, {result.Calls} calls {result.Depth} deep"
+        + $"{capping}{looping}");
 if (result.Rewind >= 0)
 {
     Console.Error.WriteLine($"The loop is longer than the reach of {reach} units, so the"

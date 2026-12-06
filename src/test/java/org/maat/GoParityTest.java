@@ -38,13 +38,17 @@ final class GoParityTest {
         return out;
     }
 
-    /** Flags that reach every branch of the parse: the units, reaches, caps, loops and the plain parse. */
+    /**
+     * Flags that reach every branch of the parse: the units, reaches, caps,
+     * loops, the plain parse, and D of 1 and 2 beside the default of 6.
+     */
     static final List<List<String>> FLAGS = List.of(
             List.of("-k1"), List.of("-k2"), List.of("-k4"),
             List.of("-k1", "-m256", "-p16", "-t3"), List.of("-k2", "-m128", "-p16", "-t3"),
             List.of("-k4", "-m64", "-p8", "-t2"), List.of("-k1", "-plain", "-m512"),
             List.of("-k1", "-m64", "-r10"), List.of("-k2", "-m4096", "-r0"),
-            List.of("-k4", "-m32", "-p16", "-t3", "-r3"));
+            List.of("-k4", "-m32", "-p16", "-t3", "-r3"),
+            List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"));
 
     @BeforeAll
     static void buildTheGoTools() throws IOException, InterruptedException {

@@ -29,10 +29,33 @@ environment, a file in and the same bytes back.
 A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
-format's: the format is 1 ([SPEC.md](SPEC.md)), and a module is versioned
-from v0.
+format's: the format is 2, and 1 for a file whose calls are 1 deep
+([SPEC.md](SPEC.md) 8), and a module is versioned from v0.
 
 ## Published
+
+### go/v0.2.0, 2026-12-06
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.2.0>, built from the
+commit tagged `go/v0.2.0`.
+
+- **Format version 2: calls inside a call.** A span may contain calls, at
+  most D open at once, and the header records D at bytes 18 and 19
+  (SPEC.md 3.5). A file whose calls are 1 deep is written as version 1, so
+  the decoders of earlier releases read it; a decoder of this release
+  reads both versions.
+- **The packer nests calls 6 deep by default.** `-dD` sets D, and `-d1`
+  packs as `go/v0.1.3` did. At a D above 1 a call is tried at the 64 latest
+  tokens. On the twelve tunes of DTX's research at a ring of 96 under a cap
+  of 3, the streams are 71,716 bytes at the default against 88,208 at
+  `-d1`.
+- **The 68000 decoders keep a stack of open calls.** Assembled with
+  `MAAT_DEPTH` above 1, `a5` is the top of a stack of 8 bytes a call that
+  the caller reserves; each build is the size of its build at a depth of
+  1, and a build of `MAAT_DEPTH` 1 is the one of `go/v0.1.3`
+  (decoders.md).
+- **No call is open at a rewind point at version 2** (SPEC.md 7), so a
+  caller of `MAAT_wrap.S` saves the registers at a rewind as before.
 
 ### go/v0.1.3, 2026-12-05
 

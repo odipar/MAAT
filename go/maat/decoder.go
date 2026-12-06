@@ -1,27 +1,35 @@
 package maat
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
-// Saved is the registers of the decoder but the write pointer: a rewind
-// saves these.
+// Saved is the registers of the decoder but the write pointer, and the
+// open calls, outermost first: a rewind saves these.
 type Saved struct {
 	at, left       int
 	fromRing       bool
 	source, offset int
-	spanEnd, back  int
+	spanEnds       []int // where the span of each open call ends
+	backs          []int // where the stream goes on behind each
 	ended          bool
 }
 
 // Decoder is the reference decoder, a refill at a time, in the steps the
 // 68000 decoders make. A refill reads a token only where its budget is
-// left and the token in hand has ended. Every rule of doc/SPEC.md a stream
-// can break is checked.
+// left and the token in hand has ended. A call opens with its span and the
+// position behind it, and closes where the stream reaches the end of its
+// span; at most D calls are open at once. Every rule of doc/SPEC.md a
+// stream can break is checked.
 type Decoder struct {
 	stream  []byte
 	unit    int
 	ring    []byte
 	write   int
 	written int
+	depth   int
+	deepest int // the most calls open at once so far
 	Saved
 	reads int
 }
@@ -45,15 +53,25 @@ func catch(err *error) {
 }
 
 // NewDecoder returns a decoder of stream at unit size unit through a ring
-// of ringSize bytes.
+// of ringSize bytes, D = 1.
 func NewDecoder(stream []byte, unit, ringSize int) *Decoder {
+	return NewDecoderDepth(stream, unit, ringSize, 1)
+}
+
+// NewDecoderDepth returns a decoder of stream at unit size unit through a
+// ring of ringSize bytes, with at most depth calls open.
+func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
 	if ringSize < unit || ringSize%unit != 0 {
 		panic(fmt.Sprintf("a ring of %d bytes at k = %d", ringSize, unit))
 	}
-	d := &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize)}
-	d.spanEnd = -1
-	return d
+	if depth < 1 || depth > DepthMost {
+		panic(fmt.Sprintf("a D of %d", depth))
+	}
+	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth}
 }
+
+// Deepest is the most calls open at once since the first refill.
+func (d *Decoder) Deepest() int { return d.deepest }
 
 // Reads is the tokens the last refill read, calls among them.
 func (d *Decoder) Reads() int { return d.reads }
@@ -62,11 +80,23 @@ func (d *Decoder) Reads() int { return d.reads }
 func (d *Decoder) Ended() bool { return d.ended }
 
 // Save returns the registers a rewind saves.
-func (d *Decoder) Save() Saved { return d.Saved }
+func (d *Decoder) Save() Saved {
+	s := d.Saved
+	s.spanEnds = slices.Clone(d.spanEnds)
+	s.backs = slices.Clone(d.backs)
+	return s
+}
 
 // Restore restores the registers a rewind saves; the write pointer is left
 // as it is.
-func (d *Decoder) Restore(s Saved) { d.Saved = s }
+func (d *Decoder) Restore(s Saved) {
+	d.Saved = s
+	d.spanEnds = slices.Clone(s.spanEnds)
+	d.backs = slices.Clone(s.backs)
+}
+
+// Open is the calls open at a saved point.
+func (s Saved) Open() int { return len(s.spanEnds) }
 
 // Refill returns up to budget units more of the output: fewer only where
 // the stream ends.
@@ -111,8 +141,8 @@ func (d *Decoder) Refill(budget int) (out []byte, err error) {
 func (d *Decoder) PeekTail() (tail int, err error) {
 	defer catch(&err)
 	here := d.at
-	if here == d.spanEnd {
-		here = d.back
+	for i := len(d.spanEnds) - 1; i >= 0 && here == d.spanEnds[i]; i-- {
+		here = d.backs[i]
 	}
 	d.need(here, 4)
 	if d.u8(here) != 0 || d.u8(here+1) != 0 {
@@ -127,9 +157,10 @@ func (d *Decoder) PeekTail() (tail int, err error) {
 
 func (d *Decoder) token() bool {
 	for {
-		if d.at == d.spanEnd {
-			d.at = d.back
-			d.spanEnd = -1
+		for open := len(d.spanEnds); open > 0 && d.at == d.spanEnds[open-1]; open-- {
+			d.at = d.backs[open-1]
+			d.spanEnds = d.spanEnds[:open-1]
+			d.backs = d.backs[:open-1]
 		}
 		if d.unit > 1 && d.at%2 != 0 {
 			panic(bad("a token at the odd byte %d", d.at))
@@ -144,7 +175,7 @@ func (d *Decoder) token() bool {
 			word := d.u16(d.at + 1)
 			d.at += 3
 			if span == 0 {
-				if d.spanEnd >= 0 {
+				if len(d.spanEnds) > 0 {
 					panic(bad("a loop or the end code inside the span of a call, at %d", start))
 				}
 				d.at = start
@@ -160,8 +191,11 @@ func (d *Decoder) token() bool {
 				d.left = 65535
 				return true
 			}
-			if d.spanEnd >= 0 {
-				panic(bad("a call inside the span of a call, at %d", start))
+			if open := len(d.spanEnds); open == d.depth {
+				if open == 1 {
+					panic(bad("a call inside the span of a call, at %d", start))
+				}
+				panic(bad("a call while %d calls are open, at %d", open, start))
 			}
 			if word < 1 || word > BackMost || d.at-word < 0 {
 				panic(bad("a call before the stream, at %d", start))
@@ -170,9 +204,10 @@ func (d *Decoder) token() bool {
 				panic(bad("the span of the call at %d runs past it", start))
 			}
 			d.reads++
-			d.back = d.at
+			d.backs = append(d.backs, d.at)
 			d.at -= word
-			d.spanEnd = d.at + span
+			d.spanEnds = append(d.spanEnds, d.at+span)
+			d.deepest = max(d.deepest, len(d.spanEnds))
 			continue
 		}
 		if control < 0x80 {
@@ -224,7 +259,7 @@ func (d *Decoder) token() bool {
 			d.left = control - 0xBF
 			d.ringAt(1)
 		}
-		if d.spanEnd >= 0 && d.at > d.spanEnd {
+		if open := len(d.spanEnds); open > 0 && d.at > d.spanEnds[open-1] {
 			panic(bad("the token at %d runs past the end of its span", start))
 		}
 		d.reads++
@@ -260,7 +295,7 @@ func (d *Decoder) u16(i int) int { return d.u8(i)<<8 | d.u8(i+1) }
 func Decode(f File, passes int) (out []byte, err error) {
 	defer catch(&err)
 	unit := f.Unit
-	d := NewDecoder(f.Stream, unit, f.Reach*unit)
+	d := NewDecoderDepth(f.Stream, unit, f.Reach*unit, f.D())
 	size := f.Size / unit
 	rewind := -1
 	if f.Rewind >= 0 {
@@ -271,6 +306,9 @@ func Decode(f File, passes int) (out []byte, err error) {
 		out = append(out, d.whole(rewind)...)
 		s := d.Save()
 		saved = &s
+		if f.D() > 1 && s.Open() > 0 {
+			panic(bad("a call open at the rewind point, in a file of version 2"))
+		}
 		out = append(out, d.whole(size-rewind)...)
 	} else {
 		out = append(out, d.whole(size)...)

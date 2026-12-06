@@ -14,6 +14,7 @@ public final class Maat {
         int period = 0;
         int cap = 0;
         int loop = -1;
+        int depth = MaatPacker.DEPTH;
         boolean plain = false;
         boolean silent = false;
         int i = 0;
@@ -33,13 +34,15 @@ public final class Maat {
                 cap = number(arg.substring(2), 1);
             } else if (arg.startsWith("-r")) {
                 loop = number(arg.substring(2), 0);
+            } else if (arg.startsWith("-d")) {
+                depth = number(arg.substring(2), 1);
             } else {
                 throw error("Invalid parameter " + arg);
             }
         }
         if (i != args.length) {
             usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-plain] [-silent] \
+                    Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] \
 < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
                               offsets count units, so the output is padded to a
@@ -50,6 +53,8 @@ public final class Maat {
                       -tC     Cap: at most C tokens begin in one period (with -p)
                       -rR     Loop: after the last unit, the output continues
                               from unit R, forever
+                      -dD     Depth: at most D calls open at once; a span may
+                              contain calls where D is above 1 (default 6)
                       -plain  Leave out copies and calls
                       -silent Leave the report off standard error""");
             return;
@@ -74,7 +79,7 @@ public final class Maat {
             throw error("Cannot read standard input");
         }
         MaatPacker.Options options = new MaatPacker.Options(unit, reach, period, cap, loop,
-                !plain, !plain);
+                !plain, !plain, depth);
         MaatPacker.Result result;
         try {
             result = MaatPacker.pack(input, options);
@@ -90,11 +95,13 @@ public final class Maat {
         if (silent) {
             return;
         }
-        System.err.printf(Locale.ROOT, "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls%s%s%n",
+        System.err.printf(Locale.ROOT,
+                "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls %d deep%s%s%n",
                 count(input.length, "byte", "bytes"),
                 result.size() == input.length ? "" : " padded to " + result.size(),
                 result.file().length, 100.0 * result.file().length / input.length,
                 count(result.tokens(), "token", "tokens"), result.copies(), result.calls(),
+                result.depth(),
                 cap == 0 ? "" : ", at most " + result.mostReads() + " tokens a period of "
                         + period,
                 result.loopUnits() > 0 ? ", loops from unit " + loop

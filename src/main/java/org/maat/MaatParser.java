@@ -25,6 +25,11 @@ import java.util.Map;
  * value where it ends, and writes the least. A copy or a call is written only
  * where it costs less than the path, so the stream is at most the program's
  * value.
+ *
+ * <p>Where D is above 1, a span may contain a call whose calls go less than
+ * D deep: the replay reads such a call whole, the tokens of its span in the
+ * order a decoder reads them, and a call is as deep as the deepest call of
+ * its span and one more.
  */
 final class MaatParser {
 
@@ -35,8 +40,13 @@ final class MaatParser {
     private static final int NEAR = 3;
     private static final int FAR = 4;
 
-    /** How a stream is parsed. A period of 0 leaves the parse without a cap. */
-    record Options(int unit, int reach, int period, int cap, boolean calls, boolean copies) {
+    /**
+     * How a stream is parsed. A period of 0 leaves the parse without a cap;
+     * {@code depth} is D, and {@code tries} the latest tokens a call is
+     * tried at.
+     */
+    record Options(int unit, int reach, int period, int cap, boolean calls, boolean copies,
+                   int depth, int tries) {
         boolean capped() {
             return cap > 0;
         }
@@ -71,10 +81,13 @@ final class MaatParser {
     private final List<Integer> placed = new ArrayList<>();
     private final List<Integer> sizes = new ArrayList<>();
     private final List<Integer> starts = new ArrayList<>();
+    private final List<Integer> firsts = new ArrayList<>();     // a call's first token
+    private final List<Integer> depths = new ArrayList<>();     // how deep a call goes
     private final Map<Long, ArrayDeque<Integer>> callIndex = new HashMap<>();
     private final Map<Long, ArrayDeque<Integer>> copyIndex = new HashMap<>();
     private int copies;
     private int calls;
+    private int deepest = 1;
 
     MaatParser(int[] input, Options options) {
         this.input = input;
@@ -96,6 +109,11 @@ final class MaatParser {
 
     int calls() {
         return calls;
+    }
+
+    /** D of the stream: the deepest call written, 1 at the least. */
+    int deepest() {
+        return deepest;
     }
 
     /** The token count after a token of {@code length} units begins at {@code at} with {@code begun} before it. */
@@ -188,6 +206,15 @@ final class MaatParser {
      * begun in its first period; returns the count where it ends.
      */
     int write(Plan plan, int begun) {
+        return write(plan, begun, false);
+    }
+
+    /**
+     * Writes the tokens of a planned section as {@link #write(Plan, int)}
+     * does; where {@code closed} is set, a call ends before the section
+     * ends, so no call is open at its end (SPEC.md 7).
+     */
+    int write(Plan plan, int begun, boolean closed) {
         int unit = options.unit();
         int p = 0;
         int t = begun;
@@ -207,6 +234,8 @@ final class MaatParser {
                 default -> Token.match(pick >>> 3, plan.matches.farOffset[p]);
             };
             int tokenEnd = -1;
+            int first = -1;
+            int deep = 0;
             if (options.copies()) {
                 for (Integer source : candidates(copyIndex, key(at))) {
                     int length = copyLength(source, at, plan);
@@ -220,19 +249,24 @@ final class MaatParser {
                 }
             }
             if (options.calls() && (!options.capped() || t + 1 < options.cap())) {
-                for (Integer first : candidates(callIndex, key(at))) {
-                    int[] reach = replay(first, at, t, plan);
-                    for (int k = 0; k < reach.length; k += 3) {
+                for (Integer from : candidates(callIndex, key(at))) {
+                    int[] reach = replay(from, at, t, plan);
+                    for (int k = 0; k < reach.length; k += 4) {
+                        if (closed && reach[k] == plan.from + plan.size) {
+                            continue;
+                        }
                         int value = 4 + plan.cost[reach[k + 2]][reach[k] - plan.from];
                         if (value < best) {
                             best = value;
-                            token = Token.call(reach[k] - at, placed.get(first), reach[k + 1]);
+                            token = Token.call(reach[k] - at, placed.get(from), reach[k + 1]);
                             tokenEnd = reach[k + 2];
+                            first = from;
+                            deep = reach[k + 3] + 1;
                         }
                     }
                 }
             }
-            emit(token, at);
+            emit(token, at, first, deep);
             if (token.kind() == Token.Kind.CALL) {
                 t = tokenEnd;
             } else {
@@ -250,13 +284,17 @@ final class MaatParser {
     void tail(Token token) {
         stream.write(token);
         tokens.add(token);
+        firsts.add(-1);
+        depths.add(0);
     }
 
     /**
      * The places a call to the tokens from {@code first} on may end, as
-     * triples: the unit, the span in bytes and the count of tokens begun.
-     * A replay stops at a call, at the end of the section, at a token that
-     * does not write the input there, or at the cap.
+     * quadruples: the unit, the span in bytes, the count of tokens begun and
+     * how deep the calls of the span go. A replay stops at a call D deep, at
+     * the end of the section, at a token that does not write the input
+     * there, or at the cap; a call of the span is replayed whole or not at
+     * all.
      */
     private int[] replay(int first, int at, int begun, Plan plan) {
         List<Integer> out = new ArrayList<>();
@@ -265,40 +303,91 @@ final class MaatParser {
         }
         int here = at;
         int span = 0;
+        int deep = 0;
         int count = begun + 1;                  // the call
+        List<Integer> sequence = new ArrayList<>();
         for (int which = first; which < tokens.size(); which++) {
             Token token = tokens.get(which);
-            int length = token.length();
-            if (token.kind() == Token.Kind.CALL || here + length > plan.from + plan.size
-                    || span + sizes.get(which) > MaatFormat.SPAN_MOST) {
+            if (span + sizes.get(which) > MaatFormat.SPAN_MOST) {
                 break;
             }
-            if (options.capped() && count >= options.cap()) {
+            sequence.clear();
+            sequence.add(which);
+            if (token.kind() == Token.Kind.CALL) {
+                if (depths.get(which) >= options.depth()) {
+                    break;
+                }
+                leaves(firsts.get(which), token.span(), sequence);
+            }
+            int h = here;
+            int c = count;
+            boolean fits = true;
+            for (int k : sequence) {
+                Token leaf = tokens.get(k);
+                if (options.capped() && c >= options.cap()) {
+                    fits = false;
+                    break;
+                }
+                if (leaf.kind() == Token.Kind.CALL) {
+                    c++;
+                    continue;
+                }
+                if (!writes(leaf, h, plan)) {
+                    fits = false;
+                    break;
+                }
+                c = after(h, leaf.length(), c);
+                h += leaf.length();
+            }
+            if (!fits) {
                 break;
             }
-            boolean same = switch (token.kind()) {
-                case LITERALS -> sameUnits(here, token.value(), length);
-                case COPY -> sameBytes(here, token.value(), length);
-                case REPEAT -> here - 1 >= plan.from && sameUnits(here, here - 1, length);
-                case MATCH -> here - token.value() >= plan.from
-                        && sameUnits(here, here - token.value(), length);
-                default -> false;
-            };
-            if (!same) {
-                break;
-            }
-            count = after(here, length, count);
-            here += length;
+            here = h;
+            count = c;
             span += sizes.get(which);
+            deep = Math.max(deep, depths.get(which));
             out.add(here);
             out.add(span);
             out.add(count);
+            out.add(deep);
         }
         int[] result = new int[out.size()];
         for (int i = 0; i < result.length; i++) {
             result[i] = out.get(i);
         }
         return result;
+    }
+
+    /**
+     * Adds to {@code out} the tokens a span of {@code span} bytes from token
+     * {@code first} on replays, in the order a decoder reads them: a call,
+     * then the tokens of its span.
+     */
+    private void leaves(int first, int span, List<Integer> out) {
+        int got = 0;
+        for (int k = first; got < span; k++) {
+            out.add(k);
+            if (tokens.get(k).kind() == Token.Kind.CALL) {
+                leaves(firsts.get(k), tokens.get(k).span(), out);
+            }
+            got += sizes.get(k);
+        }
+    }
+
+    /** Whether a token other than a call, replayed at unit {@code here}, writes the input there. */
+    private boolean writes(Token token, int here, Plan plan) {
+        int length = token.length();
+        if (here + length > plan.from + plan.size) {
+            return false;
+        }
+        return switch (token.kind()) {
+            case LITERALS -> sameUnits(here, token.value(), length);
+            case COPY -> sameBytes(here, token.value(), length);
+            case REPEAT -> here - 1 >= plan.from && sameUnits(here, here - 1, length);
+            case MATCH -> here - token.value() >= plan.from
+                    && sameUnits(here, here - token.value(), length);
+            default -> false;
+        };
     }
 
     private boolean sameUnits(int here, int there, int length) {
@@ -339,7 +428,7 @@ final class MaatParser {
         return length;
     }
 
-    private void emit(Token token, int at) {
+    private void emit(Token token, int at, int first, int deep) {
         int unit = options.unit();
         int start = stream.write(token);
         int size = stream.size() - start;
@@ -348,6 +437,7 @@ final class MaatParser {
         }
         if (token.kind() == Token.Kind.CALL) {
             calls++;
+            deepest = Math.max(deepest, deep);
         }
         if (token.kind() == Token.Kind.LITERALS && options.copies()) {
             int head = MaatFormat.runHead(unit);
@@ -359,10 +449,12 @@ final class MaatParser {
                 remember(copyIndex, key, s, 32);
             }
         }
-        if (token.kind() != Token.Kind.CALL) {
-            remember(callIndex, key(at), tokens.size(), 16);
+        if (token.kind() != Token.Kind.CALL || options.depth() > 1) {
+            remember(callIndex, key(at), tokens.size(), options.tries());
         }
         tokens.add(token);
+        firsts.add(token.kind() == Token.Kind.CALL ? first : -1);
+        depths.add(token.kind() == Token.Kind.CALL ? deep : 0);
         placed.add(start);
         sizes.add(size);
         starts.add(at);

@@ -1,4 +1,4 @@
-# MAAT format, version 1
+# MAAT format, version 2
 
 MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
 stream of tokens. Every token is a whole number of bytes, and a decoder
@@ -19,6 +19,8 @@ implementer can check.
   first byte of the next token.
 - **period** and **cap**: a reader that refills P units at a time reads at
   most the cap of tokens a refill (section 6).
+- **open call**: a call from its token to the end of its span (3.5).
+- **depth**: D, the most calls open at once.
 
 ## 2. The file
 
@@ -27,18 +29,21 @@ big-endian.
 
 | offset | bytes | field |
 |---:|---:|---|
-| 0 | 4 | the signature: `M`, `A`, the version 1, and k |
+| 0 | 4 | the signature: `M`, `A`, the version 2, and k |
 | 4 | 4 | O, the output in bytes |
 | 8 | 4 | the rewind point in bytes, or `$FFFFFFFF` where the stream does not rewind |
 | 12 | 2 | M, the reach in units, 1 to 32768/k |
 | 14 | 2 | P, the period in units, or 0 for a stream without a cap |
 | 16 | 2 | the cap, tokens a period, or 0 where P is 0 |
-| 18 | 2 | zero |
+| 18 | 2 | D, the depth, 1 to 255 |
 | 20 | .. | the stream |
 
 The stream runs to the end of the file. The stream begins at byte 20, a
 multiple of 4, so a stream on a long boundary in memory has every even
 byte of it on an even address.
+
+A decoder keeps D pairs of stream positions at most, one for each open call
+(section 4), and a caller reserves room for them from D.
 
 ## 3. Tokens
 
@@ -86,11 +91,39 @@ as it was.
 `c` = 0, then a byte `m` from 1 to 255, then a word `w` from 1 to `$7FFF`:
 the m bytes of the stream from the byte `w` bytes before the end of this
 token, the span, are read as tokens, and then the stream goes on behind
-this token. The span is whole tokens, each a literal run, a repeat, a match
-or a copy. The span ends at or before the first byte of this token.
+this token. The span is whole tokens, each a literal run, a repeat, a
+match, a copy or a call. The span ends at or before the first byte of this
+token, so every span of a call is earlier in the stream than the call.
+
+A call opens where a decoder reads its token, and closes where the stream
+position reaches the end of its span. A call in a span opens while the call
+that reads the span is open, so calls nest, and at most D calls are open at
+once. At a D of 1 a span does not contain a call. Where a call is the last
+token of a span, the position behind it is the end of that span, and the
+two calls close at one read (section 4).
 
 A token of the span is decoded at the write position where the span reaches
 it, so a match in a span reads the ring as it is then.
+
+A stream at k = 1 with D = 2, of 14 bytes of output. The span of the call
+at byte 9 ends with the call at byte 5, so both close at one read:
+
+| byte | what the decoder reads | open calls, by the byte of their token | output |
+|---:|---|---|---|
+| 0 | `81 41 42`, a literal run of 2 | none | `AB` |
+| 3 | `02 FE`, a match of 2 at an offset of 2 | none | `ABAB` |
+| 5 | `00 05 00 09`, a call of bytes 0 to 4 | 5 | |
+| 0 | the literal run | 5 | `ABABAB` |
+| 3 | the match | 5 | `ABABABAB` |
+| 5 | the end of the span of the call at 5: the call closes, and the stream goes on at 9 | none | |
+| 9 | `00 06 00 0A`, a call of bytes 3 to 8 | 9 | |
+| 3 | the match | 9 | `ABABABABAB` |
+| 5 | the call of bytes 0 to 4 | 9, 5 | |
+| 0 | the literal run | 9, 5 | `ABABABABABAB` |
+| 3 | the match | 9, 5 | `ABABABABABABAB` |
+| 5 | the end of the span of the call at 5: the call closes, and the stream goes on at 9 | 9 | |
+| 9 | the end of the span of the call at 9: the call closes, and the stream goes on at 13 | none | |
+| 13 | `00 00 00 00`, the end code | none | |
 
 ### 3.6 End code
 
@@ -116,8 +149,9 @@ an end.
 ## 4. Decoding
 
 A decoder keeps the stream position, the write position, the units left
-of the token in hand, the source of those units, and, inside a span, where
-the span ends and where the stream goes on behind the call.
+of the token in hand, the source of those units, and for each open call,
+the innermost last, where its span ends and where the stream goes on behind
+it.
 
 The source is the ring at an offset, for a match, a repeat and the loop
 token, or a position in the stream, for a literal run and a copy. A unit
@@ -130,10 +164,11 @@ To decode u units, a decoder repeats until u units are written:
 1. Where units of the token in hand are left, it writes the fewer of those
    and of the units still to write, from the source, and the source moves
    on by what it wrote.
-2. Otherwise it reads the next token. Where the stream position is the end
-   of a span, the stream position becomes the position behind the call
-   first. A call sets the span and the position behind it, and the decoder
-   reads the first token of the span.
+2. Otherwise it reads the next token. First, while the stream position is
+   the end of the span of the innermost open call, that call closes and the
+   stream position becomes the position behind it. A call opens with its
+   span and the position behind it, innermost, and the decoder reads the
+   first token of the span.
 
 A decoder reads a token only where units are still to write and the token
 in hand has ended. So the tokens that u units read are the tokens that
@@ -152,11 +187,13 @@ A stream is an error where a decoder of section 4 would:
 3. read a byte past the end of the stream;
 4. read a match at an offset beyond the ring, or before the first byte of
    the output, or of part of a unit;
-5. read a call inside a span, or a loop token or the end code inside a
-   span, or a token of a span that runs past the end of the span;
+5. read a call while D calls are open, a loop token or the end code while
+   a call is open, or a token that runs past the end of the span of the
+   innermost open call;
 6. read the end code, or a loop token, before the output has O bytes, or
    read a token other than the end code or a loop token at O bytes;
-7. read a loop token in a stream with a rewind point.
+7. read a loop token in a stream with a rewind point;
+8. reach R with a call open, in a file of version 2.
 
 A literal run of no units is an error. A packer writes each match at an
 offset of at most M units.
@@ -165,7 +202,8 @@ offset of at most M units.
 
 Where P is above 0, the stream keeps a cap: in every period of P units of
 the first pass, units j·P to j·P + P - 1, at most the cap of tokens begin,
-calls counted, and a loop token counted in the period where the pass ends.
+calls counted, those in a span too, and a loop token counted in the period
+where the pass ends.
 A reader that refills a period at a time, reading tokens as section 4
 defines, reads at most the cap of tokens a refill.
 
@@ -190,7 +228,21 @@ output reaches the end of a pass, all but the write position. Every match
 of a token that begins at or after R reaches back to R at the furthest,
 and the tokens before R end at R, so every pass decodes the same units.
 
+At version 2 no call is open where the output reaches R: the token that
+ends at R is outside every span, so the state a caller saves is the
+registers of the decoder, and a decoder that keeps its open calls in
+memory leaves that memory as it is. A decoder that reads the next token as
+soon as the one in hand ends (section 4) may have read a call behind R, and
+its caller saves that call with the registers. At version 1 a call may be
+open at R, and the caller saves it with the registers.
+
 ## 8. Versions
 
-The version is the third byte of the signature. A decoder reads the
-version it was written for, and a file of another version is an error.
+The version is the third byte of the signature, 1 or 2. Version 2 adds
+calls in a span and D, at bytes 18 and 19. A file of version 1 has zero
+there, and reads as a file of version 2 with a D of 1.
+
+A decoder of version 2 reads files of both versions, and a decoder of
+version 1 reads version 1 only. A writer writes version 1 where D is 1, so
+that decoders of both versions read the file. A file of another version is
+an error.

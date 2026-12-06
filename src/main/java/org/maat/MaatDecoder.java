@@ -10,16 +10,21 @@ import org.jspecify.annotations.Nullable;
  * the ring at its offset, and a call replays the tokens of a span. A refill
  * reads a token only where its budget is left and the token in hand has
  * ended, as MAAT_wrap.S does, so the tokens a refill reads are the tokens
- * that begin in its units, and the calls among them.
+ * that begin in its units, and the calls among them. A call opens with its
+ * span and the position behind it, and closes where the stream reaches the
+ * end of its span; at most D calls are open at once.
  *
  * <p>Every rule of doc/SPEC.md a stream can break is checked, and a broken
  * one is an {@link IllegalStateException} with the reason.
  */
 public final class MaatDecoder {
 
-    /** The registers of the decoder but the write pointer: a rewind saves these. */
+    /**
+     * The registers of the decoder but the write pointer, and the open
+     * calls, outermost first: a rewind saves these.
+     */
     public record Saved(int at, int left, boolean ring, int source, int offset,
-                        int spanEnd, int back, boolean ended) {}
+                        int[] spanEnds, int[] backs, boolean ended) {}
 
     private final byte[] stream;
     private final int unit;
@@ -31,19 +36,39 @@ public final class MaatDecoder {
     private boolean fromRing;       // the source is the ring, at offset
     private int source;             // or the stream, from this byte on
     private int offset;             // bytes back from the write pointer
-    private int spanEnd = -1;       // where the span of a call ends
-    private int back;               // where the stream goes on behind a call
+    private final int[] spanEnds;   // where the span of each open call ends
+    private final int[] backs;      // where the stream goes on behind each
+    private int open;               // the open calls, the innermost last
+    private int deepest;            // the most calls open at once so far
     private boolean ended;
     private int reads;              // tokens the last refill read
 
-    /** A decoder of {@code stream} at unit size {@code unit} through a ring of {@code ringSize} bytes. */
+    /** A decoder of {@code stream} at unit size {@code unit} through a ring of {@code ringSize} bytes, D = 1. */
     public MaatDecoder(byte[] stream, int unit, int ringSize) {
+        this(stream, unit, ringSize, 1);
+    }
+
+    /**
+     * A decoder of {@code stream} at unit size {@code unit} through a ring
+     * of {@code ringSize} bytes, with at most {@code depth} calls open.
+     */
+    public MaatDecoder(byte[] stream, int unit, int ringSize, int depth) {
         if (ringSize < unit || ringSize % unit != 0) {
             throw new IllegalArgumentException("a ring of " + ringSize + " bytes at k = " + unit);
+        }
+        if (depth < 1 || depth > MaatFormat.DEPTH_MOST) {
+            throw new IllegalArgumentException("a D of " + depth);
         }
         this.stream = stream;
         this.unit = unit;
         this.ring = new byte[ringSize];
+        this.spanEnds = new int[depth];
+        this.backs = new int[depth];
+    }
+
+    /** The most calls open at once since the first refill. */
+    public int deepest() {
+        return deepest;
     }
 
     /** The tokens the last refill read, calls among them. */
@@ -58,7 +83,8 @@ public final class MaatDecoder {
 
     /** The registers a rewind saves. */
     public Saved save() {
-        return new Saved(at, left, fromRing, source, offset, spanEnd, back, ended);
+        return new Saved(at, left, fromRing, source, offset,
+                Arrays.copyOf(spanEnds, open), Arrays.copyOf(backs, open), ended);
     }
 
     /** The registers a rewind restores; the write pointer is left as it is. */
@@ -68,8 +94,9 @@ public final class MaatDecoder {
         fromRing = saved.ring();
         source = saved.source();
         offset = saved.offset();
-        spanEnd = saved.spanEnd();
-        back = saved.back();
+        open = saved.spanEnds().length;
+        System.arraycopy(saved.spanEnds(), 0, spanEnds, 0, open);
+        System.arraycopy(saved.backs(), 0, backs, 0, open);
         ended = saved.ended();
     }
 
@@ -109,7 +136,10 @@ public final class MaatDecoder {
      * of a loop token, 0 for the end code, or -1 for any other token.
      */
     public int peekTail() {
-        int here = at == spanEnd ? back : at;
+        int here = at;
+        for (int i = open - 1; i >= 0 && here == spanEnds[i]; i--) {
+            here = backs[i];
+        }
         need(here, 4);
         if (u8(here) != 0 || u8(here + 1) != 0) {
             return -1;
@@ -121,9 +151,9 @@ public final class MaatDecoder {
     /** Reads tokens up to one with units; false at the end code. */
     private boolean token() {
         while (true) {
-            if (at == spanEnd) {
-                at = back;
-                spanEnd = -1;
+            while (open > 0 && at == spanEnds[open - 1]) {
+                open--;
+                at = backs[open];
             }
             if (unit > 1 && at % 2 != 0) {
                 throw bad("a token at the odd byte " + at);
@@ -137,7 +167,7 @@ public final class MaatDecoder {
                 int word = u16(at + 1);
                 at += 3;
                 if (span == 0) {
-                    if (spanEnd >= 0) {
+                    if (open > 0) {
                         throw bad("a loop or the end code inside the span of a call, at " + start);
                     }
                     at = start;
@@ -153,8 +183,9 @@ public final class MaatDecoder {
                     left = 65535;
                     return true;
                 }
-                if (spanEnd >= 0) {
-                    throw bad("a call inside the span of a call, at " + start);
+                if (open == spanEnds.length) {
+                    throw bad(open == 1 ? "a call inside the span of a call, at " + start
+                            : "a call while " + open + " calls are open, at " + start);
                 }
                 if (word < 1 || word > MaatFormat.BACK_MOST || at - word < 0) {
                     throw bad("a call before the stream, at " + start);
@@ -163,9 +194,10 @@ public final class MaatDecoder {
                     throw bad("the span of the call at " + start + " runs past it");
                 }
                 reads++;
-                back = at;
+                backs[open] = at;
                 at -= word;
-                spanEnd = at + span;
+                spanEnds[open++] = at + span;
+                deepest = Math.max(deepest, open);
                 continue;
             }
             if (control < 0x80) {
@@ -215,7 +247,7 @@ public final class MaatDecoder {
                 left = control - 0xBF;
                 ring(1);
             }
-            if (spanEnd >= 0 && at > spanEnd) {
+            if (open > 0 && at > spanEnds[open - 1]) {
                 throw bad("the token at " + start + " runs past the end of its span");
             }
             reads++;
@@ -264,7 +296,8 @@ public final class MaatDecoder {
      */
     public static byte[] decode(MaatFormat.File file, int passes) {
         int unit = file.unit();
-        MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit);
+        MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit,
+                file.depth());
         int size = file.size() / unit;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int rewind = file.rewind() < 0 ? -1 : file.rewind() / unit;
@@ -272,6 +305,9 @@ public final class MaatDecoder {
         if (rewind >= 0) {
             out.writeBytes(decoder.whole(rewind));
             saved = decoder.save();
+            if (file.depth() > 1 && saved.spanEnds().length > 0) {
+                throw bad("a call open at the rewind point, in a file of version 2");
+            }
             out.writeBytes(decoder.whole(size - rewind));
         } else {
             out.writeBytes(decoder.whole(size));
