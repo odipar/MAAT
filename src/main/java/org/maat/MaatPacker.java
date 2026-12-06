@@ -20,44 +20,65 @@ public final class MaatPacker {
 
     private MaatPacker() {}
 
+    /** The calls of the defaults: at most this many open at once. */
+    public static final int DEPTH = 6;
+
+    /** The latest tokens a call is tried at, where D is above 1. */
+    public static final int TRIES = 64;
+
+    /** The latest tokens a call is tried at, where D is 1. */
+    public static final int FLAT_TRIES = 16;
+
     /**
      * How a stream is packed: the unit size, the reach in units, the
      * period and the cap (both 0 for none), the loop point in units or -1,
-     * and whether copies and calls are written.
+     * whether copies and calls are written, and D, the most calls open at
+     * once.
      */
     public record Options(int unit, int reach, int period, int cap, int loop,
-                          boolean calls, boolean copies) {
+                          boolean calls, boolean copies, int depth) {
 
-        /** The defaults at unit size {@code unit}: the widest reach, no cap, no loop. */
+        /** Options of D = 1. */
+        public Options(int unit, int reach, int period, int cap, int loop,
+                       boolean calls, boolean copies) {
+            this(unit, reach, period, cap, loop, calls, copies, 1);
+        }
+
+        /** The defaults at unit size {@code unit}: the widest reach, no cap, no loop, D = 6. */
         public static Options of(int unit) {
-            return new Options(unit, MaatFormat.reachMost(unit), 0, 0, -1, true, true);
+            return new Options(unit, MaatFormat.reachMost(unit), 0, 0, -1, true, true, DEPTH);
         }
 
         public Options withReach(int value) {
-            return new Options(unit, value, period, cap, loop, calls, copies);
+            return new Options(unit, value, period, cap, loop, calls, copies, depth);
         }
 
         public Options withCap(int periodUnits, int most) {
-            return new Options(unit, reach, periodUnits, most, loop, calls, copies);
+            return new Options(unit, reach, periodUnits, most, loop, calls, copies, depth);
         }
 
         public Options withLoop(int value) {
-            return new Options(unit, reach, period, cap, value, calls, copies);
+            return new Options(unit, reach, period, cap, value, calls, copies, depth);
+        }
+
+        public Options withDepth(int value) {
+            return new Options(unit, reach, period, cap, loop, calls, copies, value);
         }
 
         public Options plain() {
-            return new Options(unit, reach, period, cap, loop, false, false);
+            return new Options(unit, reach, period, cap, loop, false, false, depth);
         }
     }
 
     /**
      * A packed file and its figures: the tokens written (the tail among
-     * them), the copies and calls among them, the units of a loop token or
+     * them), the copies and calls among them, D of the file, the units of a loop token or
      * 0, the rewind point in units or -1, and the most tokens one refill of
      * a period reads on the first pass, or 0 without a cap.
      */
     public record Result(byte[] file, int unit, int size, int stream, int tokens,
-                         int copies, int calls, int loopUnits, int rewind, int mostReads) {}
+                         int copies, int calls, int depth, int loopUnits, int rewind,
+                         int mostReads) {}
 
     /**
      * Packs {@code data}.
@@ -83,6 +104,10 @@ public final class MaatPacker {
                 || options.cap() < 0 || options.cap() > 65535) {
             throw new IllegalArgumentException("a period of " + options.period()
                     + " units with a cap of " + options.cap());
+        }
+        if (options.depth() < 1 || options.depth() > MaatFormat.DEPTH_MOST) {
+            throw new IllegalArgumentException("a D of " + options.depth() + " is not 1.."
+                    + MaatFormat.DEPTH_MOST);
         }
         int[] units = Units.split(data, unit);
         int n = units.length;
@@ -114,7 +139,8 @@ public final class MaatPacker {
         int period = capped ? options.period() : 0;
         int cap = capped ? options.cap() : 0;
         MaatParser.Options how = new MaatParser.Options(unit, options.reach(),
-                period, cap, options.calls(), options.copies());
+                period, cap, options.calls(), options.copies(), options.depth(),
+                options.depth() > 1 ? TRIES : FLAT_TRIES);
         MaatParser parser = new MaatParser(units, how);
         int levels = cap > 0 ? cap + 1 : 1;
         int loop = options.loop();
@@ -142,7 +168,9 @@ public final class MaatPacker {
                 for (int t = 0; t < levels; t++) {
                     terminal[t] = tail.value(t);
                 }
-                begun = parser.write(parser.plan(0, loop, terminal), 0);
+                // at version 2 no call is open at the rewind point
+                begun = parser.write(parser.plan(0, loop, terminal), 0,
+                        options.depth() > 1);
             }
             parser.write(tail, begun);
             parser.tail(Token.end());
@@ -150,7 +178,7 @@ public final class MaatPacker {
         byte[] stream = parser.stream().toArray();
         MaatFormat.File file = new MaatFormat.File(unit, n * unit,
                 rewind < 0 ? MaatFormat.NO_REWIND : rewind * unit, options.reach(),
-                options.period(), options.cap(), stream);
+                options.period(), options.cap(), parser.deepest(), stream);
         byte[] bytes = MaatFormat.write(file);
         int mostReads = check(file, Arrays.copyOf(data, n * unit), loopUnits, rewind);
         if (capped && mostReads > options.cap()) {
@@ -158,7 +186,8 @@ public final class MaatPacker {
                     + " tokens under a cap of " + options.cap());
         }
         return new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
-                parser.copies(), parser.calls(), loopUnits, rewind, mostReads);
+                parser.copies(), parser.calls(), parser.deepest(), loopUnits, rewind,
+                mostReads);
     }
 
     /**
@@ -182,7 +211,8 @@ public final class MaatPacker {
         if (file.cap() == 0) {
             return 0;
         }
-        MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit);
+        MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit,
+                file.depth());
         int most = 0;
         for (int at = 0; at < file.size() / unit; at += file.period()) {
             decoder.refill(Math.min(file.period(), file.size() / unit - at));

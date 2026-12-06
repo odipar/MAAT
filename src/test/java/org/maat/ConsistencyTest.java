@@ -57,7 +57,7 @@ final class ConsistencyTest {
         for (String name : List.of("MAAT_wrap.S", "MAAT_ring.S")) {
             String text = Files.readString(Path.of("68k", name));
             String line = String.format("MAAT_SIGNATURE  equ     $%08X+MAAT_UNIT",
-                    MaatFormat.signature(0));
+                    MaatFormat.signature(0, 1));
             assertTrue(text.contains(line), name + " lacks " + line);
         }
     }

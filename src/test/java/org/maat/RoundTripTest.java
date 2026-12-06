@@ -43,7 +43,31 @@ final class RoundTripTest {
             }
         }
         out.add(far);
+        out.add(phrases(random));
         return out;
+    }
+
+    /**
+     * Four patterns of eight values, each held three bytes, in three bars of
+     * four patterns, in an order of sixteen bars: a call of a bar contains
+     * the calls of its patterns.
+     */
+    static byte[] phrases(Random random) {
+        byte[][] patterns = new byte[4][24];
+        for (byte[] pattern : patterns) {
+            for (int i = 0; i < pattern.length; i++) {
+                pattern[i] = (byte) (i == 0 ? random.nextInt(256)
+                        : pattern[i - 1] + (i % 3 == 0 ? random.nextInt(5) : 0));
+            }
+        }
+        int[][] bars = {{0, 1, 0, 2}, {0, 1, 3, 2}, {3, 3, 1, 2}};
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (int bar : new int[] {0, 0, 1, 0, 2, 0, 1, 0, 0, 1, 2, 2, 0, 1, 0, 0}) {
+            for (int pattern : bars[bar]) {
+                out.writeBytes(patterns[pattern]);
+            }
+        }
+        return out.toByteArray();
     }
 
     @Test
@@ -137,12 +161,69 @@ final class RoundTripTest {
         assertEquals(file.reach(), back.reach());
         assertEquals(file.cap(), back.cap());
         byte[] wrong = bytes.clone();
-        wrong[2] = 2;
+        wrong[2] = 3;
         assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(wrong));
         byte[] odd = bytes.clone();
         odd[7] = 9;
         assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(odd));
         assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(new byte[10]));
+        byte[] flatWithD = bytes.clone();
+        flatWithD[19] = 2;
+        assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(flatWithD));
+    }
+
+    @Test
+    void aFileOfDAbove1IsVersion2AndAFileOfD1IsVersion1() {
+        byte[] stream = {0, 0, 0, 0};
+        byte[] deep = MaatFormat.write(new MaatFormat.File(1, 4, -1, 100, 0, 0, 3, stream));
+        assertEquals(0x4D410201, MaatFormat.longAt(deep, 0));
+        assertEquals(3, MaatFormat.wordAt(deep, 18));
+        assertEquals(3, MaatFormat.read(deep).depth());
+        byte[] flat = MaatFormat.write(new MaatFormat.File(1, 4, -1, 100, 0, 0, 1, stream));
+        assertEquals(0x4D410101, MaatFormat.longAt(flat, 0));
+        assertEquals(0, MaatFormat.wordAt(flat, 18));
+        assertEquals(1, MaatFormat.read(flat).depth());
+        byte[] none = deep.clone();
+        none[19] = 0;
+        assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(none));
+    }
+
+    /** The stream of the example of doc/SPEC.md 3.5, two calls open at once. */
+    static final byte[] NESTED = {(byte) 0x81, 'A', 'B', 2, (byte) 0xFE,
+        0, 5, 0, 9, 0, 6, 0, 10, 0, 0, 0, 0};
+
+    @Test
+    void theExampleOfTheSpecificationReadsAtADOf2AndIsAnErrorAt1() {
+        MaatFormat.File file = new MaatFormat.File(1, 14, -1, 256, 0, 0, 2, NESTED);
+        assertArrayEquals("ABABABABABABAB".getBytes(), MaatDecoder.decode(file, 1));
+        MaatDecoder decoder = new MaatDecoder(NESTED, 1, 256, 2);
+        decoder.refill(14);
+        assertEquals(2, decoder.deepest());
+        MaatFormat.File flat = new MaatFormat.File(1, 14, -1, 256, 0, 0, 1, NESTED);
+        assertThrows(IllegalStateException.class, () -> MaatDecoder.decode(flat, 1));
+    }
+
+    @Test
+    void everyInputReadsBackAtEveryD() {
+        int deepest = 1;
+        for (byte[] input : inputs()) {
+            for (int unit : new int[] {1, 2, 4}) {
+                for (int depth : new int[] {1, 2, 6}) {
+                    MaatPacker.Options options = MaatPacker.Options.of(unit).withReach(16)
+                            .withCap(16, 3).withDepth(depth);
+                    MaatPacker.Result result = MaatPacker.pack(input, options);
+                    MaatFormat.File file = MaatFormat.read(result.file());
+                    assertEquals(result.depth(), file.depth());
+                    assertTrue(file.depth() <= depth);
+                    assertEquals(file.depth() > 1 ? 2 : 1, result.file()[2]);
+                    assertArrayEquals(Arrays.copyOf(input, file.size()),
+                            MaatDecoder.decode(file, 1));
+                    assertTrue(result.mostReads() <= 3);
+                    deepest = Math.max(deepest, file.depth());
+                }
+            }
+        }
+        assertTrue(deepest > 2, "no input packs with calls more than 2 deep");
     }
 
     @Test
