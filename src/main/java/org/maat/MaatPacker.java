@@ -72,9 +72,9 @@ public final class MaatPacker {
 
     /**
      * A packed file and its figures: the tokens written (the tail among
-     * them), the copies and calls among them, D of the file, the units of a loop token or
-     * 0, the rewind point in units or -1, and the most tokens one refill of
-     * a period reads on the first pass, or 0 without a cap.
+     * them), the copies and calls among them, D of the file, the units of a
+     * loop token or 0, the rewind point in units or -1, and the most tokens
+     * one refill of a period reads on the first pass, or 0 without a cap.
      */
     public record Result(byte[] file, int unit, int size, int stream, int tokens,
                          int copies, int calls, int depth, int loopUnits, int rewind,

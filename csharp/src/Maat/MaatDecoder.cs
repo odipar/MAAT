@@ -3,49 +3,90 @@ namespace Maat;
 /// <summary>
 /// The reference decoder, a refill at a time, in the steps the 68000
 /// decoders make. A refill reads a token only where its budget is left and
-/// the token in hand has ended. Every rule of doc/SPEC.md a stream can
-/// break is checked, and a broken rule is an InvalidDataException.
+/// the token in hand has ended. A call opens with its span and the
+/// position behind it, and closes where the stream reaches the end of its
+/// span; at most D calls are open at once. Every rule of doc/SPEC.md a
+/// stream can break is checked, and a broken rule is an
+/// InvalidDataException.
 /// </summary>
 public sealed class MaatDecoder
 {
-    /// <summary>The registers of the decoder but the write pointer: a
-    /// rewind saves these.</summary>
+    /// <summary>The registers of the decoder but the write pointer, and the
+    /// open calls, outermost first: a rewind saves these.</summary>
     public record struct Saved(int At, int Left, bool FromRing, int Source, int Offset,
-            int SpanEnd, int Back, bool Ended);
+            int[] SpanEnds, int[] Backs, bool Ended);
+
+    /// <summary>The registers of the decoder but the write pointer and the
+    /// open calls.</summary>
+    private struct Registers
+    {
+        internal int At;        // the stream position
+        internal int Left;      // units left of the token in hand
+        internal bool FromRing; // the source is the ring, at Offset
+        internal int Source;    // or the stream, from this byte on
+        internal int Offset;    // bytes back from the write pointer
+        internal bool Ended;
+    }
 
     private readonly byte[] stream;
     private readonly int unit;
     private readonly byte[] ring;
+    private readonly int[] spanEnds;    // where the span of each open call ends
+    private readonly int[] backs;       // where the stream goes on behind each
+    private int open;                   // the open calls, the innermost last
     private int write;
     private int written;
-    private Saved s;
+    private Registers s;
 
     /// <summary>A decoder of stream at unit size unit through a ring of
-    /// ringSize bytes.</summary>
-    public MaatDecoder(byte[] stream, int unit, int ringSize)
+    /// ringSize bytes, with at most depth calls open.</summary>
+    public MaatDecoder(byte[] stream, int unit, int ringSize, int depth = 1)
     {
         if (ringSize < unit || ringSize % unit != 0)
         {
             throw new ArgumentException($"a ring of {ringSize} bytes at k = {unit}");
         }
+        if (depth < 1 || depth > MaatFormat.DepthMost)
+        {
+            throw new ArgumentException($"a D of {depth}");
+        }
         this.stream = stream;
         this.unit = unit;
         ring = new byte[ringSize];
-        s.SpanEnd = -1;
+        spanEnds = new int[depth];
+        backs = new int[depth];
     }
 
     /// <summary>The tokens the last refill read, calls among them.</summary>
     public int Reads { get; private set; }
 
+    /// <summary>The most calls open at once since the first refill.</summary>
+    public int Deepest { get; private set; }
+
     /// <summary>Whether the decoder has read the end code.</summary>
     public bool Ended => s.Ended;
 
     /// <summary>The registers a rewind saves.</summary>
-    public Saved Save() => s;
+    public Saved Save() => new(s.At, s.Left, s.FromRing, s.Source, s.Offset,
+            spanEnds[..open], backs[..open], s.Ended);
 
     /// <summary>Restores the registers a rewind saves; the write pointer is
     /// left as it is.</summary>
-    public void Restore(Saved saved) => s = saved;
+    public void Restore(Saved saved)
+    {
+        s = new Registers
+        {
+            At = saved.At,
+            Left = saved.Left,
+            FromRing = saved.FromRing,
+            Source = saved.Source,
+            Offset = saved.Offset,
+            Ended = saved.Ended,
+        };
+        open = saved.SpanEnds.Length;
+        saved.SpanEnds.CopyTo(spanEnds, 0);
+        saved.Backs.CopyTo(backs, 0);
+    }
 
     private static InvalidDataException Bad(string reason) => new(reason);
 
@@ -98,9 +139,9 @@ public sealed class MaatDecoder
     public int PeekTail()
     {
         int here = s.At;
-        if (here == s.SpanEnd)
+        for (int i = open - 1; i >= 0 && here == spanEnds[i]; i--)
         {
-            here = s.Back;
+            here = backs[i];
         }
         Need(here, 4);
         if (U8(here) != 0 || U8(here + 1) != 0)
@@ -119,10 +160,10 @@ public sealed class MaatDecoder
     {
         while (true)
         {
-            if (s.At == s.SpanEnd)
+            while (open > 0 && s.At == spanEnds[open - 1])
             {
-                s.At = s.Back;
-                s.SpanEnd = -1;
+                open--;
+                s.At = backs[open];
             }
             if (unit > 1 && s.At % 2 != 0)
             {
@@ -140,7 +181,7 @@ public sealed class MaatDecoder
                 s.At += 3;
                 if (span == 0)
                 {
-                    if (s.SpanEnd >= 0)
+                    if (open > 0)
                     {
                         throw Bad($"a loop or the end code inside the span of a call, at {start}");
                     }
@@ -159,9 +200,10 @@ public sealed class MaatDecoder
                     s.Left = 65535;
                     return true;
                 }
-                if (s.SpanEnd >= 0)
+                if (open == spanEnds.Length)
                 {
-                    throw Bad($"a call inside the span of a call, at {start}");
+                    throw Bad(open == 1 ? $"a call inside the span of a call, at {start}"
+                            : $"a call while {open} calls are open, at {start}");
                 }
                 if (word < 1 || word > MaatFormat.BackMost || s.At - word < 0)
                 {
@@ -172,9 +214,10 @@ public sealed class MaatDecoder
                     throw Bad($"the span of the call at {start} runs past it");
                 }
                 Reads++;
-                s.Back = s.At;
+                backs[open] = s.At;
                 s.At -= word;
-                s.SpanEnd = s.At + span;
+                spanEnds[open++] = s.At + span;
+                Deepest = Math.Max(Deepest, open);
                 continue;
             }
             if (control < 0x80)
@@ -243,7 +286,7 @@ public sealed class MaatDecoder
                 s.Left = control - 0xBF;
                 RingAt(1);
             }
-            if (s.SpanEnd >= 0 && s.At > s.SpanEnd)
+            if (open > 0 && s.At > spanEnds[open - 1])
             {
                 throw Bad($"the token at {start} runs past the end of its span");
             }
@@ -289,7 +332,7 @@ public sealed class MaatDecoder
     public static byte[] Decode(MaatFormat.File f, int passes)
     {
         int unit = f.Unit;
-        MaatDecoder d = new(f.Stream, unit, f.Reach * unit);
+        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth);
         int size = f.Size / unit;
         int rewind = f.Rewind >= 0 ? f.Rewind / unit : -1;
         List<byte> out_ = [];
@@ -298,6 +341,10 @@ public sealed class MaatDecoder
         {
             out_.AddRange(d.Whole(rewind));
             saved = d.Save();
+            if (f.Depth > 1 && d.open > 0)
+            {
+                throw Bad("a call open at the rewind point, in a file of version 2");
+            }
             out_.AddRange(d.Whole(size - rewind));
         }
         else

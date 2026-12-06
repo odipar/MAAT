@@ -6,17 +6,37 @@ namespace Maat;
 /// </summary>
 public static class MaatPacker
 {
+    /// <summary>The calls of the defaults: at most this many open at
+    /// once.</summary>
+    public const int Depth = 6;
+
+    /// <summary>The latest tokens a call is tried at, where D is above
+    /// 1.</summary>
+    public const int Tries = 64;
+
+    /// <summary>The latest tokens a call is tried at, where D is 1.</summary>
+    public const int FlatTries = 16;
+
     /// <summary>
     /// How a stream is packed: the unit size, the reach in units, the
     /// period and the cap (both 0 for none), the loop point in units or -1,
-    /// and whether copies and calls are written.
+    /// whether copies and calls are written, and D, the most calls open at
+    /// once.
     /// </summary>
     public sealed record Options(int Unit, int Reach, int Period, int Cap, int Loop,
-            bool Calls, bool Copies)
+            bool Calls, bool Copies, int Depth)
     {
-        /// <summary>The widest reach, without a cap or a loop.</summary>
+        /// <summary>Options of D = 1.</summary>
+        public Options(int unit, int reach, int period, int cap, int loop, bool calls,
+                bool copies)
+                : this(unit, reach, period, cap, loop, calls, copies, 1)
+        {
+        }
+
+        /// <summary>The widest reach, without a cap or a loop, D =
+        /// 6.</summary>
         public static Options Of(int unit) =>
-                new(unit, MaatFormat.ReachMost(unit), 0, 0, -1, true, true);
+                new(unit, MaatFormat.ReachMost(unit), 0, 0, -1, true, true, MaatPacker.Depth);
 
         /// <summary>These options at a reach of reach units.</summary>
         public Options WithReach(int reach) => this with { Reach = reach };
@@ -28,18 +48,22 @@ public static class MaatPacker
         /// period units.</summary>
         public Options WithCap(int period, int cap) => this with { Period = period, Cap = cap };
 
+        /// <summary>These options with at most depth calls open at
+        /// once.</summary>
+        public Options WithDepth(int depth) => this with { Depth = depth };
+
         /// <summary>These options without copies and calls.</summary>
         public Options Plain() => this with { Calls = false, Copies = false };
     }
 
     /// <summary>
     /// A packed file and its figures: the unit, the output size in bytes,
-    /// the stream's bytes, the tokens, the copies and calls among them, the
-    /// loop in units or 0, the rewind point in units or -1, and the most
-    /// tokens a refill of a period read.
+    /// the stream's bytes, the tokens, the copies and calls among them, D
+    /// of the file, the loop in units or 0, the rewind point in units or -1,
+    /// and the most tokens a refill of a period read.
     /// </summary>
     public sealed record Result(byte[] File, int Unit, int Size, int Stream, int Tokens,
-            int Copies, int Calls, int LoopUnits, int Rewind, int MostReads);
+            int Copies, int Calls, int Depth, int LoopUnits, int Rewind, int MostReads);
 
     /// <summary>data packed, read back and returned.</summary>
     /// <exception cref="ArgumentException">where the options do not fit the
@@ -64,6 +88,10 @@ public static class MaatPacker
                 || o.Cap < 0 || o.Cap > 65535)
         {
             throw new ArgumentException($"a period of {o.Period} units with a cap of {o.Cap}");
+        }
+        if (o.Depth < 1 || o.Depth > MaatFormat.DepthMost)
+        {
+            throw new ArgumentException($"a D of {o.Depth} is not 1..{MaatFormat.DepthMost}");
         }
         uint[] units = MaatFormat.Split(data, unit);
         int n = units.Length;
@@ -98,7 +126,7 @@ public static class MaatPacker
         int period = capped ? o.Period : 0;
         int cap = capped ? o.Cap : 0;
         MaatParser r = new(units, new ParseOptions(unit, o.Reach, period, cap, o.Calls,
-                o.Copies));
+                o.Copies, o.Depth, o.Depth > 1 ? Tries : FlatTries));
         int levels = cap > 0 ? cap + 1 : 1;
         int loopUnits = 0, rewind = -1;
         if (o.Loop < 0)
@@ -129,14 +157,16 @@ public static class MaatPacker
                 {
                     terminal[t] = tail.Value(t);
                 }
-                begun = r.Write(r.Program(0, o.Loop, terminal), 0);
+                // at version 2 no call is open at the rewind point
+                begun = r.Write(r.Program(0, o.Loop, terminal), 0, o.Depth > 1);
             }
             r.Write(tail, begun);
             r.Tail(new Token(TokenKind.End));
         }
         byte[] stream = r.Stream.Bytes();
         int rewindBytes = rewind >= 0 ? rewind * unit : MaatFormat.NoRewind;
-        MaatFormat.File f = new(unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, stream);
+        MaatFormat.File f = new(unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap,
+                r.Deepest, stream);
         byte[] padded = new byte[n * unit];
         data.CopyTo(padded, 0);
         int most = Check(f, padded, loopUnits, rewind);
@@ -146,7 +176,7 @@ public static class MaatPacker
                     + $" of {o.Cap}");
         }
         return new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
-                r.Copies, r.Calls, loopUnits, rewind, most);
+                r.Copies, r.Calls, r.Deepest, loopUnits, rewind, most);
     }
 
     /// <summary>A file read back: three passes against the input, and the
@@ -172,7 +202,7 @@ public static class MaatPacker
         {
             return 0;
         }
-        MaatDecoder d = new(f.Stream, unit, f.Reach * unit);
+        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth);
         int most = 0;
         for (int at = 0; at < f.Size / unit; at += f.Period)
         {

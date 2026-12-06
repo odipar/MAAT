@@ -29,8 +29,8 @@ environment, a file in and the same bytes back.
 A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
-format's: the format is 1 ([SPEC.md](SPEC.md)), and a module is versioned
-from v0.
+format's: the format is 2, and 1 for a file whose calls are 1 deep
+([SPEC.md](SPEC.md) 8), and a module is versioned from v0.
 
 ## Published
 

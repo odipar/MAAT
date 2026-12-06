@@ -8,6 +8,12 @@ call: a 68000 raises an address error there, and Unicorn does not.
 The inputs are built here, from a seeded generator, and from the files of
 $MAAT_CORPUS where that names a directory: a rig reads them all at every
 unit and every option it covers.
+
+A rig packs every input at each D of DEPTHS and decodes it with a build of
+that MAAT_DEPTH: D = 1 writes version 1, which the build of the default
+MAAT_DEPTH reads, and D = 6, the packer's default, writes version 2, which
+nests calls. A decoder of a MAAT_DEPTH above 1 keeps its open calls at
+CALLS, below CALLS_TOP.
 """
 
 import os
@@ -37,9 +43,15 @@ CODE = 0x10000           # the decoder
 RING = 0x20000           # the ring, or the output of MAAT.S
 STACK = 0x80000
 DONE = 0x90000           # the return address a call comes back to
+CALLS = 0xA0000          # the stack of open calls, MAAT_DEPTH above 1
+CALLS_TOP = CALLS + 0x800
 STREAM = 0x100000        # the stream, behind the header of the file
 SIZES = ((CODE, 0x10000), (RING, 0x60000), (STACK, 0x10000), (DONE, 0x1000),
-         (STREAM, 0x100000))
+         (CALLS, 0x1000), (STREAM, 0x100000))
+
+# The D a rig packs each input at, and the MAAT_DEPTH of the build it
+# decodes the file with.
+DEPTHS = (1, 6)
 
 A = [UC_M68K_REG_A0, UC_M68K_REG_A1, UC_M68K_REG_A2, UC_M68K_REG_A3,
      UC_M68K_REG_A4, UC_M68K_REG_A5, UC_M68K_REG_A6, UC_M68K_REG_A7]
@@ -91,10 +103,29 @@ def assemble(name, unit, **symbols):
     return built
 
 
+def decoder(name, unit, depth):
+    """68k/`name` at `unit` built for files of D = `depth`: the default
+    MAAT_DEPTH at 1, and MAAT_DEPTH = `depth` above it. The build of
+    MAAT_DEPTH 1 is the build of the default."""
+    if depth == 1:
+        built = assemble(name, unit)
+        assert built[0] == assemble(name, unit, MAAT_DEPTH=1)[0], \
+            "%s at k=%d: MAAT_DEPTH 1 differs from the default" % (name, unit)
+        return built
+    return assemble(name, unit, MAAT_DEPTH=depth)
+
+
 def pack(data, *flags):
     """The MAAT file the Java packer writes of `data` under `flags`."""
     return run(["java", "-ea", "-cp", str(CLASSES), "org.maat.Maat", "-silent"]
                + list(flags), data)
+
+
+def depth(file):
+    """D of a file: the word at byte 18 at version 2, and 1 at version 1."""
+    version = file[2]
+    assert version in (1, 2), "version %d" % version
+    return struct.unpack(">H", file[18:20])[0] if version == 2 else 1
 
 
 def header(file):
@@ -121,6 +152,7 @@ class Machine:
         self.mu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self._aligned)
         self.cycles = m68k_cycles.Cycles(self)
         self.reads = 0
+        self.low = CALLS_TOP
         read = CODE + labels["maat_read"]
         self.mu.hook_add(UC_HOOK_CODE, self._read, begin=read, end=read)
 
@@ -130,6 +162,12 @@ class Machine:
 
     def _read(self, mu, address, size, data):
         self.reads += 1
+        self.low = min(self.low, mu.reg_read(A[5]))
+
+    def stacked(self):
+        """The most calls on the stack at CALLS at once so far: 0 for a
+        build of MAAT_DEPTH 1, whose a5 is a stream position."""
+        return (CALLS_TOP - self.low) // 8
 
     def get(self, register):
         return self.mu.reg_read(register)

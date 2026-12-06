@@ -9,8 +9,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The rigs under 68k/test/emu, each a process: every file the packer writes
- * decoded by the three 68000 decoders under Unicorn. bin/suite requires
- * python3 with unicorn and rmac, so these do not skip there.
+ * at a D of 1 and of 6 decoded by the three 68000 decoders, built at that
+ * MAAT_DEPTH, under Unicorn. bin/suite requires python3 with unicorn and
+ * rmac, so these do not skip there.
  */
 final class RigsTest {
 

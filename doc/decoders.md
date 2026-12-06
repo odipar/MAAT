@@ -1,17 +1,30 @@
 # The 68000 decoders
 
-Three decoders, each built for one unit size with `MAAT_UNIT`. Each file
+Three decoders, each built for one unit size with `MAAT_UNIT` and for at
+most `MAAT_DEPTH` calls open at once, 1 where it is not set. Each file
 defines its contract and its numbered assumptions; this document covers
 what they share and which one a caller uses. The format they read
 is [SPEC.md](SPEC.md).
 
-| decoder | k = 1 | k = 2 | k = 4 | calls |
-|---|---:|---:|---:|---|
-| [MAAT.S](../68k/MAAT.S) | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
-| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
-| [MAAT_ring.S](../68k/MAAT_ring.S) | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
+A build of `MAAT_DEPTH` 1 reads files of version 1, where a span does not
+contain a call. A build of a `MAAT_DEPTH` above 1 reads files of both
+versions whose D is at most `MAAT_DEPTH`; the packer's default D is 6. The
+code is the same at every `MAAT_DEPTH` above 1, so the build at 6 is the
+size of any of them.
 
-ConsistencyTest assembles each with rmac and reads the table back.
+| decoder | `MAAT_DEPTH` | k = 1 | k = 2 | k = 4 | calls |
+|---|---:|---:|---:|---:|---|
+| [MAAT.S](../68k/MAAT.S) | 1 | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
+| [MAAT.S](../68k/MAAT.S) | 6 | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
+| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 1 | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 6 | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_ring.S](../68k/MAAT_ring.S) | 1 | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_ring.S](../68k/MAAT_ring.S) | 6 | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
+
+ConsistencyTest assembles each with rmac and reads the table back. A
+build of a `MAAT_DEPTH` above 1 is the size of the build of 1: a call
+pushes two longs where it sets one register, and `MAAT_init` leaves `a5`
+as the caller passes it.
 
 ## Which one
 
@@ -37,8 +50,8 @@ Eight registers, in the order a DTX reader moves them with
 | `a0` | the next byte of the stream |
 | `a1` | the write pointer |
 | `a2` | the stream source of a literal run or a copy |
-| `a4` | where the span of a call ends, or 0 outside a call |
-| `a5` | where the stream goes on behind a call |
+| `a4` | where the span of the innermost open call ends, or 0 outside a call |
+| `a5` | at `MAAT_DEPTH` 1, where the stream goes on behind the call; above 1, the top of the stack of open calls |
 | `d0.l` | N in the upper word and `-ring_start.low` in the lower, in the ring decoders |
 | `d1.w` | the units left of the token in hand |
 | `d2.w` | the source: `-offset` bytes back from `a1` where negative, `a2` where 0 |
@@ -53,6 +66,12 @@ ring.
 Only `d6`, `d7` and `a6` survive a call, and in MAAT.S `d0` too. `d3.w` is
 the budget in units on the way in.
 
+At a `MAAT_DEPTH` above 1 the open calls are a stack in memory, 8 bytes a
+call, that grows down. The caller reserves `MAAT_DEPTH`*8 bytes for a
+decoder, at an even address, and passes the address just past them in `a5`
+to `MAAT_init`, which sets `a4` to 0 and leaves `a5` as it is. The caller
+keeps the bytes between calls, as it keeps the registers.
+
 ## A call, step by step
 
 A call copies segments: the fewer of the units left of the token in hand
@@ -63,9 +82,24 @@ runs the second, which counts passes of 16.
 
 A token is one control byte, read with `move.b`, and its operands. At k = 2
 and k = 4 a word operand is on an even byte and read with one `move.w`; at
-k = 1 its high byte goes through the stack. A call token saves the stream
-position in `a5`, points `a0` at the span and sets `a4` to its end; the
-read of the next token compares `a0` with `a4` and returns to `a5` there.
+k = 1 its high byte goes through the stack. At `MAAT_DEPTH` 1 a call token
+saves the stream position in `a5`, points `a0` at the span and sets `a4` to
+its end; the read of the next token compares `a0` with `a4` and returns to
+`a5` there, with `a4` set to 0.
+
+Above a `MAAT_DEPTH` of 1 a call token pushes `a4`, the span end of the
+open call around it or 0 outside one, then the position behind the token,
+onto the stack at `a5`, and points `a0` at the span and `a4` at its end, as
+at 1. Where the read of a token finds `a0` equal to `a4`, it pops `a0`,
+then `a4`, and compares again: where a call token is the last token of a
+span, its span ends where the span around it ends, and two open calls
+close at one read.
+
+A build of `MAAT_DEPTH` 1 assembles to the bytes of the decoders of
+version 1, at the same cycles. Above 1, a call token pushes two longs where
+it moves one register at 1, and a close pops two longs and compares again
+where it moves two registers at 1.
+
 The end code and the loop token step `a0` back four bytes, so the next read
 reads them again: the end code ends the call, and the loop token arms a
 match of 65535 units at its offset.
@@ -76,3 +110,17 @@ A loop longer than the reach is replayed by the caller, and no decoder has
 code for it: where the output reaches the rewind point, the caller saves
 `d0-d2/a0/a2/a4-a5`; where it reaches O, the caller restores them, every
 pass. A DTX reader does this with the mark that splits a refill.
+
+At version 2 no call is open where the output reaches R (SPEC.md 7).
+MAAT_wrap.S reads a token only where its budget is left, so after a
+`MAAT_resume` that ends at R it is outside a call with the stack
+empty, and the registers are the whole state there. At version 1 a call may
+be open at R, and a file of version 1 that rewinds with a call open there
+needs a build of MAAT_wrap.S at `MAAT_DEPTH` 1.
+
+MAAT.S and MAAT_ring.S read the next token as soon as the one in hand
+ends, so a `MAAT_resume` that ends at R has read the token after R, and
+where that is a call token, its call is open. Above a `MAAT_DEPTH` of 1 the
+caller saves the bytes from `a5` up to the `a5` it passed to `MAAT_init`
+with the registers, `MAAT_DEPTH`*8 bytes at most, and restores them with
+the registers. Files of both versions rewind this way.

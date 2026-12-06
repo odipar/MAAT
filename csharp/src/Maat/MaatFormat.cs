@@ -12,8 +12,13 @@ public static class MaatFormat
     /// <summary>'MA', the top half of every signature.</summary>
     public const uint Magic = 0x4D410000;
 
-    /// <summary>The third byte of the signature.</summary>
-    public const int Version = 1;
+    /// <summary>The third byte of the signature. Version 2 has calls in a
+    /// span and D; a file of version 1 is a file of version 2 with a D of 1,
+    /// and is written as version 1.</summary>
+    public const int Version = 2;
+
+    /// <summary>The version of a file whose D is 1.</summary>
+    public const int FlatVersion = 1;
 
     /// <summary>The bytes before the stream.</summary>
     public const int HeaderSize = 20;
@@ -42,10 +47,21 @@ public static class MaatFormat
     /// <summary>The most stream bytes one call replays.</summary>
     public const int SpanMost = 255;
 
+    /// <summary>The largest D, the most calls open at once.</summary>
+    public const int DepthMost = 255;
+
     private const int OffsetRewind = 8;
 
-    /// <summary>Magic, version and k in one long.</summary>
-    public static uint Signature(int unit) => Magic | (uint)Version << 8 | (uint)unit;
+    /// <summary>The offset of D in the header.</summary>
+    public const int OffsetDepth = 18;
+
+    /// <summary>Magic, version and k in one long, for a file of D =
+    /// depth.</summary>
+    public static uint Signature(int unit, int depth = 1) =>
+            Magic | (uint)VersionOf(depth) << 8 | (uint)unit;
+
+    /// <summary>The version a file of D = depth is written as.</summary>
+    public static int VersionOf(int depth) => depth > 1 ? Version : FlatVersion;
 
     /// <summary>Whether unit is 1, 2 or 4.</summary>
     public static bool IsUnitSize(int unit) => unit is 1 or 2 or 4;
@@ -66,28 +82,38 @@ public static class MaatFormat
     /// <summary>
     /// A file read back: the unit size, the output size in bytes, the
     /// rewind point in bytes or NoRewind, the reach in units, the period
-    /// and the cap, and the stream.
+    /// and the cap, D, and the stream.
     /// </summary>
     public sealed record File(int Unit, int Size, int Rewind, int Reach, int Period,
-            int Cap, byte[] Stream);
+            int Cap, int Depth, byte[] Stream)
+    {
+        /// <summary>A file of D = 1.</summary>
+        public File(int unit, int size, int rewind, int reach, int period, int cap,
+                byte[] stream)
+                : this(unit, size, rewind, reach, period, cap, 1, stream)
+        {
+        }
+    }
 
     /// <summary>The header and the stream, as a file.</summary>
     public static byte[] Write(File f)
     {
         byte[] out_ = new byte[HeaderSize + f.Stream.Length];
-        BinaryPrimitives.WriteUInt32BigEndian(out_.AsSpan(0), Signature(f.Unit));
+        BinaryPrimitives.WriteUInt32BigEndian(out_.AsSpan(0), Signature(f.Unit, f.Depth));
         BinaryPrimitives.WriteInt32BigEndian(out_.AsSpan(4), f.Size);
         BinaryPrimitives.WriteInt32BigEndian(out_.AsSpan(OffsetRewind), f.Rewind);
         BinaryPrimitives.WriteUInt16BigEndian(out_.AsSpan(12), (ushort)f.Reach);
         BinaryPrimitives.WriteUInt16BigEndian(out_.AsSpan(14), (ushort)f.Period);
         BinaryPrimitives.WriteUInt16BigEndian(out_.AsSpan(16), (ushort)f.Cap);
+        BinaryPrimitives.WriteUInt16BigEndian(out_.AsSpan(OffsetDepth),
+                (ushort)(f.Depth > 1 ? f.Depth : 0));
         f.Stream.CopyTo(out_, HeaderSize);
         return out_;
     }
 
     /// <summary>A file, its header checked.</summary>
     /// <exception cref="InvalidDataException">with the reason where the
-    /// bytes are not a MAAT file of this version</exception>
+    /// bytes are not a MAAT file of version 1 or 2</exception>
     public static File Read(byte[] b)
     {
         if (b.Length < HeaderSize)
@@ -100,9 +126,10 @@ public static class MaatFormat
             throw new InvalidDataException("not a MAAT file");
         }
         int version = (int)(signature >> 8 & 0xFF);
-        if (version != Version)
+        if (version != FlatVersion && version != Version)
         {
-            throw new InvalidDataException($"MAAT format version {version}, not {Version}");
+            throw new InvalidDataException($"MAAT format version {version},"
+                    + $" not {FlatVersion} or {Version}");
         }
         int unit = (int)(signature & 0xFF);
         if (CheckUnit(unit) is string problem)
@@ -131,11 +158,18 @@ public static class MaatFormat
         {
             throw new InvalidDataException($"a period of {period} with a cap of {capped}");
         }
-        if (BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(18)) != 0)
+        int depth = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(OffsetDepth));
+        if (version == FlatVersion && depth != 0)
         {
-            throw new InvalidDataException("bytes 18 and 19 of the header are not zero");
+            throw new InvalidDataException("bytes 18 and 19 of a header of version 1 are not"
+                    + " zero");
         }
-        return new File(unit, size, rewind, reach, period, capped, b[HeaderSize..]);
+        if (version == Version && (depth < 1 || depth > DepthMost))
+        {
+            throw new InvalidDataException($"a D of {depth} is not 1..{DepthMost}");
+        }
+        return new File(unit, size, rewind, reach, period, capped, Math.Max(depth, 1),
+                b[HeaderSize..]);
     }
 
     /// <summary>The input as k-byte units, big-endian, padded with zeros to

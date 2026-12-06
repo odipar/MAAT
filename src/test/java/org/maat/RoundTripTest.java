@@ -48,9 +48,9 @@ final class RoundTripTest {
     }
 
     /**
-     * Four patterns of eight values, each held three bytes, in three bars of
-     * four patterns, in an order of sixteen bars: a call of a bar contains
-     * the calls of its patterns.
+     * Four patterns of eight values, each repeated over three bytes, in
+     * three bars of four patterns, in an order of sixteen bars: a call of a
+     * bar contains the calls of its patterns.
      */
     static byte[] phrases(Random random) {
         byte[][] patterns = new byte[4][24];

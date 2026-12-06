@@ -13,7 +13,11 @@
 ; period. Set the unit size before including:
 ;
 ;       MAAT_UNIT   equ     2
+;       MAAT_DEPTH  equ     6
 ;               include "MAAT_wrap.S"
+;
+; MAAT_DEPTH is the most calls open at once, for a file whose spans contain
+; calls, and 1 where it is not set.
 ;
 ; THE END IS THE CALLER'S. For an output of O units the caller makes
 ; T = ceil(O/C) calls. A call past the end code returns with the units of
@@ -24,24 +28,38 @@
 ; The file is doc/SPEC.md's, and opening one is shown in MAAT.S. So is the
 ; rewind: a loop longer than the reach is replayed by saving the state
 ; registers but a1 at the rewind point and restoring them at O, every pass,
-; outside this decoder.
+; outside this decoder. At a MAAT_DEPTH above 1 no call is open at the
+; rewind point, so the registers are the whole state there.
 ;
 ; THE STATE, seeded by MAAT_init and kept between calls:
 ;
 ;   a0.l  the next byte of the stream   a1.l  the write pointer
 ;   a2.l  the stream source of literals and copies
-;   a4.l  where the span of a call ends, or 0 outside a call
-;   a5.l  where the stream goes on behind a call
+;   a4.l  where the span of the innermost open call ends, or 0 outside a
+;         call
+;   a5.l  at MAAT_DEPTH 1, where the stream goes on behind the call; above
+;         1, the top of the stack of open calls
 ;   d0.l  N : -ring_start.low
 ;   d1.w  units left of the token in hand
 ;   d2.w  the source, -offset bytes back from a1 where negative, a2 where
 ;         zero
 ;
-;   init in      a0.l the stream, a1.l the ring's first byte, d3.w N
+;   init in      a0.l the stream, a1.l the ring's first byte, d3.w N; at a
+;                MAAT_DEPTH above 1, a5.l the address just past
+;                MAAT_DEPTH*8 bytes the caller reserves, which MAAT_init
+;                leaves as it is
 ;   resume in    d3.w this call's budget in units
 ;   out          d3.w the units of the budget not written: 0 but at the end
 ;   clobbered    d3.w d4.l d5.l a3.l
 ;   untouched    d6 d7 a6
+;
+; At a MAAT_DEPTH above 1 the open calls are a stack in memory that grows
+; down from the a5 of MAAT_init, 8 bytes a call. A call token pushes a4,
+; then the position behind the token, points a0 at its span and sets a4 to
+; the span's end. At the read of a token, where a0 equals a4, the decoder
+; pops a0, then a4, and compares again: where a call token is the last
+; token of a span, two open calls close at one read. The caller reserves
+; MAAT_DEPTH*8 bytes below that a5 and keeps them between calls.
 ;
 ; ASSUMPTIONS, unchecked:
 ;
@@ -54,13 +72,29 @@
 ;      on an odd address
 ;   4. the stream is one the packer wrote: doc/SPEC.md 5 lists the rules,
 ;      and the reference decoder checks every one
+;   5. D of the file, or 1 at version 1, is at most MAAT_DEPTH, and above
+;      a MAAT_DEPTH of 1 the a5 of MAAT_init is even
+;   6. at a MAAT_DEPTH above 1 no call is open at the rewind point, as
+;      doc/SPEC.md 7 defines for version 2: a file of version 1 that
+;      rewinds with a call open there needs a build of MAAT_DEPTH 1
 ;
 ; A budget of 0 may read one token, and leaves a1 where it is.
 ; -----------------------------------------------------------------------------
 
-; 'MA', format version 1 and this build's unit size in one long: one cmp.l
-; against a file's first long checks all three.
+        .if ^^defined MAAT_DEPTH
+        .else
+MAAT_DEPTH      equ     1
+        .endif
+
+; 'MA', the format version and this build's unit size in one long: one
+; cmp.l against a file's first long checks all three. A build of a
+; MAAT_DEPTH above 1 is of version 2 and reads version 1 too, whose
+; signature is $4D410100+MAAT_UNIT.
+        .if MAAT_DEPTH>1
+MAAT_SIGNATURE  equ     $4D410200+MAAT_UNIT
+        .else
 MAAT_SIGNATURE  equ     $4D410100+MAAT_UNIT
+        .endif
 
 ; One unit copied at this build's size.
         .macro MAAT_MOVE
@@ -159,8 +193,8 @@ maat_copied:
         beq.s   maat_return
         tst.w   d1
         bne.s   maat_segment            ; the token goes on past the end
-; The next token, with the budget in d4. Where the span of a call has
-; ended, the stream goes on behind the call.
+; The next token, with the budget in d4. Where the span of the innermost
+; open call has ended, the call closes and the stream goes on behind it.
 maat_token:
         cmpa.l  a4,a0
         beq.s   maat_back
@@ -201,9 +235,15 @@ maat_ladder_end:
         bra.s   maat_copied
 
 maat_back:
+        .if MAAT_DEPTH>1
+        movea.l (a5)+,a0                ; the stream goes on behind the call
+        movea.l (a5)+,a4                ; in the span of the call around it,
+        bra.s   maat_token              ; which may end here too
+        .else
         movea.l a5,a0
         suba.l  a4,a4
         bra.s   maat_read
+        .endif
 
 ; A word follows: negative, minus the offset of a match in bytes; positive,
 ; how far before the end of this token a copy of the stream begins.
@@ -250,7 +290,12 @@ maat_zero:
         MAAT_WORD
         tst.w   d1
         beq.s   maat_tail
+        .if MAAT_DEPTH>1
+        move.l  a4,-(a5)                ; the span end of the call around it
+        move.l  a0,-(a5)                ; the stream goes on here
+        .else
         movea.l a0,a5                   ; the stream goes on here
+        .endif
         suba.w  d5,a0                   ; the span begins that far back
         lea     (a0,d1.w),a4            ; and ends d1 bytes on
         bra.w   maat_read
@@ -264,7 +309,9 @@ maat_loop:
         moveq   #-1,d1                  ; and the token again after it
         bra.w   maat_segment
 
-; MAAT_init: a0 = the stream, a1 = the ring's first byte, d3.w = N.
+; MAAT_init: a0 = the stream, a1 = the ring's first byte, d3.w = N, and
+; above a MAAT_DEPTH of 1, a5 = the address just past the stack of open
+; calls.
 MAAT_init:
         move.w  d3,d0
         swap    d0
@@ -274,5 +321,7 @@ MAAT_init:
         moveq   #0,d1                   ; no token in hand
         suba.l  a4,a4                   ; outside a call
         movea.l a0,a2
+        .if MAAT_DEPTH=1
         movea.l a0,a5
+        .endif
         rts

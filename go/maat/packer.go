@@ -5,25 +5,37 @@ import (
 	"fmt"
 )
 
+// D of DefaultOptions, and the latest tokens a call is tried at.
+const (
+	Depth     = 6  // D of DefaultOptions
+	Tries     = 64 // the tokens a call is tried at, where D is above 1
+	FlatTries = 16 // the tokens a call is tried at, where D is 1
+)
+
 // Options is how a stream is packed: the unit size, the reach in units,
 // the period and the cap (both 0 for none), the loop point in units or
-// -1, and whether copies and calls are written.
+// -1, whether copies and calls are written, and D, the most calls open at
+// once. A Depth of 0 is a D of 1.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
+	Depth                          int
 }
 
-// DefaultOptions is the widest reach, without a cap or a loop.
+// DefaultOptions is the widest reach, without a cap or a loop, D = 6.
 func DefaultOptions(unit int) Options {
-	return Options{Unit: unit, Reach: ReachMost(unit), Loop: -1, Calls: true, Copies: true}
+	return Options{Unit: unit, Reach: ReachMost(unit), Loop: -1, Calls: true, Copies: true,
+		Depth: Depth}
 }
 
-// Result is a packed file and its figures, as MaatPacker.Result.
+// Result is a packed file and its figures, as MaatPacker.Result: Depth is
+// D of the file.
 type Result struct {
-	File                             []byte
-	Unit, Size, Stream, Tokens       int
-	Copies, Calls, LoopUnits, Rewind int
-	MostReads                        int
+	File                       []byte
+	Unit, Size, Stream, Tokens int
+	Copies, Calls, Depth       int
+	LoopUnits, Rewind          int
+	MostReads                  int
 }
 
 // Pack packs data, reads the file back, and returns it.
@@ -42,6 +54,10 @@ func Pack(data []byte, o Options) (Result, error) {
 		o.Cap < 0 || o.Cap > 65535 {
 		return Result{}, fmt.Errorf("a period of %d units with a cap of %d", o.Period, o.Cap)
 	}
+	if o.Depth < 0 || o.Depth > DepthMost {
+		return Result{}, fmt.Errorf("a D of %d is not 1..%d", o.Depth, DepthMost)
+	}
+	o.Depth = max(o.Depth, 1)
 	units := Split(data, unit)
 	n := len(units)
 	if o.Loop >= n {
@@ -74,7 +90,12 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if capped {
 		period, cap = o.Period, o.Cap
 	}
-	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies})
+	tries := FlatTries
+	if o.Depth > 1 {
+		tries = Tries
+	}
+	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
+		o.Depth, tries})
 	levels := 1
 	if cap > 0 {
 		levels = cap + 1
@@ -82,7 +103,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	loopUnits, rewind := 0, -1
 	switch {
 	case o.Loop < 0:
-		if _, err := r.write(r.plan(0, n, make([]int, levels)), 0); err != nil {
+		if _, err := r.write(r.plan(0, n, make([]int, levels)), 0, false); err != nil {
 			return Result{}, err
 		}
 		r.tail(Token{Kind: End})
@@ -92,7 +113,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 			terminal[cap] = inf
 		}
 		loopUnits = n - o.Loop
-		if _, err := r.write(r.plan(0, n, terminal), 0); err != nil {
+		if _, err := r.write(r.plan(0, n, terminal), 0, false); err != nil {
 			return Result{}, err
 		}
 		r.tail(Token{Kind: Loop, Value: loopUnits})
@@ -105,12 +126,13 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 			for t := range levels {
 				terminal[t] = tail.value(t)
 			}
+			// at version 2 no call is open at the rewind point
 			var err error
-			if begun, err = r.write(r.plan(0, o.Loop, terminal), 0); err != nil {
+			if begun, err = r.write(r.plan(0, o.Loop, terminal), 0, o.Depth > 1); err != nil {
 				return Result{}, err
 			}
 		}
-		if _, err := r.write(tail, begun); err != nil {
+		if _, err := r.write(tail, begun, false); err != nil {
 			return Result{}, err
 		}
 		r.tail(Token{Kind: End})
@@ -120,7 +142,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if rewind >= 0 {
 		rewindBytes = rewind * unit
 	}
-	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, stream}
+	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, r.deepest, stream}
 	padded := make([]byte, n*unit)
 	copy(padded, data)
 	most, err := check(f, padded, loopUnits, rewind)
@@ -131,7 +153,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 		return Result{}, fmt.Errorf("a refill read %d tokens under a cap of %d", most, o.Cap)
 	}
 	return Result{Write(f), unit, n * unit, len(stream), len(r.tokens), r.copies, r.calls,
-		loopUnits, rewind, most}, nil
+		r.deepest, loopUnits, rewind, most}, nil
 }
 
 // check reads a file back: three passes against the input, and the first
@@ -164,7 +186,7 @@ func check(f File, padded []byte, loopUnits, rewind int) (int, error) {
 	if f.Cap == 0 {
 		return 0, nil
 	}
-	d := NewDecoder(f.Stream, unit, f.Reach*unit)
+	d := NewDecoderDepth(f.Stream, unit, f.Reach*unit, f.D())
 	most := 0
 	for at := 0; at < f.Size/unit; at += f.Period {
 		if _, err := d.Refill(min(f.Period, f.Size/unit-at)); err != nil {

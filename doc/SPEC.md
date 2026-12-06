@@ -229,10 +229,12 @@ of a token that begins at or after R reaches back to R at the furthest,
 and the tokens before R end at R, so every pass decodes the same units.
 
 At version 2 no call is open where the output reaches R: the token that
-ends at R is outside every span, so the state a caller saves has no open
-call, and a decoder that keeps its open calls in memory saves only its
-registers. At version 1 a call may be open at R, and the caller saves it
-with the registers.
+ends at R is outside every span, so the state a caller saves is the
+registers of the decoder, and a decoder that keeps its open calls in
+memory leaves that memory as it is. A decoder that reads the next token as
+soon as the one in hand ends (section 4) may have read a call behind R, and
+its caller saves that call with the registers. At version 1 a call may be
+open at R, and the caller saves it with the registers.
 
 ## 8. Versions
 

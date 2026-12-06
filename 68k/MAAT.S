@@ -8,9 +8,11 @@
 ; MAAT is an LZ of whole-byte tokens at a unit size of 1, 2 or 4 bytes:
 ; literal runs, matches, repeats, copies of the stream and calls of spans of
 ; it. Lengths and offsets count units. doc/SPEC.md is the format. Set the
-; unit size before including:
+; unit size before including, and MAAT_DEPTH, the most calls open at once,
+; for a file whose spans contain calls; MAAT_DEPTH is 1 where it is not set:
 ;
 ;       MAAT_UNIT   equ     4
+;       MAAT_DEPTH  equ     6
 ;               include "MAAT.S"
 ;
 ; -----------------------------------------------------------------------------
@@ -22,7 +24,7 @@
 ;   12  2  M, the reach in units
 ;   14  2  P, the period in units the cap is kept on, or 0
 ;   16  2  the cap, or 0
-;   18  2  zero
+;   18  2  D, the most calls open at once, at version 2; zero at version 1
 ;   20 ..  the stream
 ;
 ; One cmp.l checks the signature, and the stream begins where the header
@@ -38,11 +40,21 @@
 ;
 ;   a0.l  the next byte of the stream   a1.l  the write pointer
 ;   a2.l  the stream source of literals and copies
-;   a4.l  where the span of a call ends, or 0 outside a call
-;   a5.l  where the stream goes on behind a call
+;   a4.l  where the span of the innermost open call ends, or 0 outside a
+;         call
+;   a5.l  at MAAT_DEPTH 1, where the stream goes on behind the call; above
+;         1, the top of the stack of open calls
 ;   d1.w  units left of the token in hand, 0 before the first and when done
 ;   d2.w  the source: -offset bytes back from a1 where negative, a2 where
 ;         zero
+;
+; At a MAAT_DEPTH above 1 the open calls are a stack in memory that grows
+; down from the a5 of MAAT_init, 8 bytes a call. A call token pushes a4,
+; then the position behind the token, points a0 at its span and sets a4 to
+; the span's end. At the read of a token, where a0 equals a4, the decoder
+; pops a0, then a4, and compares again: where a call token is the last
+; token of a span, two open calls close at one read. The caller reserves
+; MAAT_DEPTH*8 bytes below that a5 and keeps them between calls.
 ;
 ; A call reads the next token as soon as the one in hand ends, so d1.w = 0
 ; after a call means done. A stream with a loop token is never done: drive
@@ -54,13 +66,17 @@
 ; restore them and carry on, every pass. The packer parsed the loop apart
 ; from the units before it, so every match in it begins at or after the
 ; rewind point and every pass reads the same history. Arrange the budgets
-; so a call ends on both points.
+; so a call ends on both points. At a MAAT_DEPTH above 1, the read of the
+; next token at the rewind point may open calls: save the bytes from a5 up
+; to the a5 of MAAT_init there too, and restore them with the registers.
 ;
 ; Calling convention:
 ;
 ;   in and out   a0 a1 a2 a4 a5      the state; keep it between calls
 ;                d1.w d2.w
-;   init in      a0.l the stream, a1.l the output
+;   init in      a0.l the stream, a1.l the output; at a MAAT_DEPTH above
+;                1, a5.l the address just past MAAT_DEPTH*8 bytes the
+;                caller reserves, which MAAT_init leaves as it is
 ;   resume in    d3.w                this call's budget in units, 1 to 65535
 ;   out          d1.w                zero when the stream is done
 ;   clobbered    d3.w d4.l d5.l a3.l
@@ -73,11 +89,24 @@
 ;      stream, and a wide move faults on an odd address
 ;   2. the stream is one the packer wrote: doc/SPEC.md 5 lists the rules,
 ;      and the reference decoder checks every one
+;   3. D of the file, or 1 at version 1, is at most MAAT_DEPTH, and above
+;      a MAAT_DEPTH of 1 the a5 of MAAT_init is even
 ; -----------------------------------------------------------------------------
 
-; 'MA', format version 1 and this build's unit size in one long: one cmp.l
-; against a file's first long checks all three.
+        .if ^^defined MAAT_DEPTH
+        .else
+MAAT_DEPTH      equ     1
+        .endif
+
+; 'MA', the format version and this build's unit size in one long: one
+; cmp.l against a file's first long checks all three. A build of a
+; MAAT_DEPTH above 1 is of version 2 and reads version 1 too, whose
+; signature is $4D410100+MAAT_UNIT.
+        .if MAAT_DEPTH>1
+MAAT_SIGNATURE  equ     $4D410200+MAAT_UNIT
+        .else
 MAAT_SIGNATURE  equ     $4D410100+MAAT_UNIT
+        .endif
 
 ; One unit copied at this build's size.
         .macro MAAT_MOVE
@@ -165,8 +194,8 @@ maat_copied:
         tst.w   d1
         bne.s   maat_more
 ; The next token, read as soon as the one in hand ends, with the budget in
-; d4, which may be 0. Where the span of a call has ended, the stream goes
-; on behind the call.
+; d4, which may be 0. Where the span of the innermost open call has ended,
+; the call closes and the stream goes on behind it.
 maat_token:
         cmpa.l  a4,a0
         beq.s   maat_back
@@ -193,9 +222,15 @@ maat_return:
         rts
 
 maat_back:
+        .if MAAT_DEPTH>1
+        movea.l (a5)+,a0                ; the stream goes on behind the call
+        movea.l (a5)+,a4                ; in the span of the call around it,
+        bra.s   maat_token              ; which may end here too
+        .else
         movea.l a5,a0
         suba.l  a4,a4
         bra.s   maat_read
+        .endif
 
 ; A word follows: negative, minus the offset of a match in bytes; positive,
 ; how far before the end of this token a copy of the stream begins.
@@ -247,7 +282,12 @@ maat_zero:
         MAAT_WORD
         tst.w   d1
         beq.s   maat_tail
+        .if MAAT_DEPTH>1
+        move.l  a4,-(a5)                ; the span end of the call around it
+        move.l  a0,-(a5)                ; the stream goes on here
+        .else
         movea.l a0,a5                   ; the stream goes on here
+        .endif
         suba.w  d5,a0                   ; the span begins that far back
         lea     (a0,d1.w),a4            ; and ends d1 bytes on
         bra.s   maat_read
@@ -276,11 +316,14 @@ maat_ladder_end:
         bcc.s   maat_ladder
         bra.w   maat_copied
 
-; MAAT_init: a0 = the stream, a1 = the output.
+; MAAT_init: a0 = the stream, a1 = the output, and above a MAAT_DEPTH of
+; 1, a5 = the address just past the stack of open calls.
 MAAT_init:
         moveq   #0,d1                   ; no token in hand
         moveq   #0,d2
         suba.l  a4,a4                   ; outside a call
         movea.l a0,a2
+        .if MAAT_DEPTH=1
         movea.l a0,a5
+        .endif
         rts

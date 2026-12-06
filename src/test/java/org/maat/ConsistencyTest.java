@@ -20,13 +20,20 @@ import org.junit.jupiter.api.Test;
 final class ConsistencyTest {
 
     private static final Pattern ROW = Pattern.compile(
-            "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
+            "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
 
-    static int assembled(String name, int unit) throws IOException, InterruptedException {
+    /**
+     * The bytes of 68k/{@code name} at {@code unit}, built at MAAT_DEPTH
+     * {@code depth}; at 1 MAAT_DEPTH is left unset, as its default is 1.
+     */
+    static int assembled(String name, int unit, int depth)
+            throws IOException, InterruptedException {
         Path work = Files.createTempDirectory("maat");
         Path source = work.resolve("t.s");
         Path binary = work.resolve("t.bin");
-        Files.writeString(source, "MAAT_UNIT equ " + unit + "\n        include \"" + name + "\"\n");
+        String set = depth == 1 ? "" : "MAAT_DEPTH equ " + depth + "\n";
+        Files.writeString(source, "MAAT_UNIT equ " + unit + "\n" + set
+                + "        include \"" + name + "\"\n");
         Process process = new ProcessBuilder("rmac", "-m68000", "-fr", "+o3",
                 "-i" + Path.of("68k").toAbsolutePath(), "-o", binary.toString(),
                 source.toString()).redirectErrorStream(true).start();
@@ -41,24 +48,33 @@ final class ConsistencyTest {
         for (String line : Files.readAllLines(Path.of("doc/decoders.md"))) {
             Matcher row = ROW.matcher(line);
             if (row.find()) {
-                rows.add(row.group(1));
+                int depth = Integer.parseInt(row.group(2));
+                rows.add(row.group(1) + " " + depth);
                 for (int i = 0; i < 3; i++) {
                     int unit = new int[] {1, 2, 4}[i];
-                    assertEquals(Integer.parseInt(row.group(2 + i)), assembled(row.group(1), unit),
-                            row.group(1) + " at k = " + unit);
+                    assertEquals(Integer.parseInt(row.group(3 + i)),
+                            assembled(row.group(1), unit, depth),
+                            row.group(1) + " at k = " + unit + ", MAAT_DEPTH " + depth);
                 }
             }
         }
-        assertEquals(List.of("MAAT.S", "MAAT_wrap.S", "MAAT_ring.S"), rows);
+        assertEquals(List.of("MAAT.S 1", "MAAT.S 6", "MAAT_wrap.S 1", "MAAT_wrap.S 6",
+                "MAAT_ring.S 1", "MAAT_ring.S 6"), rows);
     }
 
+    /**
+     * Each decoder defines the signature of version 1 for a build of
+     * MAAT_DEPTH 1, and of version 2 for a build of a MAAT_DEPTH above 1.
+     */
     @Test
     void theSignatureOfEveryDecoderIsTheFormatsSignature() throws IOException {
-        for (String name : List.of("MAAT_wrap.S", "MAAT_ring.S")) {
+        for (String name : List.of("MAAT.S", "MAAT_wrap.S", "MAAT_ring.S")) {
             String text = Files.readString(Path.of("68k", name));
-            String line = String.format("MAAT_SIGNATURE  equ     $%08X+MAAT_UNIT",
-                    MaatFormat.signature(0, 1));
-            assertTrue(text.contains(line), name + " lacks " + line);
+            for (int depth : new int[] {1, 2}) {
+                String line = String.format("MAAT_SIGNATURE  equ     $%08X+MAAT_UNIT",
+                        MaatFormat.signature(0, depth));
+                assertTrue(text.contains(line), name + " lacks " + line);
+            }
         }
     }
 
