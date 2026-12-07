@@ -14,7 +14,7 @@ import java.util.Arrays;
  *  12   2  M, the reach in units
  *  14   2  P, the period in units the cap is kept on, 0 where there is none
  *  16   2  the cap: the most tokens that begin in one period, 0 for none
- *  18   2  D, the most calls open at once; zero at version 1
+ *  18   2  D, the most frames open at once; zero at version 1
  *  20  ..  the stream
  * </pre>
  */
@@ -24,13 +24,16 @@ public final class MaatFormat {
     public static final int MAGIC = 0x4D410000;
 
     /**
-     * The format version, the third byte of the signature. Version 2 has
-     * calls in a span and D; a file of version 1 is a file of version 2
-     * with a D of 1, and is written as version 1.
+     * The format version, the third byte of the signature, of a file whose
+     * spans contain calls: a call that is the last token of a span goes on
+     * in the frame of the call around it, and D counts the frames.
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
-    /** The version of a file whose D is 1. */
+    /** A file whose spans contain calls, each call in a frame: read, not written. */
+    public static final int NEST_VERSION = 2;
+
+    /** The version of a file whose spans do not contain a call. */
     public static final int FLAT_VERSION = 1;
 
     public static final int OFFSET_SIGNATURE = 0;
@@ -66,17 +69,25 @@ public final class MaatFormat {
     /** The most stream bytes one call replays. */
     public static final int SPAN_MOST = 255;
 
-    /** The largest D, the most calls open at once. */
+    /** The largest D, the most frames open at once. */
     public static final int DEPTH_MOST = 255;
 
     private MaatFormat() {}
 
     /** Magic, version and k in one long: one {@code cmp.l} checks all three. */
     public static int signature(int unit, int depth) {
-        return MAGIC | (version(depth) << 8) | unit;
+        return signatureOf(unit, version(depth));
     }
 
-    /** The version a file of D = {@code depth} is written as. */
+    /** Magic, {@code version} and k in one long. */
+    public static int signatureOf(int unit, int version) {
+        return MAGIC | (version << 8) | unit;
+    }
+
+    /**
+     * The version of a file of D = {@code depth} made without a version:
+     * version 3 above a D of 1, and version 1 at 1.
+     */
     public static int version(int depth) {
         return depth > 1 ? VERSION : FLAT_VERSION;
     }
@@ -108,28 +119,34 @@ public final class MaatFormat {
     /**
      * A file read back: the unit size, the output size in bytes, the rewind
      * point in bytes or {@link #NO_REWIND}, the reach in units, the period
-     * and the cap, D, and the stream.
+     * and the cap, D, the format version, and the stream.
      */
     public record File(int unit, int size, int rewind, int reach, int period, int cap,
-                       int depth, byte[] stream) {
+                       int depth, int version, byte[] stream) {
 
         /** A file of D = 1. */
         public File(int unit, int size, int rewind, int reach, int period, int cap,
                     byte[] stream) {
             this(unit, size, rewind, reach, period, cap, 1, stream);
         }
+
+        /** A file of D = {@code depth}, of the version {@link MaatFormat#version(int)}. */
+        public File(int unit, int size, int rewind, int reach, int period, int cap,
+                    int depth, byte[] stream) {
+            this(unit, size, rewind, reach, period, cap, depth, MaatFormat.version(depth), stream);
+        }
     }
 
     /** The header and the stream, as a file. */
     public static byte[] write(File file) {
         byte[] out = new byte[HEADER_SIZE + file.stream().length];
-        putLong(out, OFFSET_SIGNATURE, signature(file.unit(), file.depth()));
+        putLong(out, OFFSET_SIGNATURE, signatureOf(file.unit(), file.version()));
         putLong(out, OFFSET_SIZE, file.size());
         putLong(out, OFFSET_REWIND, file.rewind());
         putWord(out, OFFSET_REACH, file.reach());
         putWord(out, OFFSET_PERIOD, file.period());
         putWord(out, OFFSET_CAP, file.cap());
-        putWord(out, OFFSET_DEPTH, file.depth() > 1 ? file.depth() : 0);
+        putWord(out, OFFSET_DEPTH, file.version() != FLAT_VERSION ? file.depth() : 0);
         System.arraycopy(file.stream(), 0, out, HEADER_SIZE, file.stream().length);
         return out;
     }
@@ -138,7 +155,7 @@ public final class MaatFormat {
      * Reads a file, checking the header.
      *
      * @throws IllegalArgumentException with a printable reason where the
-     *     bytes are not a MAAT file of version 1 or 2
+     *     bytes are not a MAAT file of version 1, 2 or 3
      */
     public static File read(byte[] bytes) {
         if (bytes.length < HEADER_SIZE) {
@@ -149,9 +166,9 @@ public final class MaatFormat {
             throw new IllegalArgumentException("not a MAAT file");
         }
         int version = (signature >> 8) & 0xFF;
-        if (version != FLAT_VERSION && version != VERSION) {
+        if (version != FLAT_VERSION && version != NEST_VERSION && version != VERSION) {
             throw new IllegalArgumentException("MAAT format version " + version
-                    + ", not " + FLAT_VERSION + " or " + VERSION);
+                    + ", not " + FLAT_VERSION + ", " + NEST_VERSION + " or " + VERSION);
         }
         int unit = signature & 0xFF;
         String problem = checkUnit(unit);
@@ -184,10 +201,10 @@ public final class MaatFormat {
             throw new IllegalArgumentException(
                     "bytes 18 and 19 of a header of version 1 are not zero");
         }
-        if (version == VERSION && (depth < 1 || depth > DEPTH_MOST)) {
+        if (version != FLAT_VERSION && (depth < 1 || depth > DEPTH_MOST)) {
             throw new IllegalArgumentException("a D of " + depth + " is not 1.." + DEPTH_MOST);
         }
-        return new File(unit, size, rewind, reach, period, cap, Math.max(depth, 1),
+        return new File(unit, size, rewind, reach, period, cap, Math.max(depth, 1), version,
                 Arrays.copyOfRange(bytes, HEADER_SIZE, bytes.length));
     }
 

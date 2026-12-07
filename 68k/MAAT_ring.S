@@ -16,7 +16,7 @@
 ;       MAAT_DEPTH  equ     6
 ;               include "MAAT_ring.S"
 ;
-; MAAT_DEPTH is the most calls open at once, for a file whose spans contain
+; MAAT_DEPTH is the most frames open at once, for a file whose spans contain
 ; calls, and 1 where it is not set.
 ;
 ; The file is doc/SPEC.md's, and opening one is shown in MAAT.S. So is the
@@ -30,10 +30,10 @@
 ;
 ;   a0.l  the next byte of the stream   a1.l  the write pointer
 ;   a2.l  the stream source of literals and copies
-;   a4.l  where the span of the innermost open call ends; outside a call
+;   a4.l  where the span of the innermost frame ends; outside a call
 ;         0, or at a MAAT_DEPTH above 1 an address below a0
 ;   a5.l  at MAAT_DEPTH 1, where the stream goes on behind the call; above
-;         1, the top of the stack of open calls
+;         1, the top of the stack of frames
 ;   d0.l  N : -ring_start.low
 ;   d1.w  units left of the token in hand, 0 before the first and when done
 ;   d2.w  the source, -offset bytes back from a1 where negative, a2 where
@@ -49,17 +49,21 @@
 ;   clobbered    d3.w d4.l d5.l a3.l
 ;   untouched    d6 d7 a6
 ;
-; At a MAAT_DEPTH above 1 the open calls are a stack in memory that grows
-; down from the a5 of MAAT_init, two words a call. A call token pushes how
-; far past the position behind it the span of the call around it ends, 0 to
+; At a MAAT_DEPTH above 1 the frames are a stack in memory that grows down
+; from the a5 of MAAT_init, two words a frame. A call token pushes how far
+; past the position behind it the span of the call around it ends, 1 to
 ; 251 bytes, or -1 outside a call; then how far that position is past the
-; end of the span it calls, 4 to 32766 bytes. It points a0 at that span and
-; sets a4 to the span's end. At the read of a token, where a0 equals a4, the
-; decoder adds the first word it pops to a0, sets a4 to a0 plus the second,
-; and compares again: where a call token is the last token of a span, two
-; open calls close at one read. Outside a call a4 is then one byte below the
-; position behind the outermost call, which a0 has passed. The caller
-; reserves MAAT_DEPTH*4 bytes below that a5 and keeps them between calls.
+; end of the span it calls, 4 to 32766 bytes. Where the span of the call
+; around it ends at that position, the token is the last of that span: in
+; place of a push it adds how far that position is past the end of the
+; span it calls to the word on top, and the call around it goes on in the
+; same frame (doc/SPEC.md 3.5). Either way it points a0 at the span it
+; calls and sets a4 to the span's end. At the read of a token, where a0
+; equals a4, the decoder adds the first word it pops to a0, sets a4 to a0
+; plus the second, and compares again. Outside a call a4 is then one byte
+; below the position behind the outermost call, which a0 has passed. The
+; caller reserves MAAT_DEPTH*4 bytes below that a5 and keeps them between
+; calls.
 ;
 ; A call writes the fewer of its budget and the units to the ring's end;
 ; where a1 is at the ring's end it wraps a1 first and writes one unit short
@@ -86,10 +90,10 @@ MAAT_DEPTH      equ     1
 
 ; 'MA', the format version and this build's unit size in one long: one
 ; cmp.l against a file's first long checks all three. A build of a
-; MAAT_DEPTH above 1 is of version 2 and reads version 1 too, whose
-; signature is $4D410100+MAAT_UNIT.
+; MAAT_DEPTH above 1 is of version 3 and reads versions 1 and 2 too, whose
+; signatures are $4D410100+MAAT_UNIT and $4D410200+MAAT_UNIT.
         .if MAAT_DEPTH>1
-MAAT_SIGNATURE  equ     $4D410200+MAAT_UNIT
+MAAT_SIGNATURE  equ     $4D410300+MAAT_UNIT
         .else
 MAAT_SIGNATURE  equ     $4D410100+MAAT_UNIT
         .endif
@@ -229,7 +233,7 @@ maat_copied:
         tst.w   d1
         bne.s   maat_more
 ; The next token, read as soon as the one in hand ends, with the budget in
-; d4, which may be 0. Where the span of the innermost open call has ended,
+; d4, which may be 0. Where the span of the innermost frame has ended,
 ; the call closes and the stream goes on behind it.
 maat_token:
         cmpa.l  a4,a0

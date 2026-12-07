@@ -45,20 +45,33 @@ func phrases(rnd *rand.Rand) []byte {
 	return out
 }
 
-// TestTheVersionFollowsD writes a file of D = 3 as version 2 with D at
-// bytes 18 and 19, and a file of D = 1, or of a Depth of 0, as version 1
-// with zero there.
+// TestTheVersionFollowsD writes a file of D = 3 as version 3 with D at
+// bytes 18 and 19, a file of D = 1, or of a Depth of 0, as version 1 with
+// zero there, and a file of version 3 and D = 1 with 1 there; version 2
+// reads, and version 4 is an error.
 func TestTheVersionFollowsD(t *testing.T) {
 	stream := []byte{0, 0, 0, 0}
 	deep := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Depth: 3, Stream: stream})
-	if got := binary.BigEndian.Uint32(deep); got != 0x4D410201 {
+	if got := binary.BigEndian.Uint32(deep); got != 0x4D410301 {
 		t.Fatalf("the signature of D = 3 is %08X", got)
 	}
 	if got := binary.BigEndian.Uint16(deep[18:]); got != 3 {
 		t.Fatalf("bytes 18 and 19 of D = 3 are %d", got)
 	}
-	if f, err := Read(deep); err != nil || f.Depth != 3 {
-		t.Fatalf("D = 3 reads back as %d (%v)", f.Depth, err)
+	if f, err := Read(deep); err != nil || f.Depth != 3 || f.Version != Version {
+		t.Fatalf("D = 3 reads back as %d, version %d (%v)", f.Depth, f.Version, err)
+	}
+	folded := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Depth: 1,
+		Version: Version, Stream: stream})
+	if f, err := Read(folded); err != nil || f.Depth != 1 || f.Version != Version ||
+		binary.BigEndian.Uint16(folded[18:]) != 1 {
+		t.Fatalf("version 3 at D = 1 reads back as %d, version %d (%v)", f.Depth,
+			f.Version, err)
+	}
+	nest := bytes.Clone(deep)
+	nest[2] = NestVersion
+	if f, err := Read(nest); err != nil || f.Depth != 3 || f.Version != NestVersion {
+		t.Fatalf("version 2 reads back as %d, version %d (%v)", f.Depth, f.Version, err)
 	}
 	for _, depth := range []int{0, 1} {
 		flat := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Depth: depth,
@@ -78,7 +91,7 @@ func TestTheVersionFollowsD(t *testing.T) {
 	flatWithD := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Stream: stream})
 	flatWithD[19] = 2
 	wrong := bytes.Clone(deep)
-	wrong[2] = 3
+	wrong[2] = 4
 	for _, b := range [][]byte{none, flatWithD, wrong} {
 		if _, err := Read(b); err == nil {
 			t.Fatalf("the header % X reads", b[:HeaderSize])
@@ -87,29 +100,33 @@ func TestTheVersionFollowsD(t *testing.T) {
 }
 
 // nested is the stream of the example of doc/SPEC.md 3.5, two calls open
-// at once.
+// at once at version 2, and one at version 3.
 var nested = []byte{0x81, 'A', 'B', 2, 0xFE, 0, 5, 0, 9, 0, 6, 0, 10, 0, 0, 0, 0}
 
-// TestTheExampleOfTheSpecification decodes the example at a D of 2, and
-// finds an error at a D of 1 and at a Depth of 0.
+// TestTheExampleOfTheSpecification decodes the example at version 2 and a D
+// of 2, at version 3 and a D of 1, and finds an error at version 2 and a D
+// of 1.
 func TestTheExampleOfTheSpecification(t *testing.T) {
-	f := File{Unit: 1, Size: 14, Rewind: NoRewind, Reach: 256, Depth: 2, Stream: nested}
-	out, err := Decode(f, 1)
-	if err != nil || string(out) != "ABABABABABABAB" {
-		t.Fatalf("the example decodes to %q (%v)", out, err)
-	}
-	// the second call's span ends with the first call, which goes on in
-	// the second call's frame
-	d := NewDecoderDepth(nested, 1, 256, 2)
-	if _, err := d.Refill(14); err != nil || d.Deepest() != 1 {
-		t.Fatalf("the example opens %d calls at once (%v)", d.Deepest(), err)
+	want := "ABABABABABABAB"
+	for _, c := range []struct{ version, depth, deepest int }{
+		{NestVersion, 2, 2}, {Version, 1, 1}, {Version, 2, 1}} {
+		f := File{Unit: 1, Size: 14, Rewind: NoRewind, Reach: 256, Depth: c.depth,
+			Version: c.version, Stream: nested}
+		if out, err := Decode(f, 1); err != nil || string(out) != want {
+			t.Fatalf("version %d at D = %d decodes to %q (%v)", c.version, c.depth, out, err)
+		}
+		d := NewDecoderVersion(nested, 1, 256, c.depth, c.version)
+		if _, err := d.Refill(14); err != nil || d.Deepest() != c.deepest {
+			t.Fatalf("version %d opens %d calls at once (%v)", c.version, d.Deepest(), err)
+		}
 	}
 	if got := Frames(nested, 1); got != 1 {
 		t.Fatalf("the example's frames are %d", got)
 	}
-	f.Depth = 1
-	if out, err := Decode(f, 1); err != nil || string(out) != "ABABABABABABAB" {
-		t.Fatalf("the example decodes at a D of 1 to %q (%v)", out, err)
+	f := File{Unit: 1, Size: 14, Rewind: NoRewind, Reach: 256, Depth: 1,
+		Version: NestVersion, Stream: nested}
+	if _, err := Decode(f, 1); err == nil {
+		t.Fatalf("the example decodes at version 2 and a D of 1")
 	}
 }
 

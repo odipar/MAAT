@@ -12,12 +12,12 @@ namespace Maat;
 public sealed class MaatDecoder
 {
     /// <summary>The registers of the decoder but the write pointer, and the
-    /// open calls, outermost first: a rewind saves these.</summary>
+    /// frames, outermost first: a rewind saves these.</summary>
     public record struct Saved(int At, int Left, bool FromRing, int Source, int Offset,
             int[] SpanEnds, int[] Backs, bool Ended);
 
     /// <summary>The registers of the decoder but the write pointer and the
-    /// open calls.</summary>
+    /// frames.</summary>
     private struct Registers
     {
         internal int At;        // the stream position
@@ -31,17 +31,33 @@ public sealed class MaatDecoder
     private readonly byte[] stream;
     private readonly int unit;
     private readonly byte[] ring;
-    private readonly int[] spanEnds;    // where the span of each open call ends
+    private readonly int[] spanEnds;    // where the span of each frame ends
     private readonly int[] backs;       // where the stream goes on behind each
-    private int open;                   // the open calls, the innermost last
+    private int open;                   // the frames, the innermost last
+    private readonly bool fold;         // version 3: a span's last call shares a frame
     private int write;
     private int written;
     private Registers s;
 
     /// <summary>A decoder of stream at unit size unit through a ring of
-    /// ringSize bytes, with at most depth calls open.</summary>
+    /// ringSize bytes, with at most depth frames open, of the version
+    /// VersionOf(depth).</summary>
     public MaatDecoder(byte[] stream, int unit, int ringSize, int depth = 1)
+            : this(stream, unit, ringSize, depth, MaatFormat.VersionOf(depth))
     {
+    }
+
+    /// <summary>A decoder of a stream of format version version at unit
+    /// size unit through a ring of ringSize bytes, with at most depth calls
+    /// open. At version 3 a call that is the last token of a span goes on in
+    /// the frame of the call around it.</summary>
+    public MaatDecoder(byte[] stream, int unit, int ringSize, int depth, int version)
+    {
+        if (version < MaatFormat.FlatVersion || version > MaatFormat.Version)
+        {
+            throw new ArgumentException($"a version of {version}");
+        }
+        fold = version == MaatFormat.Version;
         if (ringSize < unit || ringSize % unit != 0)
         {
             throw new ArgumentException($"a ring of {ringSize} bytes at k = {unit}");
@@ -60,7 +76,7 @@ public sealed class MaatDecoder
     /// <summary>The tokens the last refill read, calls among them.</summary>
     public int Reads { get; private set; }
 
-    /// <summary>The most calls open at once since the first refill.</summary>
+    /// <summary>The most frames open at once since the first refill.</summary>
     public int Deepest { get; private set; }
 
     /// <summary>Whether the decoder has read the end code.</summary>
@@ -210,8 +226,13 @@ public sealed class MaatDecoder
                 }
                 // A call that is the last token of a span: the call around it
                 // goes on behind the span this one calls, in the same frame.
-                if (open > 0 && s.At == spanEnds[open - 1])
+                if (fold && open > 0 && s.At == spanEnds[open - 1])
                 {
+                    if (backs[open - 1] - (s.At - word + span) > MaatFormat.BackMost)
+                    {
+                        throw Bad($"the stream goes on more than {MaatFormat.BackMost} bytes"
+                                + $" past the span of the call at {start}");
+                    }
                     Reads++;
                     s.At -= word;
                     spanEnds[open - 1] = s.At + span;
@@ -341,7 +362,7 @@ public sealed class MaatDecoder
     public static byte[] Decode(MaatFormat.File f, int passes)
     {
         int unit = f.Unit;
-        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth);
+        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth, f.Version);
         int size = f.Size / unit;
         int rewind = f.Rewind >= 0 ? f.Rewind / unit : -1;
         List<byte> out_ = [];
@@ -350,9 +371,9 @@ public sealed class MaatDecoder
         {
             out_.AddRange(d.Whole(rewind));
             saved = d.Save();
-            if (f.Depth > 1 && d.open > 0)
+            if (f.Version != MaatFormat.FlatVersion && d.open > 0)
             {
-                throw Bad("a call open at the rewind point, in a file of version 2");
+                throw Bad($"a call open at the rewind point, in a file of version {f.Version}");
             }
             out_.AddRange(d.Whole(size - rewind));
         }
@@ -406,15 +427,19 @@ public sealed class MaatDecoder
     }
 
     /// <summary>
-    /// The most calls open at once in a stream at unit, read from its first
+    /// The most frames open at once in a stream at unit, read from its first
     /// token to its end code or loop token, where a call that is the last
     /// token of a span goes on in the frame of the call around it.
     /// </summary>
-    public static int Frames(byte[] stream, int unit)
+    public static int Frames(byte[] stream, int unit) => Folds(stream, unit).Frames;
+
+    /// <summary>Frames, and the furthest the stream goes on past the span of
+    /// a call that is the last token of a span.</summary>
+    internal static (int Frames, int Furthest) Folds(byte[] stream, int unit)
     {
         var backs = new List<int>();
         var ends = new List<int>();
-        int deepest = 0, at = 0;
+        int deepest = 0, at = 0, furthest = 0;
         while (true)
         {
             while (ends.Count > 0 && at == ends[^1])
@@ -431,10 +456,11 @@ public sealed class MaatDecoder
                 at += 3;
                 if (span == 0)
                 {
-                    return deepest;
+                    return (deepest, furthest);
                 }
                 if (ends.Count > 0 && at == ends[^1])
                 {
+                    furthest = Math.Max(furthest, backs[^1] - (at - word + span));
                     ends[^1] = at - word + span;
                 }
                 else

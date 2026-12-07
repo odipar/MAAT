@@ -1,4 +1,4 @@
-# MAAT format, version 2
+# MAAT format, version 3
 
 MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
 stream of tokens. Every token is a whole number of bytes, and a decoder
@@ -20,7 +20,9 @@ implementer can check.
 - **period** and **cap**: a reader that refills P units at a time reads at
   most the cap of tokens a refill (section 6).
 - **open call**: a call from its token to the end of its span (3.5).
-- **depth**: D, the most calls open at once.
+- **frame**: the two stream positions a decoder keeps for open calls: where
+  a span ends and where the stream goes on behind it (3.5).
+- **depth**: D, the most frames a decoder keeps at once.
 
 ## 2. The file
 
@@ -29,7 +31,7 @@ big-endian.
 
 | offset | bytes | field |
 |---:|---:|---|
-| 0 | 4 | the signature: `M`, `A`, the version 2, and k |
+| 0 | 4 | the signature: `M`, `A`, the version 3, and k |
 | 4 | 4 | O, the output in bytes |
 | 8 | 4 | the rewind point in bytes, or `$FFFFFFFF` where the stream does not rewind |
 | 12 | 2 | M, the reach in units, 1 to 32768/k |
@@ -42,8 +44,8 @@ The stream runs to the end of the file. The stream begins at byte 20, a
 multiple of 4, so a stream on a long boundary in memory has every even
 byte of it on an even address.
 
-A decoder keeps D pairs of stream positions at most, one for each open call
-(section 4), and a caller reserves room for them from D.
+A decoder keeps D frames at most (section 4), and a caller reserves room
+for them from D.
 
 ## 3. Tokens
 
@@ -96,34 +98,41 @@ match, a copy or a call. The span ends at or before the first byte of this
 token, so every span of a call is earlier in the stream than the call.
 
 A call opens where a decoder reads its token, and closes where the stream
-position reaches the end of its span. A call in a span opens while the call
-that reads the span is open, so calls nest, and at most D calls are open at
-once. At a D of 1 a span does not contain a call. Where a call is the last
-token of a span, the position behind it is the end of that span, and the
-two calls close at one read (section 4).
+position reaches the end of its span. A call in a span opens while the
+call that reads the span is open, so calls nest. A call opens a frame:
+where its span ends, and the position behind its token. Where a call is
+the last token of a span, the position behind it is the end of that span,
+and the call does not open a frame: the frame of the innermost open call
+gets the end of the span of this call, and keeps the position behind the
+token of that call, so the stream goes on there once the span of this call
+ends. At most D frames are open at once. In a frame a call changes this
+way, the position behind is at most 32,767 bytes past the end of the span.
 
 A token of the span is decoded at the write position where the span reaches
 it, so a match in a span reads the ring as it is then.
 
-A stream at k = 1 with D = 2, of 14 bytes of output. The span of the call
-at byte 9 ends with the call at byte 5, so both close at one read:
+A stream at k = 1 with D = 1, of 14 bytes of output. The span of the call
+at byte 9 ends with the call at byte 5, which goes on in the frame of the
+call at 9:
 
-| byte | what the decoder reads | open calls, by the byte of their token | output |
+| byte | what the decoder reads | frames, as the end of a span and where the stream goes on | output |
 |---:|---|---|---|
 | 0 | `81 41 42`, a literal run of 2 | none | `AB` |
 | 3 | `02 FE`, a match of 2 at an offset of 2 | none | `ABAB` |
-| 5 | `00 05 00 09`, a call of bytes 0 to 4 | 5 | |
-| 0 | the literal run | 5 | `ABABAB` |
-| 3 | the match | 5 | `ABABABAB` |
-| 5 | the end of the span of the call at 5: the call closes, and the stream goes on at 9 | none | |
-| 9 | `00 06 00 0A`, a call of bytes 3 to 8 | 9 | |
-| 3 | the match | 9 | `ABABABABAB` |
-| 5 | the call of bytes 0 to 4 | 9, 5 | |
-| 0 | the literal run | 9, 5 | `ABABABABABAB` |
-| 3 | the match | 9, 5 | `ABABABABABABAB` |
-| 5 | the end of the span of the call at 5: the call closes, and the stream goes on at 9 | 9 | |
-| 9 | the end of the span of the call at 9: the call closes, and the stream goes on at 13 | none | |
+| 5 | `00 05 00 09`, a call of bytes 0 to 4 | 5, 9 | |
+| 0 | the literal run | 5, 9 | `ABABAB` |
+| 3 | the match | 5, 9 | `ABABABAB` |
+| 5 | the end of a span: the frame closes, and the stream goes on at 9 | none | |
+| 9 | `00 06 00 0A`, a call of bytes 3 to 8 | 9, 13 | |
+| 3 | the match | 9, 13 | `ABABABABAB` |
+| 5 | the call of bytes 0 to 4, the last token of the span: the frame gets its span's end | 5, 13 | |
+| 0 | the literal run | 5, 13 | `ABABABABABAB` |
+| 3 | the match | 5, 13 | `ABABABABABABAB` |
+| 5 | the end of a span: the frame closes, and the stream goes on at 13 | none | |
 | 13 | `00 00 00 00`, the end code | none | |
+
+At version 2 the call at 5 opens a second frame, 5 and 9, inside the frame
+9 and 13, and the stream needs a D of 2 (section 8).
 
 ### 3.6 End code
 
@@ -149,8 +158,8 @@ an end.
 ## 4. Decoding
 
 A decoder keeps the stream position, the write position, the units left
-of the token in hand, the source of those units, and for each open call,
-the innermost last, where its span ends and where the stream goes on behind
+of the token in hand, the source of those units, and for each frame,
+the innermost last, where a span ends and where the stream goes on behind
 it.
 
 The source is the ring at an offset, for a match, a repeat and the loop
@@ -165,10 +174,12 @@ To decode u units, a decoder repeats until u units are written:
    and of the units still to write, from the source, and the source moves
    on by what it wrote.
 2. Otherwise it reads the next token. First, while the stream position is
-   the end of the span of the innermost open call, that call closes and the
-   stream position becomes the position behind it. A call opens with its
-   span and the position behind it, innermost, and the decoder reads the
-   first token of the span.
+   the end of the span of the innermost frame, that frame closes and the
+   stream position becomes the position behind it. A call opens a frame
+   with its span and the position behind it, innermost, or, where the
+   position behind it is the end of the span of the innermost frame, sets
+   that frame's end of a span to its span's end (3.5); the decoder then
+   reads the first token of the span.
 
 A decoder reads a token only where units are still to write and the token
 in hand has ended. So the tokens that u units read are the tokens that
@@ -187,13 +198,15 @@ A stream is an error where a decoder of section 4 would:
 3. read a byte past the end of the stream;
 4. read a match at an offset beyond the ring, or before the first byte of
    the output, or of part of a unit;
-5. read a call while D calls are open, a loop token or the end code while
-   a call is open, or a token that runs past the end of the span of the
-   innermost open call;
+5. read a call that opens a frame while D frames are open, a loop token or
+   the end code while a call is open, or a token that runs past the end of
+   the span of the innermost frame;
 6. read the end code, or a loop token, before the output has O bytes, or
    read a token other than the end code or a loop token at O bytes;
 7. read a loop token in a stream with a rewind point;
-8. reach R with a call open, in a file of version 2.
+8. reach R with a call open, in a file of version 2 or 3;
+9. read a call that changes a frame to go on more than 32,767 bytes past
+   the end of its span.
 
 A literal run of no units is an error. A packer writes each match at an
 offset of at most M units.
@@ -228,21 +241,28 @@ output reaches the end of a pass, all but the write position. Every match
 of a token that begins at or after R reaches back to R at the furthest,
 and the tokens before R end at R, so every pass decodes the same units.
 
-At version 2 no call is open where the output reaches R: the token that
-ends at R is outside every span, so the state a caller saves is the
-registers of the decoder, and a decoder that keeps its open calls in
+At versions 2 and 3 no call is open where the output reaches R: the token
+that ends at R is outside every span, so the state a caller saves is the
+registers of the decoder, and a decoder that keeps its frames in
 memory leaves that memory as it is. A decoder that reads the next token as
-soon as the one in hand ends (section 4) may have read a call behind R, and
-its caller saves that call with the registers. At version 1 a call may be
-open at R, and the caller saves it with the registers.
+soon as the one in hand ends (section 4) may have read a call behind R,
+and its caller saves that call with the registers. At version 1 a call may
+be open at R, and the caller saves it with the registers.
 
 ## 8. Versions
 
-The version is the third byte of the signature, 1 or 2. Version 2 adds
-calls in a span and D, at bytes 18 and 19. A file of version 1 has zero
-there, and reads as a file of version 2 with a D of 1.
+The version is the third byte of the signature, 1, 2 or 3. Version 2 adds
+calls in a span and D, at bytes 18 and 19, and every call opens a frame.
+Version 3 is version 2 with a call that is the last token of a span in the
+frame of the innermost open call (3.5). A file of version 1 has zero at
+bytes 18 and 19, and its spans do not contain a call.
 
-A decoder of version 2 reads files of both versions, and a decoder of
-version 1 reads version 1 only. A writer writes version 1 where D is 1, so
-that decoders of both versions read the file. A file of another version is
-an error.
+A frame a call changes does not change the output, so the three versions
+decode a stream to the same bytes: version 3 opens fewer frames, and the D
+of a file of version 3 is at most the D of the stream at version 2. A
+decoder of version 3 reads files of the three versions, and reads a file
+of version 2 as version 2 or as version 3, to the same output; as version
+3, error 9 applies to it. A decoder of version 2 reads versions 1 and 2,
+and a decoder of version 1 reads version 1 only.
+A writer writes version 1 where a span does not contain a call, and
+version 3 otherwise. A file of another version is an error.

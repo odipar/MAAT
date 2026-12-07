@@ -14,8 +14,9 @@ const (
 
 // Options is how a stream is packed: the unit size, the reach in units,
 // the period and the cap (both 0 for none), the loop point in units or
-// -1, whether copies and calls are written, and D, the most calls open at
-// once. A Depth of 0 is a D of 1.
+// -1, whether copies and calls are written, and Depth, the most calls open
+// at once. D of the file is the most frames open at once, Depth at most. A
+// Depth of 0 is 1.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
@@ -36,7 +37,6 @@ type Result struct {
 	Copies, Calls, Depth       int
 	LoopUnits, Rewind          int
 	MostReads                  int
-	Frames                     int // the most calls open at once, tail calls folded
 }
 
 // Pack packs data, reads the file back, and returns it.
@@ -127,7 +127,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 			for t := range levels {
 				terminal[t] = tail.value(t)
 			}
-			// at version 2 no call is open at the rewind point
+			// at version 3 no call is open at the rewind point
 			var err error
 			if begun, err = r.write(r.plan(0, o.Loop, terminal), 0, o.Depth > 1); err != nil {
 				return Result{}, err
@@ -143,7 +143,20 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if rewind >= 0 {
 		rewindBytes = rewind * unit
 	}
-	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, r.deepest, stream}
+	// A stream whose spans contain calls is of version 3, and D is the most
+	// frames open at once.
+	// Where the stream would go on more than BackMost bytes past the span of
+	// such a call, it is packed again without calls inside calls.
+	version, depth := FlatVersion, 1
+	if r.deepest > 1 {
+		frames, furthest := folds(stream, unit)
+		if furthest > BackMost {
+			o.Depth = 1
+			return parse(data, units, o, capped)
+		}
+		version, depth = Version, max(1, frames)
+	}
+	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, depth, version, stream}
 	padded := make([]byte, n*unit)
 	copy(padded, data)
 	most, err := check(f, padded, loopUnits, rewind)
@@ -154,7 +167,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 		return Result{}, fmt.Errorf("a refill read %d tokens under a cap of %d", most, o.Cap)
 	}
 	return Result{Write(f), unit, n * unit, len(stream), len(r.tokens), r.copies, r.calls,
-		r.deepest, loopUnits, rewind, most, Frames(stream, unit)}, nil
+		depth, loopUnits, rewind, most}, nil
 }
 
 // check reads a file back: three passes against the input, and the first
@@ -187,7 +200,7 @@ func check(f File, padded []byte, loopUnits, rewind int) (int, error) {
 	if f.Cap == 0 {
 		return 0, nil
 	}
-	d := NewDecoderDepth(f.Stream, unit, f.Reach*unit, f.D())
+	d := NewDecoderVersion(f.Stream, unit, f.Reach*unit, f.D(), f.FormatVersion())
 	most := 0
 	for at := 0; at < f.Size/unit; at += f.Period {
 		if _, err := d.Refill(min(f.Period, f.Size/unit-at)); err != nil {

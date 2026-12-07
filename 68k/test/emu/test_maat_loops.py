@@ -8,8 +8,8 @@ it, which a ring of 256 bytes replays by rewind where the loop is longer
 than the reach, and with a loop point half the reach before its end, which
 the loop token plays. Each file is decoded by the builds of that
 MAAT_DEPTH for three passes and compared with the input and two repeats of
-its loop section. At version 2 MAAT_wrap.S of MAAT_DEPTH 6 is outside a
-call at the rewind point with an empty stack of open calls, and the
+its loop section. At version 3 MAAT_wrap.S of MAAT_DEPTH 6 is outside a
+call at the rewind point with an empty stack of frames, and the
 registers are the whole state there. MAAT.S and MAAT_ring.S read the next
 token as soon as the one in hand ends, so a call may be open at the rewind
 point, and the caller saves the stack of open calls with the registers:

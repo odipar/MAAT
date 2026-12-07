@@ -14,7 +14,8 @@ The terms of this repository, in prose and in code.
 | call | a token that replays a span of the stream as tokens |
 | span | the stream bytes a call replays |
 | open call | a call from its token to the end of its span |
-| depth | D, the most calls open at once: 1 where a span does not contain a call |
+| frame | where the span of an open call ends and where the stream goes on behind it; at version 3 a call that is the last token of a span goes on in the frame of the call around it |
+| depth | D, the most frames open at once: 1 where a span does not contain a call |
 | end code | the token that ends the output (SPEC.md 3.6) |
 | loop token | the token that matches the loop section without an end (SPEC.md 3.7) |
 | ring | the memory the output is written through, N bytes |

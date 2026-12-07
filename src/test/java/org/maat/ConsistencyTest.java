@@ -64,7 +64,7 @@ final class ConsistencyTest {
 
     /**
      * Each decoder defines the signature of version 1 for a build of
-     * MAAT_DEPTH 1, and of version 2 for a build of a MAAT_DEPTH above 1.
+     * MAAT_DEPTH 1, and of version 3 for a build of a MAAT_DEPTH above 1.
      */
     @Test
     void theSignatureOfEveryDecoderIsTheFormatsSignature() throws IOException {

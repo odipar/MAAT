@@ -36,10 +36,11 @@ public final class MaatDecoder {
     private boolean fromRing;       // the source is the ring, at offset
     private int source;             // or the stream, from this byte on
     private int offset;             // bytes back from the write pointer
-    private final int[] spanEnds;   // where the span of each open call ends
+    private final int[] spanEnds;   // where the span of each frame ends
     private final int[] backs;      // where the stream goes on behind each
-    private int open;               // the open calls, the innermost last
-    private int deepest;            // the most calls open at once so far
+    private int open;               // the frames, the innermost last
+    private int deepest;            // the most frames open at once so far
+    private final boolean fold;     // version 3: a span's last call shares a frame
     private boolean ended;
     private int reads;              // tokens the last refill read
 
@@ -50,9 +51,24 @@ public final class MaatDecoder {
 
     /**
      * A decoder of {@code stream} at unit size {@code unit} through a ring
-     * of {@code ringSize} bytes, with at most {@code depth} calls open.
+     * of {@code ringSize} bytes, with at most {@code depth} frames open, of
+     * the version {@link MaatFormat#version(int)}.
      */
     public MaatDecoder(byte[] stream, int unit, int ringSize, int depth) {
+        this(stream, unit, ringSize, depth, MaatFormat.version(depth));
+    }
+
+    /**
+     * A decoder of a stream of format version {@code version} at unit size
+     * {@code unit} through a ring of {@code ringSize} bytes, with at most
+     * {@code depth} frames open. At version 3 a call that is the last token
+     * of a span goes on in the frame of the call around it.
+     */
+    public MaatDecoder(byte[] stream, int unit, int ringSize, int depth, int version) {
+        if (version < MaatFormat.FLAT_VERSION || version > MaatFormat.VERSION) {
+            throw new IllegalArgumentException("a version of " + version);
+        }
+        this.fold = version == MaatFormat.VERSION;
         if (ringSize < unit || ringSize % unit != 0) {
             throw new IllegalArgumentException("a ring of " + ringSize + " bytes at k = " + unit);
         }
@@ -66,7 +82,7 @@ public final class MaatDecoder {
         this.backs = new int[depth];
     }
 
-    /** The most calls open at once since the first refill. */
+    /** The most frames open at once since the first refill. */
     public int deepest() {
         return deepest;
     }
@@ -191,7 +207,11 @@ public final class MaatDecoder {
                 }
                 // A call that is the last token of a span: the call around it
                 // goes on behind the span this one calls, in the same frame.
-                if (open > 0 && at == spanEnds[open - 1]) {
+                if (fold && open > 0 && at == spanEnds[open - 1]) {
+                    if (backs[open - 1] - (at - word + span) > MaatFormat.BACK_MOST) {
+                        throw bad("the stream goes on more than " + MaatFormat.BACK_MOST
+                                + " bytes past the span of the call at " + start);
+                    }
                     reads++;
                     at -= word;
                     spanEnds[open - 1] = at + span;
@@ -305,7 +325,7 @@ public final class MaatDecoder {
     public static byte[] decode(MaatFormat.File file, int passes) {
         int unit = file.unit();
         MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit,
-                file.depth());
+                file.depth(), file.version());
         int size = file.size() / unit;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int rewind = file.rewind() < 0 ? -1 : file.rewind() / unit;
@@ -313,8 +333,9 @@ public final class MaatDecoder {
         if (rewind >= 0) {
             out.writeBytes(decoder.whole(rewind));
             saved = decoder.save();
-            if (file.depth() > 1 && saved.spanEnds().length > 0) {
-                throw bad("a call open at the rewind point, in a file of version 2");
+            if (file.version() != MaatFormat.FLAT_VERSION && saved.spanEnds().length > 0) {
+                throw bad("a call open at the rewind point, in a file of version "
+                        + file.version());
             }
             out.writeBytes(decoder.whole(size - rewind));
         } else {
@@ -357,13 +378,23 @@ public final class MaatDecoder {
     }
 
     /**
-     * The most calls open at once in a stream at {@code unit}, read from its
-     * first token to its end code or loop token, where a call that is the
-     * last token of a span goes on in the frame of the call around it.
+     * The most frames open at once in a stream of version 3 at {@code unit},
+     * read from its first token to its end code or loop token: a call that
+     * is the last token of a span goes on in the frame of the call around
+     * it.
      */
     public static int frames(byte[] stream, int unit) {
+        return folds(stream, unit)[0];
+    }
+
+    /**
+     * {@link #frames}, and the furthest the stream goes on past the span of
+     * a call that is the last token of a span.
+     */
+    static int[] folds(byte[] stream, int unit) {
         java.util.ArrayDeque<int[]> open = new java.util.ArrayDeque<>();
         int deepest = 0;
+        int furthest = 0;
         int at = 0;
         while (true) {
             while (!open.isEmpty() && at == open.peek()[1]) {
@@ -375,9 +406,10 @@ public final class MaatDecoder {
                 int word = (stream[at + 1] & 0xFF) << 8 | stream[at + 2] & 0xFF;
                 at += 3;
                 if (span == 0) {
-                    return deepest;
+                    return new int[] {deepest, furthest};
                 }
                 if (!open.isEmpty() && at == open.peek()[1]) {
+                    furthest = Math.max(furthest, open.peek()[0] - (at - word + span));
                     open.peek()[1] = at - word + span;
                 } else {
                     open.push(new int[] {at, at - word + span});

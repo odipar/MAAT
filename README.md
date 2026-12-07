@@ -31,9 +31,10 @@ rewind, where the caller saves the decoder's registers at the loop point
 and restores them at the end, as ST4 defines it.
 
 A span may contain calls, so a call of a bar replays the calls of its
-patterns. The header records D, the most calls open at once, and a
-decoder keeps a stack of D calls. A file of D = 1 is version 1 of the
-format, and a file of a D above 1 version 2.
+patterns. A call that is the last token of a span goes on in the frame
+of the call around it. The header records D, the most frames open at
+once, and a decoder keeps a stack of D frames. A file whose spans do not
+contain a call is version 1 of the format, and any other file version 3.
 
 ## Quick start
 
