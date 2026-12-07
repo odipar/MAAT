@@ -47,7 +47,7 @@ func main() {
 		os.Exit(1)
 	}
 	if !silent {
-		fmt.Fprintln(os.Stderr, "DMAAT: a byte-coded LZ unpacker v1 by Robbert van Dalen")
+		fmt.Fprintf(os.Stderr, "DMAAT: a byte-coded LZ unpacker, format version %d, by Robbert van Dalen\n", maat.Version)
 	}
 	in, err := io.ReadAll(os.Stdin)
 	if err != nil {

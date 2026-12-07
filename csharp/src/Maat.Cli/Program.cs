@@ -83,7 +83,7 @@ if (reach < 0)
 }
 if (!silent)
 {
-    Console.Error.WriteLine("MAAT: a byte-coded LZ packer v1 by Robbert van Dalen");
+    Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {MaatFormat.Version}, by Robbert van Dalen");
 }
 using MemoryStream read = new();
 Console.OpenStandardInput().CopyTo(read);

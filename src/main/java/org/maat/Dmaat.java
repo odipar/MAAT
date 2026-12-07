@@ -42,7 +42,8 @@ public final class Dmaat {
             return;
         }
         if (!silent) {
-            System.err.println("DMAAT: a byte-coded LZ unpacker v1 by Robbert van Dalen");
+            System.err.println("DMAAT: a byte-coded LZ unpacker, format version " + MaatFormat.VERSION
+                    + ", by Robbert van Dalen");
         }
         byte[] bytes;
         try {

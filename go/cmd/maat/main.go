@@ -90,7 +90,7 @@ func main() {
 		reach = maat.ReachMost(unit)
 	}
 	if !silent {
-		fmt.Fprintln(os.Stderr, "MAAT: a byte-coded LZ packer v1 by Robbert van Dalen")
+		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n", maat.Version)
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {

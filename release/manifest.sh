@@ -12,6 +12,9 @@ if [ -z "$VERSION" ] || [ -z "$DIR" ]; then
     exit 1
 fi
 COMMIT=${COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)}
+# The format version the tools write, read out of the Go tree.
+FORMAT=$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+    "$(dirname "$0")/../go/maat/format.go")
 
 sha() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -24,8 +27,9 @@ sha() {
 {
     echo "MAAT tools - release $VERSION"
     echo "source commit $COMMIT"
-    echo "The format is 1, which the tools print; this version is the tools'"
-    echo "and the Go module's. doc/SPEC.md is the format."
+    echo "The format is $FORMAT, which the tools print, and 1 for a file whose"
+    echo "spans do not contain a call; this version is the tools' and the Go"
+    echo "module's. doc/SPEC.md is the format."
     echo
     echo "the zips"
     echo "name  bytes  sha256  contents"

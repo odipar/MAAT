@@ -70,7 +70,8 @@ public final class Maat {
             reach = MaatFormat.reachMost(unit);
         }
         if (!silent) {
-            System.err.println("MAAT: a byte-coded LZ packer v1 by Robbert van Dalen");
+            System.err.println("MAAT: a byte-coded LZ packer, format version " + MaatFormat.VERSION
+                    + ", by Robbert van Dalen");
         }
         byte[] input;
         try {
