@@ -34,6 +34,24 @@ format's: the format is 2, and 1 for a file whose calls are 1 deep
 
 ## Published
 
+### go/v0.2.1, 2026-12-07
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.2.1>, built from the
+commit tagged `go/v0.2.1`.
+
+- **An open call is 4 bytes on the stack of a 68000 decoder, where it was
+  8.** Above a `MAAT_DEPTH` of 1 a call token pushes two words: how far
+  past the position behind the call the span around it ends, 0 to 251 or
+  -1 outside a call, and how far that position is past the end of the
+  call's span, 4 to 32766. The end of the span adds them back. A caller
+  reserves `MAAT_DEPTH`*4 bytes, and outside a call `a4` is 0 after
+  `MAAT_init` and below `a0` after a call closes (decoders.md).
+- **A call costs 14 cycles more to open and 4 more to close**, 16 more to
+  open outside a call, by the 68000's timing tables. A build of a
+  `MAAT_DEPTH` above 1 is 12 bytes longer than one of 1, and MAAT.S 14; a
+  build of 1 assembles to the bytes of `go/v0.2.0`.
+- The file format, the packer and the tools are those of `go/v0.2.0`.
+
 ### go/v0.2.0, 2026-12-06
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.2.0>, built from the

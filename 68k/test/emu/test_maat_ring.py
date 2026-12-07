@@ -55,7 +55,7 @@ def ring_decode(file, ring, rnd, depth):
 def closed(machine, depth):
     """After the end code: outside a call, the stack of open calls empty, and
     at most D calls on it at once."""
-    assert machine.get(m.A[4]) == 0, "a call open at the end code"
+    assert not machine.opened(depth), "a call open at the end code"
     if depth > 1:
         assert machine.get(m.A[5]) == m.CALLS_TOP, "the stack of open calls is not empty"
     assert machine.stacked() <= depth, "%d calls open under a D of %d" % (
