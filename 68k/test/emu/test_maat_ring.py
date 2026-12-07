@@ -22,9 +22,9 @@ import sys
 import maat68k as m
 
 
-def ring_decode(file, ring, rnd, depth):
+def ring_decode(file, ring, rnd, build):
     unit, size = m.header(file)[:2]
-    code, labels = m.decoder("MAAT_ring.S", unit, depth)
+    code, labels = m.decoder("MAAT_ring.S", unit, build)
     machine = m.Machine(code, labels, file[20:])
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     out = bytearray()
@@ -48,15 +48,15 @@ def ring_decode(file, ring, rnd, depth):
     assert after == before or (before == m.RING + ring and after == m.RING), \
         "a call after the end wrote"
     assert machine.get(m.D[1]) & 0xFFFF == 0
-    closed(machine, depth)
+    closed(machine, build, m.depth(file))
     return bytes(out), machine.stacked()
 
 
-def closed(machine, depth):
-    """After the end code: outside a call, the stack of open calls empty, and
-    at most D calls on it at once."""
-    assert not machine.opened(depth), "a call open at the end code"
-    if depth > 1:
+def closed(machine, build, depth):
+    """After the end code: outside a call, the stack of frames empty, and at
+    most D frames on it at once."""
+    assert not machine.opened(build), "a call open at the end code"
+    if build > 1:
         assert machine.get(m.A[5]) == m.CALLS_TOP, "the stack of open calls is not empty"
     assert machine.stacked() <= depth, "%d calls open under a D of %d" % (
         machine.stacked(), depth)
@@ -64,13 +64,13 @@ def closed(machine, depth):
 
 def buffer_decode(file, rnd):
     unit, size = m.header(file)[:2]
-    depth = m.depth(file)
-    code, labels = m.decoder("MAAT.S", unit, depth)
+    depth, build = m.depth(file), m.build(file)
+    code, labels = m.decoder("MAAT.S", unit, build)
     machine = m.Machine(code, labels, file[20:])
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, a5=m.CALLS_TOP)
     machine.call("MAAT_decompress")
     assert machine.get(m.A[1]) == m.RING + size
-    closed(machine, depth)
+    closed(machine, build, depth)
     whole = machine.read(m.RING, size)
     machine = m.Machine(code, labels, file[20:])
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, a5=m.CALLS_TOP)
@@ -78,7 +78,7 @@ def buffer_decode(file, rnd):
         machine.call("MAAT_resume", d3=rnd.randrange(1, 200))
     assert machine.get(m.A[1]) == m.RING + size
     assert machine.read(m.RING, size) == whole, "resumed calls differ from one call"
-    closed(machine, depth)
+    closed(machine, build, depth)
     return whole
 
 

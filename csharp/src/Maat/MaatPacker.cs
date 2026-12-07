@@ -20,8 +20,9 @@ public static class MaatPacker
     /// <summary>
     /// How a stream is packed: the unit size, the reach in units, the
     /// period and the cap (both 0 for none), the loop point in units or -1,
-    /// whether copies and calls are written, and D, the most calls open at
-    /// once.
+    /// whether copies and calls are written, and Depth, the most calls open
+    /// at once. D of the file is the most frames open at once, Depth at
+    /// most.
     /// </summary>
     public sealed record Options(int Unit, int Reach, int Period, int Cap, int Loop,
             bool Calls, bool Copies, int Depth)
@@ -157,7 +158,7 @@ public static class MaatPacker
                 {
                     terminal[t] = tail.Value(t);
                 }
-                // at version 2 no call is open at the rewind point
+                // at version 3 no call is open at the rewind point
                 begun = r.Write(r.Program(0, o.Loop, terminal), 0, o.Depth > 1);
             }
             r.Write(tail, begun);
@@ -165,8 +166,23 @@ public static class MaatPacker
         }
         byte[] stream = r.Stream.Bytes();
         int rewindBytes = rewind >= 0 ? rewind * unit : MaatFormat.NoRewind;
+        // A stream whose spans contain calls is of version 3, and D is the most
+        // frames open at once.
+        // Where the stream would go on more than BackMost bytes past the span
+        // of such a call, it is packed again without calls inside calls.
+        int version = MaatFormat.FlatVersion, depth = 1;
+        if (r.Deepest > 1)
+        {
+            var (frames, furthest) = MaatDecoder.Folds(stream, unit);
+            if (furthest > MaatFormat.BackMost)
+            {
+                return Parse(data, units, o.WithDepth(1), capped);
+            }
+            version = MaatFormat.Version;
+            depth = Math.Max(1, frames);
+        }
         MaatFormat.File f = new(unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap,
-                r.Deepest, stream);
+                depth, version, stream);
         byte[] padded = new byte[n * unit];
         data.CopyTo(padded, 0);
         int most = Check(f, padded, loopUnits, rewind);
@@ -176,7 +192,7 @@ public static class MaatPacker
                     + $" of {o.Cap}");
         }
         return new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
-                r.Copies, r.Calls, r.Deepest, loopUnits, rewind, most);
+                r.Copies, r.Calls, depth, loopUnits, rewind, most);
     }
 
     /// <summary>A file read back: three passes against the input, and the
@@ -202,7 +218,7 @@ public static class MaatPacker
         {
             return 0;
         }
-        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth);
+        MaatDecoder d = new(f.Stream, unit, f.Reach * unit, f.Depth, f.Version);
         int most = 0;
         for (int at = 0; at < f.Size / unit; at += f.Period)
         {

@@ -30,7 +30,7 @@ def decode(file, ring, period, cap):
     the stack at once."""
     unit, size = m.header(file)[:2]
     depth = m.depth(file)
-    code, labels = m.decoder("MAAT_wrap.S", unit, depth)
+    code, labels = m.decoder("MAAT_wrap.S", unit, m.build(file))
     machine = m.Machine(code, labels, file[20:])
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     out = bytearray()

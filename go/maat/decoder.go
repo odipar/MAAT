@@ -6,21 +6,21 @@ import (
 )
 
 // Saved is the registers of the decoder but the write pointer, and the
-// open calls, outermost first: a rewind saves these.
+// frames, outermost first: a rewind saves these.
 type Saved struct {
 	at, left       int
 	fromRing       bool
 	source, offset int
-	spanEnds       []int // where the span of each open call ends
+	spanEnds       []int // where the span of each frame ends
 	backs          []int // where the stream goes on behind each
 	ended          bool
 }
 
 // Decoder is the reference decoder, a refill at a time, in the steps the
 // 68000 decoders make. A refill reads a token only where its budget is
-// left and the token in hand has ended. A call opens with its span and the
-// position behind it, and closes where the stream reaches the end of its
-// span; at most D calls are open at once. Every rule of doc/SPEC.md a
+// left and the token in hand has ended. A call opens a frame with its span
+// and the position behind it, and the frame closes where the stream
+// reaches the end of the span; at most D frames are open at once. Every rule of doc/SPEC.md a
 // stream can break is checked.
 type Decoder struct {
 	stream  []byte
@@ -29,7 +29,8 @@ type Decoder struct {
 	write   int
 	written int
 	depth   int
-	deepest int // the most calls open at once so far
+	fold    bool // version 3: the last call of a span shares the frame around it
+	deepest int  // the most frames open at once so far
 	Saved
 	reads int
 }
@@ -59,18 +60,31 @@ func NewDecoder(stream []byte, unit, ringSize int) *Decoder {
 }
 
 // NewDecoderDepth returns a decoder of stream at unit size unit through a
-// ring of ringSize bytes, with at most depth calls open.
+// ring of ringSize bytes, with at most depth frames open, of the version
+// VersionOf(depth).
 func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
+	return NewDecoderVersion(stream, unit, ringSize, depth, VersionOf(depth))
+}
+
+// NewDecoderVersion returns a decoder of a stream of format version version
+// at unit size unit through a ring of ringSize bytes, with at most depth
+// frames open. At version 3 a call that is the last token of a span goes on
+// in the frame of the call around it.
+func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decoder {
 	if ringSize < unit || ringSize%unit != 0 {
 		panic(fmt.Sprintf("a ring of %d bytes at k = %d", ringSize, unit))
 	}
 	if depth < 1 || depth > DepthMost {
 		panic(fmt.Sprintf("a D of %d", depth))
 	}
-	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth}
+	if version < FlatVersion || version > Version {
+		panic(fmt.Sprintf("a version of %d", version))
+	}
+	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth,
+		fold: version == Version}
 }
 
-// Deepest is the most calls open at once since the first refill.
+// Deepest is the most frames open at once since the first refill.
 func (d *Decoder) Deepest() int { return d.deepest }
 
 // Reads is the tokens the last refill read, calls among them.
@@ -95,7 +109,7 @@ func (d *Decoder) Restore(s Saved) {
 	d.backs = slices.Clone(s.backs)
 }
 
-// Open is the calls open at a saved point.
+// Open is the frames open at a saved point.
 func (s Saved) Open() int { return len(s.spanEnds) }
 
 // Refill returns up to budget units more of the output: fewer only where
@@ -191,17 +205,29 @@ func (d *Decoder) token() bool {
 				d.left = 65535
 				return true
 			}
-			if open := len(d.spanEnds); open == d.depth {
-				if open == 1 {
-					panic(bad("a call inside the span of a call, at %d", start))
-				}
-				panic(bad("a call while %d calls are open, at %d", open, start))
-			}
 			if word < 1 || word > BackMost || d.at-word < 0 {
 				panic(bad("a call before the stream, at %d", start))
 			}
 			if d.at-word+span > start {
 				panic(bad("the span of the call at %d runs past it", start))
+			}
+			// A call that is the last token of a span: the call around it
+			// goes on behind the span this one calls, in the same frame.
+			if open := len(d.spanEnds); d.fold && open > 0 && d.at == d.spanEnds[open-1] {
+				if d.backs[open-1]-(d.at-word+span) > BackMost {
+					panic(bad("the stream goes on more than %d bytes past the span of the"+
+						" call at %d", BackMost, start))
+				}
+				d.reads++
+				d.at -= word
+				d.spanEnds[open-1] = d.at + span
+				continue
+			}
+			if open := len(d.spanEnds); open == d.depth {
+				if open == 1 {
+					panic(bad("a call inside the span of a call, at %d", start))
+				}
+				panic(bad("a call while %d calls are open, at %d", open, start))
 			}
 			d.reads++
 			d.backs = append(d.backs, d.at)
@@ -295,7 +321,7 @@ func (d *Decoder) u16(i int) int { return d.u8(i)<<8 | d.u8(i+1) }
 func Decode(f File, passes int) (out []byte, err error) {
 	defer catch(&err)
 	unit := f.Unit
-	d := NewDecoderDepth(f.Stream, unit, f.Reach*unit, f.D())
+	d := NewDecoderVersion(f.Stream, unit, f.Reach*unit, f.D(), f.FormatVersion())
 	size := f.Size / unit
 	rewind := -1
 	if f.Rewind >= 0 {
@@ -306,8 +332,8 @@ func Decode(f File, passes int) (out []byte, err error) {
 		out = append(out, d.whole(rewind)...)
 		s := d.Save()
 		saved = &s
-		if f.D() > 1 && s.Open() > 0 {
-			panic(bad("a call open at the rewind point, in a file of version 2"))
+		if version := f.FormatVersion(); version != FlatVersion && s.Open() > 0 {
+			panic(bad("a call open at the rewind point, in a file of version %d", version))
 		}
 		out = append(out, d.whole(size-rewind)...)
 	} else {
@@ -352,4 +378,53 @@ func (d *Decoder) whole(units int) []byte {
 		units -= count
 	}
 	return out
+}
+
+// Frames is the most frames open at once in a stream of version 3 at unit,
+// read from its first token to its end code or loop token: a call that is
+// the last token of a span goes on in the frame of the call around it.
+func Frames(stream []byte, unit int) int {
+	frames, _ := folds(stream, unit)
+	return frames
+}
+
+// folds is Frames, and the furthest the stream goes on past the span of a
+// call that is the last token of a span.
+func folds(stream []byte, unit int) (int, int) {
+	var backs, ends []int
+	deepest, at, furthest := 0, 0, 0
+	for {
+		for open := len(ends); open > 0 && at == ends[open-1]; open-- {
+			at = backs[open-1]
+			backs, ends = backs[:open-1], ends[:open-1]
+		}
+		control := int(stream[at])
+		at++
+		switch {
+		case control == 0:
+			span := int(stream[at])
+			word := int(stream[at+1])<<8 | int(stream[at+2])
+			at += 3
+			if span == 0 {
+				return deepest, furthest
+			}
+			if open := len(ends); open > 0 && at == ends[open-1] {
+				furthest = max(furthest, backs[open-1]-(at-word+span))
+				ends[open-1] = at - word + span
+			} else {
+				backs, ends = append(backs, at), append(ends, at-word+span)
+				deepest = max(deepest, len(ends))
+			}
+			at -= word
+		case control < 0x80:
+			if stream[at] == 0 {
+				at += 2
+			}
+			at++
+		case unit > 1:
+			at += 1 + int(stream[at])*unit
+		case control < 0xC0:
+			at += control - 0x7F
+		}
+	}
 }

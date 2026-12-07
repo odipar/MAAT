@@ -29,10 +29,36 @@ environment, a file in and the same bytes back.
 A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
-format's: the format is 2, and 1 for a file whose calls are 1 deep
-([SPEC.md](SPEC.md) 8), and a module is versioned from v0.
+format's: the format is 3, and 1 for a file whose spans do not contain a
+call ([SPEC.md](SPEC.md) 8), and a module is versioned from v0.
 
 ## Published
+
+### go/v0.3.0, 2026-12-07
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.3.0>, built from the
+commit tagged `go/v0.3.0`.
+
+- **Format version 3: a call that is the last token of a span does not
+  open a frame.** It goes on in the frame of the call around it, which
+  gets the end of its span, so the stream goes on behind the call around
+  it once its span ends (SPEC.md 3.5). D counts frames, and is at most the
+  D of the stream at version 2. The decoders of `go/v0.2.1` reject a file
+  of version 3; a decoder of this release reads versions 1, 2 and 3.
+- **A frame a call changes goes on at most 32,767 bytes past the end of
+  its span** (SPEC.md 3.5, error 9). Where a stream at the depth asked
+  breaks this, the packer packs it again at a D of 1, as version 1.
+- **The 68000 decoders share a frame at the end of a span.** Above a
+  `MAAT_DEPTH` of 1 a call token that is the last of a span adds to the
+  word on top of the stack where it pushed two words, in 62 cycles against
+  68 for a push, and the end of its span pops one frame where it popped
+  two. A call inside a call costs 8 cycles more to open and one outside a
+  call 2 more, by the 68000's timing tables. A build of a `MAAT_DEPTH`
+  above 1 is 28 bytes longer than one of 1, and MAAT.S and MAAT_ring.S 30;
+  a build of 1 assembles to the bytes of `go/v0.2.1`. A build above 1 has
+  the signature of version 3 and reads a file of version 2 as version 3.
+- **The packer writes version 3** where a span contains a call, with D
+  the most frames open at once; `-dD` sets the most calls open at once.
 
 ### go/v0.2.1, 2026-12-07
 

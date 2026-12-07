@@ -161,7 +161,7 @@ final class RoundTripTest {
         assertEquals(file.reach(), back.reach());
         assertEquals(file.cap(), back.cap());
         byte[] wrong = bytes.clone();
-        wrong[2] = 3;
+        wrong[2] = 4;
         assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(wrong));
         byte[] odd = bytes.clone();
         odd[7] = 9;
@@ -173,12 +173,21 @@ final class RoundTripTest {
     }
 
     @Test
-    void aFileOfDAbove1IsVersion2AndAFileOfD1IsVersion1() {
+    void aFileOfDAbove1IsVersion3AndAFileOfD1IsVersion1() {
         byte[] stream = {0, 0, 0, 0};
         byte[] deep = MaatFormat.write(new MaatFormat.File(1, 4, -1, 100, 0, 0, 3, stream));
-        assertEquals(0x4D410201, MaatFormat.longAt(deep, 0));
+        assertEquals(0x4D410301, MaatFormat.longAt(deep, 0));
         assertEquals(3, MaatFormat.wordAt(deep, 18));
         assertEquals(3, MaatFormat.read(deep).depth());
+        assertEquals(MaatFormat.VERSION, MaatFormat.read(deep).version());
+        byte[] folded = MaatFormat.write(new MaatFormat.File(1, 4, -1, 100, 0, 0, 1,
+                MaatFormat.VERSION, stream));
+        assertEquals(1, MaatFormat.wordAt(folded, 18));
+        assertEquals(MaatFormat.VERSION, MaatFormat.read(folded).version());
+        byte[] nest = deep.clone();
+        nest[2] = MaatFormat.NEST_VERSION;
+        assertEquals(MaatFormat.NEST_VERSION, MaatFormat.read(nest).version());
+        assertEquals(3, MaatFormat.read(nest).depth());
         byte[] flat = MaatFormat.write(new MaatFormat.File(1, 4, -1, 100, 0, 0, 1, stream));
         assertEquals(0x4D410101, MaatFormat.longAt(flat, 0));
         assertEquals(0, MaatFormat.wordAt(flat, 18));
@@ -188,19 +197,29 @@ final class RoundTripTest {
         assertThrows(IllegalArgumentException.class, () -> MaatFormat.read(none));
     }
 
-    /** The stream of the example of doc/SPEC.md 3.5, two calls open at once. */
+    /**
+     * The stream of the example of doc/SPEC.md 3.5, two calls open at once
+     * at version 2, and one at version 3.
+     */
     static final byte[] NESTED = {(byte) 0x81, 'A', 'B', 2, (byte) 0xFE,
         0, 5, 0, 9, 0, 6, 0, 10, 0, 0, 0, 0};
 
     @Test
-    void theExampleOfTheSpecificationReadsAtADOf2AndIsAnErrorAt1() {
-        MaatFormat.File file = new MaatFormat.File(1, 14, -1, 256, 0, 0, 2, NESTED);
-        assertArrayEquals("ABABABABABABAB".getBytes(), MaatDecoder.decode(file, 1));
-        MaatDecoder decoder = new MaatDecoder(NESTED, 1, 256, 2);
-        decoder.refill(14);
-        assertEquals(2, decoder.deepest());
-        MaatFormat.File flat = new MaatFormat.File(1, 14, -1, 256, 0, 0, 1, NESTED);
-        assertThrows(IllegalStateException.class, () -> MaatDecoder.decode(flat, 1));
+    void theExampleOfTheSpecificationReadsAtVersion2AndAtVersion3() {
+        byte[] want = "ABABABABABABAB".getBytes();
+        int[][] cases = {{MaatFormat.NEST_VERSION, 2, 2}, {MaatFormat.VERSION, 1, 1},
+            {MaatFormat.VERSION, 2, 1}};
+        for (int[] c : cases) {
+            MaatFormat.File file = new MaatFormat.File(1, 14, -1, 256, 0, 0, c[1], c[0], NESTED);
+            assertArrayEquals(want, MaatDecoder.decode(file, 1));
+            MaatDecoder decoder = new MaatDecoder(NESTED, 1, 256, c[1], c[0]);
+            decoder.refill(14);
+            assertEquals(c[2], decoder.deepest());
+        }
+        assertEquals(1, MaatDecoder.frames(NESTED, 1));
+        MaatFormat.File one = new MaatFormat.File(1, 14, -1, 256, 0, 0, 1,
+                MaatFormat.NEST_VERSION, NESTED);
+        assertThrows(IllegalStateException.class, () -> MaatDecoder.decode(one, 1));
     }
 
     @Test
@@ -215,7 +234,8 @@ final class RoundTripTest {
                     MaatFormat.File file = MaatFormat.read(result.file());
                     assertEquals(result.depth(), file.depth());
                     assertTrue(file.depth() <= depth);
-                    assertEquals(file.depth() > 1 ? 2 : 1, result.file()[2]);
+                    assertEquals(file.version(), result.file()[2]);
+                    assertTrue(file.version() == MaatFormat.VERSION || file.depth() == 1);
                     assertArrayEquals(Arrays.copyOf(input, file.size()),
                             MaatDecoder.decode(file, 1));
                     assertTrue(result.mostReads() <= 3);

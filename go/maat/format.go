@@ -11,8 +11,9 @@ import (
 // The header and the limits of the format, as MaatFormat defines them.
 const (
 	Magic        = 0x4D410000 // 'MA', the top half of every signature
-	Version      = 2          // the third byte of the signature
-	FlatVersion  = 1          // the version of a file whose D is 1
+	Version      = 3          // the third byte of the signature of a file whose spans contain calls
+	NestVersion  = 2          // a file whose spans contain calls, a frame a call
+	FlatVersion  = 1          // the version of a file whose spans do not contain a call
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
 	MatchMost    = 127        // the longest match, copy or call of one token, in units
@@ -22,18 +23,23 @@ const (
 	FarMost      = 32768      // the furthest offset a match reaches, in bytes
 	BackMost     = 32767      // the furthest a copy or a span begins before its token ends
 	SpanMost     = 255        // the most stream bytes one call replays
-	DepthMost    = 255        // the largest D, the most calls open at once
+	DepthMost    = 255        // the largest D, the most frames open at once
 	offsetRewind = 8
 	offsetDepth  = 18
 )
 
 // Signature is magic, version and k in one long, of a file of D = depth.
 func Signature(unit, depth int) uint32 {
-	return Magic | uint32(VersionOf(depth))<<8 | uint32(unit)
+	return SignatureOf(unit, VersionOf(depth))
 }
 
-// VersionOf is the version a file of D = depth is written as: version 2
-// has calls in a span and D, and a file of D = 1 is written as version 1.
+// SignatureOf is magic, version and k in one long.
+func SignatureOf(unit, version int) uint32 {
+	return Magic | uint32(version)<<8 | uint32(unit)
+}
+
+// VersionOf is the version a file of D = depth is written as where its
+// Version is 0: version 3 above a D of 1, and version 1 at 1.
 func VersionOf(depth int) int {
 	if depth > 1 {
 		return Version
@@ -77,27 +83,36 @@ func ReachMost(unit int) int {
 
 // File is a file read back: the unit size, the output size in bytes, the
 // rewind point in bytes or NoRewind, the reach in units, the period and the
-// cap, D, and the stream. A Depth of 0 is a D of 1.
+// cap, D, the format version, and the stream. A Depth of 0 is a D of 1, and
+// a Version of 0 is VersionOf(D).
 type File struct {
-	Unit, Size, Rewind, Reach, Period, Cap, Depth int
-	Stream                                        []byte
+	Unit, Size, Rewind, Reach, Period, Cap, Depth, Version int
+	Stream                                                 []byte
 }
 
-// D is the most calls open at once: Depth, or 1 where Depth is 0.
+// D is the most frames open at once: Depth, or 1 where Depth is 0.
 func (f File) D() int {
 	return max(f.Depth, 1)
+}
+
+// FormatVersion is Version, or VersionOf(D) where Version is 0.
+func (f File) FormatVersion() int {
+	if f.Version != 0 {
+		return f.Version
+	}
+	return VersionOf(f.D())
 }
 
 // Write returns the header and the stream, as a file.
 func Write(f File) []byte {
 	out := make([]byte, HeaderSize+len(f.Stream))
-	binary.BigEndian.PutUint32(out[0:], Signature(f.Unit, f.D()))
+	binary.BigEndian.PutUint32(out[0:], SignatureOf(f.Unit, f.FormatVersion()))
 	binary.BigEndian.PutUint32(out[4:], uint32(f.Size))
 	binary.BigEndian.PutUint32(out[offsetRewind:], uint32(int32(f.Rewind)))
 	binary.BigEndian.PutUint16(out[12:], uint16(f.Reach))
 	binary.BigEndian.PutUint16(out[14:], uint16(f.Period))
 	binary.BigEndian.PutUint16(out[16:], uint16(f.Cap))
-	if f.D() > 1 {
+	if f.FormatVersion() != FlatVersion {
 		binary.BigEndian.PutUint16(out[offsetDepth:], uint16(f.D()))
 	}
 	copy(out[HeaderSize:], f.Stream)
@@ -105,7 +120,7 @@ func Write(f File) []byte {
 }
 
 // Read reads a file and checks the header, with the reason where the bytes
-// are not a MAAT file of version 1 or 2.
+// are not a MAAT file of version 1, 2 or 3.
 func Read(b []byte) (File, error) {
 	if len(b) < HeaderSize {
 		return File{}, fmt.Errorf("too short to be a MAAT file")
@@ -115,9 +130,9 @@ func Read(b []byte) (File, error) {
 		return File{}, fmt.Errorf("not a MAAT file")
 	}
 	version := int(signature >> 8 & 0xFF)
-	if version != FlatVersion && version != Version {
-		return File{}, fmt.Errorf("MAAT format version %d, not %d or %d", version,
-			FlatVersion, Version)
+	if version != FlatVersion && version != NestVersion && version != Version {
+		return File{}, fmt.Errorf("MAAT format version %d, not %d, %d or %d", version,
+			FlatVersion, NestVersion, Version)
 	}
 	unit := int(signature & 0xFF)
 	if problem := CheckUnit(unit); problem != "" {
@@ -144,11 +159,11 @@ func Read(b []byte) (File, error) {
 	if version == FlatVersion && depth != 0 {
 		return File{}, fmt.Errorf("bytes 18 and 19 of a header of version 1 are not zero")
 	}
-	if version == Version && (depth < 1 || depth > DepthMost) {
+	if version != FlatVersion && (depth < 1 || depth > DepthMost) {
 		return File{}, fmt.Errorf("a D of %d is not 1..%d", depth, DepthMost)
 	}
 	stream := append([]byte(nil), b[HeaderSize:]...)
-	return File{unit, size, rewind, reach, period, capped, max(depth, 1), stream}, nil
+	return File{unit, size, rewind, reach, period, capped, max(depth, 1), version, stream}, nil
 }
 
 // Split returns the input as k-byte units, big-endian, padded with zeros

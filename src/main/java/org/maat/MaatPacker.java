@@ -32,8 +32,9 @@ public final class MaatPacker {
     /**
      * How a stream is packed: the unit size, the reach in units, the
      * period and the cap (both 0 for none), the loop point in units or -1,
-     * whether copies and calls are written, and D, the most calls open at
-     * once.
+     * whether copies and calls are written, and {@code depth}, the most
+     * calls open at once. D of the file is the most frames open at once,
+     * {@code depth} at most.
      */
     public record Options(int unit, int reach, int period, int cap, int loop,
                           boolean calls, boolean copies, int depth) {
@@ -168,7 +169,7 @@ public final class MaatPacker {
                 for (int t = 0; t < levels; t++) {
                     terminal[t] = tail.value(t);
                 }
-                // at version 2 no call is open at the rewind point
+                // at version 3 no call is open at the rewind point
                 begun = parser.write(parser.plan(0, loop, terminal), 0,
                         options.depth() > 1);
             }
@@ -176,9 +177,23 @@ public final class MaatPacker {
             parser.tail(Token.end());
         }
         byte[] stream = parser.stream().toArray();
+        // A stream whose spans contain calls is of version 3, and D is the most
+        // frames open at once.
+        // Where the stream would go on more than BACK_MOST bytes past the span
+        // of such a call, it is packed again without calls inside calls.
+        boolean nests = parser.deepest() > 1;
+        int depth = 1;
+        if (nests) {
+            int[] folds = MaatDecoder.folds(stream, unit);
+            if (folds[1] > MaatFormat.BACK_MOST) {
+                return parse(data, units, options.withDepth(1), capped);
+            }
+            depth = Math.max(1, folds[0]);
+        }
         MaatFormat.File file = new MaatFormat.File(unit, n * unit,
                 rewind < 0 ? MaatFormat.NO_REWIND : rewind * unit, options.reach(),
-                options.period(), options.cap(), parser.deepest(), stream);
+                options.period(), options.cap(), depth,
+                nests ? MaatFormat.VERSION : MaatFormat.FLAT_VERSION, stream);
         byte[] bytes = MaatFormat.write(file);
         int mostReads = check(file, Arrays.copyOf(data, n * unit), loopUnits, rewind);
         if (capped && mostReads > options.cap()) {
@@ -186,8 +201,7 @@ public final class MaatPacker {
                     + " tokens under a cap of " + options.cap());
         }
         return new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
-                parser.copies(), parser.calls(), parser.deepest(), loopUnits, rewind,
-                mostReads);
+                parser.copies(), parser.calls(), depth, loopUnits, rewind, mostReads);
     }
 
     /**
@@ -212,7 +226,7 @@ public final class MaatPacker {
             return 0;
         }
         MaatDecoder decoder = new MaatDecoder(file.stream(), unit, file.reach() * unit,
-                file.depth());
+                file.depth(), file.version());
         int most = 0;
         for (int at = 0; at < file.size() / unit; at += file.period()) {
             decoder.refill(Math.min(file.period(), file.size() / unit - at));

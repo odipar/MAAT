@@ -11,7 +11,7 @@ unit and every option it covers.
 
 A rig packs every input at each D of DEPTHS and decodes it with a build of
 that MAAT_DEPTH: D = 1 writes version 1, which the build of the default
-MAAT_DEPTH reads, and D = 6, the packer's default, writes version 2, which
+MAAT_DEPTH reads, and D = 6, the packer's default, writes version 3, which
 nests calls. A decoder of a MAAT_DEPTH above 1 keeps its open calls at
 CALLS, below CALLS_TOP.
 """
@@ -122,10 +122,16 @@ def pack(data, *flags):
 
 
 def depth(file):
-    """D of a file: the word at byte 18 at version 2, and 1 at version 1."""
+    """D of a file: the word at byte 18 at versions 2 and 3, and 1 at 1."""
     version = file[2]
-    assert version in (1, 2), "version %d" % version
-    return struct.unpack(">H", file[18:20])[0] if version == 2 else 1
+    assert version in (1, 2, 3), "version %d" % version
+    return struct.unpack(">H", file[18:20])[0] if version > 1 else 1
+
+
+def build(file):
+    """The MAAT_DEPTH a file needs: 1 at version 1, and D but 2 at the least
+    at versions 2 and 3, whose spans may contain calls at any D."""
+    return 1 if file[2] == 1 else max(2, depth(file))
 
 
 def header(file):
