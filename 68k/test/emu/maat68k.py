@@ -167,7 +167,14 @@ class Machine:
     def stacked(self):
         """The most calls on the stack at CALLS at once so far: 0 for a
         build of MAAT_DEPTH 1, whose a5 is a stream position."""
-        return (CALLS_TOP - self.low) // 8
+        return (CALLS_TOP - self.low) // 4
+
+    def opened(self, depth):
+        """Whether a call is open: at MAAT_DEPTH 1 where a4 is a span end,
+        and above 1 where the stack of open calls is not empty."""
+        if depth > 1:
+            return self.get(A[5]) != CALLS_TOP
+        return self.get(A[4]) != 0
 
     def get(self, register):
         return self.mu.reg_read(register)

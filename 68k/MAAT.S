@@ -40,8 +40,8 @@
 ;
 ;   a0.l  the next byte of the stream   a1.l  the write pointer
 ;   a2.l  the stream source of literals and copies
-;   a4.l  where the span of the innermost open call ends, or 0 outside a
-;         call
+;   a4.l  where the span of the innermost open call ends; outside a call
+;         0, or at a MAAT_DEPTH above 1 an address below a0
 ;   a5.l  at MAAT_DEPTH 1, where the stream goes on behind the call; above
 ;         1, the top of the stack of open calls
 ;   d1.w  units left of the token in hand, 0 before the first and when done
@@ -49,12 +49,16 @@
 ;         zero
 ;
 ; At a MAAT_DEPTH above 1 the open calls are a stack in memory that grows
-; down from the a5 of MAAT_init, 8 bytes a call. A call token pushes a4,
-; then the position behind the token, points a0 at its span and sets a4 to
-; the span's end. At the read of a token, where a0 equals a4, the decoder
-; pops a0, then a4, and compares again: where a call token is the last
-; token of a span, two open calls close at one read. The caller reserves
-; MAAT_DEPTH*8 bytes below that a5 and keeps them between calls.
+; down from the a5 of MAAT_init, two words a call. A call token pushes how
+; far past the position behind it the span of the call around it ends, 0 to
+; 251 bytes, or -1 outside a call; then how far that position is past the
+; end of the span it calls, 4 to 32766 bytes. It points a0 at that span and
+; sets a4 to the span's end. At the read of a token, where a0 equals a4, the
+; decoder adds the first word it pops to a0, sets a4 to a0 plus the second,
+; and compares again: where a call token is the last token of a span, two
+; open calls close at one read. Outside a call a4 is then one byte below the
+; position behind the outermost call, which a0 has passed. The caller
+; reserves MAAT_DEPTH*4 bytes below that a5 and keeps them between calls.
 ;
 ; A call reads the next token as soon as the one in hand ends, so d1.w = 0
 ; after a call means done. A stream with a loop token is never done: drive
@@ -75,7 +79,7 @@
 ;   in and out   a0 a1 a2 a4 a5      the state; keep it between calls
 ;                d1.w d2.w
 ;   init in      a0.l the stream, a1.l the output; at a MAAT_DEPTH above
-;                1, a5.l the address just past MAAT_DEPTH*8 bytes the
+;                1, a5.l the address just past MAAT_DEPTH*4 bytes the
 ;                caller reserves, which MAAT_init leaves as it is
 ;   resume in    d3.w                this call's budget in units, 1 to 65535
 ;   out          d1.w                zero when the stream is done
@@ -223,9 +227,10 @@ maat_return:
 
 maat_back:
         .if MAAT_DEPTH>1
-        movea.l (a5)+,a0                ; the stream goes on behind the call
-        movea.l (a5)+,a4                ; in the span of the call around it,
-        bra.s   maat_token              ; which may end here too
+        adda.w  (a5)+,a0                ; the stream goes on behind the call,
+        movea.l a0,a4                   ; and the span of the call around it
+        adda.w  (a5)+,a4                ; ends that far on, which may be here
+        bra.s   maat_token              ; too: below a0 outside a call
         .else
         movea.l a5,a0
         suba.l  a4,a4
@@ -283,14 +288,23 @@ maat_zero:
         tst.w   d1
         beq.s   maat_tail
         .if MAAT_DEPTH>1
-        move.l  a4,-(a5)                ; the span end of the call around it
-        move.l  a0,-(a5)                ; the stream goes on here
+        move.l  a4,d2                   ; d2 is free until the next token
+        sub.l   a0,d2                   ; the span of the call around it ends
+        bpl.s   maat_push               ; 0 to 251 bytes on,
+        moveq   #-1,d2                  ; or no call is open: -1
+maat_push:
+        move.w  d2,-(a5)
+        suba.w  d5,a0                   ; the span begins that far back
+        sub.w   d1,d5                   ; and the stream goes on 4 to 32766
+        move.w  d5,-(a5)                ; bytes past its end,
+        lea     (a0,d1.w),a4            ; which is d1 bytes on
+        bra.w   maat_read
         .else
         movea.l a0,a5                   ; the stream goes on here
-        .endif
         suba.w  d5,a0                   ; the span begins that far back
         lea     (a0,d1.w),a4            ; and ends d1 bytes on
         bra.s   maat_read
+        .endif
 maat_tail:
         subq.l  #4,a0
         tst.w   d5

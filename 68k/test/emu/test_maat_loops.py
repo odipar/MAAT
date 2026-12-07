@@ -66,7 +66,7 @@ def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None, d
         while cut and cut[0][0] == done:
             what = cut.pop(0)[1]
             if what == "save":
-                opened = machine.get(m.A[4]) != 0
+                opened = machine.opened(depth)
                 if depth > 1 and ahead:
                     top = machine.get(m.A[5])
                     frames = machine.read(top, m.CALLS_TOP - top)

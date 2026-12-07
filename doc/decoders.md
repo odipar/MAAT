@@ -15,16 +15,17 @@ size of any of them.
 | decoder | `MAAT_DEPTH` | k = 1 | k = 2 | k = 4 | calls |
 |---|---:|---:|---:|---:|---|
 | [MAAT.S](../68k/MAAT.S) | 1 | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
-| [MAAT.S](../68k/MAAT.S) | 6 | 304 B | 284 B | 292 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
+| [MAAT.S](../68k/MAAT.S) | 6 | 318 B | 298 B | 306 B | `MAAT_init`, `MAAT_decompress`, `MAAT_resume` |
 | [MAAT_wrap.S](../68k/MAAT_wrap.S) | 1 | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
-| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 6 | 308 B | 292 B | 300 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_wrap.S](../68k/MAAT_wrap.S) | 6 | 320 B | 304 B | 312 B | `MAAT_init`, `MAAT_resume` |
 | [MAAT_ring.S](../68k/MAAT_ring.S) | 1 | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
-| [MAAT_ring.S](../68k/MAAT_ring.S) | 6 | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
+| [MAAT_ring.S](../68k/MAAT_ring.S) | 6 | 366 B | 354 B | 362 B | `MAAT_init`, `MAAT_resume` |
 
 ConsistencyTest assembles each with rmac and reads the table back. A
-build of a `MAAT_DEPTH` above 1 is the size of the build of 1: a call
-pushes two longs where it sets one register, and `MAAT_init` leaves `a5`
-as the caller passes it.
+build of a `MAAT_DEPTH` above 1 is 12 bytes longer than the build of 1, 14
+for MAAT.S: a call works out and pushes two words where it sets one
+register, a close adds two words where it sets two registers, and
+`MAAT_init` leaves `a5` as the caller passes it.
 
 ## Which one
 
@@ -66,8 +67,8 @@ ring.
 Only `d6`, `d7` and `a6` survive a call, and in MAAT.S `d0` too. `d3.w` is
 the budget in units on the way in.
 
-At a `MAAT_DEPTH` above 1 the open calls are a stack in memory, 8 bytes a
-call, that grows down. The caller reserves `MAAT_DEPTH`*8 bytes for a
+At a `MAAT_DEPTH` above 1 the open calls are a stack in memory, 4 bytes a
+call, that grows down. The caller reserves `MAAT_DEPTH`*4 bytes for a
 decoder, at an even address, and passes the address just past them in `a5`
 to `MAAT_init`, which sets `a4` to 0 and leaves `a5` as it is. The caller
 keeps the bytes between calls, as it keeps the registers.
@@ -87,18 +88,24 @@ saves the stream position in `a5`, points `a0` at the span and sets `a4` to
 its end; the read of the next token compares `a0` with `a4` and returns to
 `a5` there, with `a4` set to 0.
 
-Above a `MAAT_DEPTH` of 1 a call token pushes `a4`, the span end of the
-open call around it or 0 outside one, then the position behind the token,
-onto the stack at `a5`, and points `a0` at the span and `a4` at its end, as
-at 1. Where the read of a token finds `a0` equal to `a4`, it pops `a0`,
-then `a4`, and compares again: where a call token is the last token of a
-span, its span ends where the span around it ends, and two open calls
-close at one read.
+Above a `MAAT_DEPTH` of 1 a call token pushes two words onto the stack at
+`a5`. The first is how far past the position behind the token the span of
+the open call around it ends: the token is inside that span, of 255 bytes
+at most, so 0 to 251, and -1 outside a call. The second is how far the
+position behind the token is past the end of the span it calls: that span
+ends at or before the token, so 4 to 32766. The token then points `a0` at
+the span and `a4` at its end, as at 1. Where the read of a token finds `a0`
+equal to `a4`, it adds the first word it pops to `a0`, which is the end of
+the span there, sets `a4` to `a0` plus the second, and compares again:
+where a call token is the last token of a span, its span ends where the
+span around it ends, and two open calls close at one read. Outside a call
+`a4` is then one byte below the position behind the outermost call, an
+address `a0` has passed, so the compare fails until the next call.
 
 A build of `MAAT_DEPTH` 1 assembles to the bytes of the decoders of
-version 1, at the same cycles. Above 1, a call token pushes two longs where
-it moves one register at 1, and a close pops two longs and compares again
-where it moves two registers at 1.
+version 1, at the same cycles. Above 1, a call token works out two words
+and pushes them where it moves one register at 1, and a close pops two
+words and compares again where it moves two registers at 1.
 
 The end code and the loop token step `a0` back four bytes, so the next read
 reads them again: the end code ends the call, and the loop token arms a
@@ -122,5 +129,5 @@ MAAT.S and MAAT_ring.S read the next token as soon as the one in hand
 ends, so a `MAAT_resume` that ends at R has read the token after R, and
 where that is a call token, its call is open. Above a `MAAT_DEPTH` of 1 the
 caller saves the bytes from `a5` up to the `a5` it passed to `MAAT_init`
-with the registers, `MAAT_DEPTH`*8 bytes at most, and restores them with
+with the registers, `MAAT_DEPTH`*4 bytes at most, and restores them with
 the registers. Files of both versions rewind this way.
