@@ -183,15 +183,23 @@ public final class MaatDecoder {
                     left = 65535;
                     return true;
                 }
-                if (open == spanEnds.length) {
-                    throw bad(open == 1 ? "a call inside the span of a call, at " + start
-                            : "a call while " + open + " calls are open, at " + start);
-                }
                 if (word < 1 || word > MaatFormat.BACK_MOST || at - word < 0) {
                     throw bad("a call before the stream, at " + start);
                 }
                 if (at - word + span > start) {
                     throw bad("the span of the call at " + start + " runs past it");
+                }
+                // A call that is the last token of a span: the call around it
+                // goes on behind the span this one calls, in the same frame.
+                if (open > 0 && at == spanEnds[open - 1]) {
+                    reads++;
+                    at -= word;
+                    spanEnds[open - 1] = at + span;
+                    continue;
+                }
+                if (open == spanEnds.length) {
+                    throw bad(open == 1 ? "a call inside the span of a call, at " + start
+                            : "a call while " + open + " calls are open, at " + start);
                 }
                 reads++;
                 backs[open] = at;
@@ -346,5 +354,43 @@ public final class MaatDecoder {
             units -= count;
         }
         return out.toByteArray();
+    }
+
+    /**
+     * The most calls open at once in a stream at {@code unit}, read from its
+     * first token to its end code or loop token, where a call that is the
+     * last token of a span goes on in the frame of the call around it.
+     */
+    public static int frames(byte[] stream, int unit) {
+        java.util.ArrayDeque<int[]> open = new java.util.ArrayDeque<>();
+        int deepest = 0;
+        int at = 0;
+        while (true) {
+            while (!open.isEmpty() && at == open.peek()[1]) {
+                at = open.pop()[0];
+            }
+            int control = stream[at++] & 0xFF;
+            if (control == 0) {
+                int span = stream[at] & 0xFF;
+                int word = (stream[at + 1] & 0xFF) << 8 | stream[at + 2] & 0xFF;
+                at += 3;
+                if (span == 0) {
+                    return deepest;
+                }
+                if (!open.isEmpty() && at == open.peek()[1]) {
+                    open.peek()[1] = at - word + span;
+                } else {
+                    open.push(new int[] {at, at - word + span});
+                    deepest = Math.max(deepest, open.size());
+                }
+                at -= word;
+            } else if (control < 0x80) {
+                at += stream[at] == 0 ? 3 : 1;
+            } else if (unit > 1) {
+                at += 1 + (stream[at] & 0xFF) * unit;
+            } else if (control < 0xC0) {
+                at += control - 0x7F;
+            }
+        }
     }
 }

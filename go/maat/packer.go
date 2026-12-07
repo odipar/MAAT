@@ -36,6 +36,7 @@ type Result struct {
 	Copies, Calls, Depth       int
 	LoopUnits, Rewind          int
 	MostReads                  int
+	Frames                     int // the most calls open at once, tail calls folded
 }
 
 // Pack packs data, reads the file back, and returns it.
@@ -153,7 +154,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 		return Result{}, fmt.Errorf("a refill read %d tokens under a cap of %d", most, o.Cap)
 	}
 	return Result{Write(f), unit, n * unit, len(stream), len(r.tokens), r.copies, r.calls,
-		r.deepest, loopUnits, rewind, most}, nil
+		r.deepest, loopUnits, rewind, most, Frames(stream, unit)}, nil
 }
 
 // check reads a file back: three passes against the input, and the first

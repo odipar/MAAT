@@ -63,7 +63,8 @@ public static class MaatPacker
     /// and the most tokens a refill of a period read.
     /// </summary>
     public sealed record Result(byte[] File, int Unit, int Size, int Stream, int Tokens,
-            int Copies, int Calls, int Depth, int LoopUnits, int Rewind, int MostReads);
+            int Copies, int Calls, int Depth, int LoopUnits, int Rewind, int MostReads,
+            int Frames);
 
     /// <summary>data packed, read back and returned.</summary>
     /// <exception cref="ArgumentException">where the options do not fit the
@@ -176,7 +177,8 @@ public static class MaatPacker
                     + $" of {o.Cap}");
         }
         return new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
-                r.Copies, r.Calls, r.Deepest, loopUnits, rewind, most);
+                r.Copies, r.Calls, r.Deepest, loopUnits, rewind, most,
+                MaatDecoder.Frames(stream, unit));
     }
 
     /// <summary>A file read back: three passes against the input, and the

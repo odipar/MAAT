@@ -290,7 +290,14 @@ maat_zero:
         .if MAAT_DEPTH>1
         move.l  a4,d2                   ; d2 is free until the next token
         sub.l   a0,d2                   ; the span of the call around it ends
-        bpl.s   maat_push               ; 0 to 251 bytes on,
+        bmi.s   maat_outside
+        bne.s   maat_push               ; 1 to 251 bytes on, or here: the
+        suba.w  d5,a0                   ; call goes on in the frame of the
+        sub.w   d1,d5                   ; call around it, whose stream goes
+        add.w   d5,(a5)                 ; on that much further past the end
+        lea     (a0,d1.w),a4            ; of this span, d1 bytes on
+        bra.w   maat_read
+maat_outside:
         moveq   #-1,d2                  ; or no call is open: -1
 maat_push:
         move.w  d2,-(a5)

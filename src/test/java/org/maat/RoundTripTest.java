@@ -193,14 +193,17 @@ final class RoundTripTest {
         0, 5, 0, 9, 0, 6, 0, 10, 0, 0, 0, 0};
 
     @Test
-    void theExampleOfTheSpecificationReadsAtADOf2AndIsAnErrorAt1() {
+    void theExampleOfTheSpecificationReadsAtADOf2AndOf1() {
         MaatFormat.File file = new MaatFormat.File(1, 14, -1, 256, 0, 0, 2, NESTED);
         assertArrayEquals("ABABABABABABAB".getBytes(), MaatDecoder.decode(file, 1));
+        // the second call's span ends with the first call, which goes on in
+        // the second call's frame
         MaatDecoder decoder = new MaatDecoder(NESTED, 1, 256, 2);
         decoder.refill(14);
-        assertEquals(2, decoder.deepest());
+        assertEquals(1, decoder.deepest());
+        assertEquals(1, MaatDecoder.frames(NESTED, 1));
         MaatFormat.File flat = new MaatFormat.File(1, 14, -1, 256, 0, 0, 1, NESTED);
-        assertThrows(IllegalStateException.class, () -> MaatDecoder.decode(flat, 1));
+        assertArrayEquals("ABABABABABABAB".getBytes(), MaatDecoder.decode(flat, 1));
     }
 
     @Test
@@ -214,6 +217,7 @@ final class RoundTripTest {
                     MaatPacker.Result result = MaatPacker.pack(input, options);
                     MaatFormat.File file = MaatFormat.read(result.file());
                     assertEquals(result.depth(), file.depth());
+                    assertTrue(result.frames() <= Math.max(1, file.depth()));
                     assertTrue(file.depth() <= depth);
                     assertEquals(file.depth() > 1 ? 2 : 1, result.file()[2]);
                     assertArrayEquals(Arrays.copyOf(input, file.size()),

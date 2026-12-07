@@ -191,17 +191,25 @@ func (d *Decoder) token() bool {
 				d.left = 65535
 				return true
 			}
-			if open := len(d.spanEnds); open == d.depth {
-				if open == 1 {
-					panic(bad("a call inside the span of a call, at %d", start))
-				}
-				panic(bad("a call while %d calls are open, at %d", open, start))
-			}
 			if word < 1 || word > BackMost || d.at-word < 0 {
 				panic(bad("a call before the stream, at %d", start))
 			}
 			if d.at-word+span > start {
 				panic(bad("the span of the call at %d runs past it", start))
+			}
+			// A call that is the last token of a span: the call around it
+			// goes on behind the span this one calls, in the same frame.
+			if open := len(d.spanEnds); open > 0 && d.at == d.spanEnds[open-1] {
+				d.reads++
+				d.at -= word
+				d.spanEnds[open-1] = d.at + span
+				continue
+			}
+			if open := len(d.spanEnds); open == d.depth {
+				if open == 1 {
+					panic(bad("a call inside the span of a call, at %d", start))
+				}
+				panic(bad("a call while %d calls are open, at %d", open, start))
 			}
 			d.reads++
 			d.backs = append(d.backs, d.at)
@@ -352,4 +360,45 @@ func (d *Decoder) whole(units int) []byte {
 		units -= count
 	}
 	return out
+}
+
+// Frames is the most calls open at once in a stream at unit, read from its
+// first token to its end code or loop token, where a call that is the last
+// token of a span goes on in the frame of the call around it.
+func Frames(stream []byte, unit int) int {
+	var backs, ends []int
+	deepest, at := 0, 0
+	for {
+		for open := len(ends); open > 0 && at == ends[open-1]; open-- {
+			at = backs[open-1]
+			backs, ends = backs[:open-1], ends[:open-1]
+		}
+		control := int(stream[at])
+		at++
+		switch {
+		case control == 0:
+			span := int(stream[at])
+			word := int(stream[at+1])<<8 | int(stream[at+2])
+			at += 3
+			if span == 0 {
+				return deepest
+			}
+			if open := len(ends); open > 0 && at == ends[open-1] {
+				ends[open-1] = at - word + span
+			} else {
+				backs, ends = append(backs, at), append(ends, at-word+span)
+				deepest = max(deepest, len(ends))
+			}
+			at -= word
+		case control < 0x80:
+			if stream[at] == 0 {
+				at += 2
+			}
+			at++
+		case unit > 1:
+			at += 1 + int(stream[at])*unit
+		case control < 0xC0:
+			at += control - 0x7F
+		}
+	}
 }

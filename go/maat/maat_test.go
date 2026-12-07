@@ -98,15 +98,18 @@ func TestTheExampleOfTheSpecification(t *testing.T) {
 	if err != nil || string(out) != "ABABABABABABAB" {
 		t.Fatalf("the example decodes to %q (%v)", out, err)
 	}
+	// the second call's span ends with the first call, which goes on in
+	// the second call's frame
 	d := NewDecoderDepth(nested, 1, 256, 2)
-	if _, err := d.Refill(14); err != nil || d.Deepest() != 2 {
+	if _, err := d.Refill(14); err != nil || d.Deepest() != 1 {
 		t.Fatalf("the example opens %d calls at once (%v)", d.Deepest(), err)
 	}
-	for _, depth := range []int{0, 1} {
-		f.Depth = depth
-		if _, err := Decode(f, 1); err == nil {
-			t.Fatalf("the example decodes at a Depth of %d", depth)
-		}
+	if got := Frames(nested, 1); got != 1 {
+		t.Fatalf("the example's frames are %d", got)
+	}
+	f.Depth = 1
+	if out, err := Decode(f, 1); err != nil || string(out) != "ABABABABABABAB" {
+		t.Fatalf("the example decodes at a D of 1 to %q (%v)", out, err)
 	}
 }
 

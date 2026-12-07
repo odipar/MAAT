@@ -200,11 +200,6 @@ public sealed class MaatDecoder
                     s.Left = 65535;
                     return true;
                 }
-                if (open == spanEnds.Length)
-                {
-                    throw Bad(open == 1 ? $"a call inside the span of a call, at {start}"
-                            : $"a call while {open} calls are open, at {start}");
-                }
                 if (word < 1 || word > MaatFormat.BackMost || s.At - word < 0)
                 {
                     throw Bad($"a call before the stream, at {start}");
@@ -212,6 +207,20 @@ public sealed class MaatDecoder
                 if (s.At - word + span > start)
                 {
                     throw Bad($"the span of the call at {start} runs past it");
+                }
+                // A call that is the last token of a span: the call around it
+                // goes on behind the span this one calls, in the same frame.
+                if (open > 0 && s.At == spanEnds[open - 1])
+                {
+                    Reads++;
+                    s.At -= word;
+                    spanEnds[open - 1] = s.At + span;
+                    continue;
+                }
+                if (open == spanEnds.Length)
+                {
+                    throw Bad(open == 1 ? $"a call inside the span of a call, at {start}"
+                            : $"a call while {open} calls are open, at {start}");
                 }
                 Reads++;
                 backs[open] = s.At;
@@ -394,5 +403,60 @@ public sealed class MaatDecoder
             units -= count;
         }
         return [.. out_];
+    }
+
+    /// <summary>
+    /// The most calls open at once in a stream at unit, read from its first
+    /// token to its end code or loop token, where a call that is the last
+    /// token of a span goes on in the frame of the call around it.
+    /// </summary>
+    public static int Frames(byte[] stream, int unit)
+    {
+        var backs = new List<int>();
+        var ends = new List<int>();
+        int deepest = 0, at = 0;
+        while (true)
+        {
+            while (ends.Count > 0 && at == ends[^1])
+            {
+                at = backs[^1];
+                backs.RemoveAt(backs.Count - 1);
+                ends.RemoveAt(ends.Count - 1);
+            }
+            int control = stream[at++];
+            if (control == 0)
+            {
+                int span = stream[at];
+                int word = stream[at + 1] << 8 | stream[at + 2];
+                at += 3;
+                if (span == 0)
+                {
+                    return deepest;
+                }
+                if (ends.Count > 0 && at == ends[^1])
+                {
+                    ends[^1] = at - word + span;
+                }
+                else
+                {
+                    backs.Add(at);
+                    ends.Add(at - word + span);
+                    deepest = Math.Max(deepest, ends.Count);
+                }
+                at -= word;
+            }
+            else if (control < 0x80)
+            {
+                at += stream[at] == 0 ? 3 : 1;
+            }
+            else if (unit > 1)
+            {
+                at += 1 + stream[at] * unit;
+            }
+            else if (control < 0xC0)
+            {
+                at += control - 0x7F;
+            }
+        }
     }
 }

@@ -78,7 +78,7 @@ public final class MaatPacker {
      */
     public record Result(byte[] file, int unit, int size, int stream, int tokens,
                          int copies, int calls, int depth, int loopUnits, int rewind,
-                         int mostReads) {}
+                         int mostReads, int frames) {}
 
     /**
      * Packs {@code data}.
@@ -187,7 +187,7 @@ public final class MaatPacker {
         }
         return new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
                 parser.copies(), parser.calls(), parser.deepest(), loopUnits, rewind,
-                mostReads);
+                mostReads, MaatDecoder.frames(stream, unit));
     }
 
     /**
