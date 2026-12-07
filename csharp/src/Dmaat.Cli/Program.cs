@@ -43,7 +43,7 @@ if (i != args.Length)
 }
 if (!silent)
 {
-    Console.Error.WriteLine("DMAAT: a byte-coded LZ unpacker v1 by Robbert van Dalen");
+    Console.Error.WriteLine($"DMAAT: a byte-coded LZ unpacker, format version {MaatFormat.Version}, by Robbert van Dalen");
 }
 using MemoryStream read = new();
 Console.OpenStandardInput().CopyTo(read);
