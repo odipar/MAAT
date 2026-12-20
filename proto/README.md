@@ -98,22 +98,30 @@ a carry marks a source in the ring. The tests for the long form, an
 offset byte of 0, and at k = 2 or 4 the repeat, an offset byte of 1, are
 on the path without a carry, with a source behind the ring's first byte,
 so a match in the ring skips them. A repeat moves its unit from a
-register. `constants.py` measures the cycles of each token at a ring of
-256 bytes:
+register.
+
+A token that passes the end of the budget is cut: the call copies the
+units the budget covers and returns with the address of the path of its
+kind in a2, and the next call jumps there. A token that ends at the end
+of the budget goes on to the read of the next token, so a cut inside a
+match, a literal run or a repeat costs the cycles of a refill end
+between two tokens, a cut inside a long match or a copy 2 cycles more,
+and one inside a literal match 42. `constants.py` measures the cycles of
+each token at a ring of 256 bytes:
 
 | Cycles | k = 1 | k = 2 | k = 4 |
 |---|---|---|---|
 | a unit of a match or literal run | 12 | 12 | 20 |
 | a unit of a repeat | 8 | 8 | 12 |
 | a match, beside its unit moves | 88 | 80 | 80 |
-| a literal run, beside its unit moves | 128 | 96 | 96 |
-| a repeat, beside the moves of a match | 138 | 154 | 158 |
-| a literal match, beside its unit moves | 138 | 148 | 148 |
+| a literal run, beside its unit moves | 128 | 102 | 102 |
+| a repeat, beside the moves of a match | 146 | 162 | 166 |
+| a literal match, beside its unit moves | 128 | 122 | 122 |
 
 At k = 1 two branches on the path of a match are long, past ladders of
-32 moves, and a match is 8 cycles more. A literal match costs 138 cycles
-at k = 1 against 216 for a literal run of one unit and a match, and 148
-at k = 2 or 4 against 176.
+32 moves, and a match is 8 cycles more. A literal match costs 128 cycles
+at k = 1 against 216 for a literal run of one unit and a match, and 122
+at k = 2 or 4 against 182.
 
 ## Reproducing the figures
 

@@ -144,7 +144,8 @@ def run(kind, path, code, labels, aligned):
             step = min(step, (m.RING + ring - machine.get(m.A[1])) // k)
             start = machine.get(m.A[1])
             cycles += machine.call("MAAT_resume", d3=step * scale)
-            assert machine.get(m.D[3]) & 0xFFFF == 0, "the end code inside a pass"
+            left = machine.get(m.D[3]) & 0xFFFF
+            assert left == 0 or left & 0x8000, "the end code inside a pass"
             got += machine.read(start, step * k)
             if machine.get(m.A[1]) == m.RING + ring:
                 machine.set(m.A[1], m.RING)

@@ -104,17 +104,17 @@ type tokenCycles struct {
 func cyclesAt(unit int) tokenCycles {
 	switch unit {
 	case 1:
-		return tokenCycles{literals: 128, near: 88, far: 242, copy: 274, call: 224,
-			cutLiterals: 78, cutNear: 66, cutFar: 66, cutCopy: 162, wrapEnds: 44, wrapOn: 118,
-			repeat: 138, cutRepeat: 100, repeatSave: 4, literalMatch: 138, cutLiteralMatch: 66}
+		return tokenCycles{literals: 128, near: 88, far: 236, copy: 252, call: 236,
+			cutLiterals: 0, cutNear: 0, cutFar: 2, cutCopy: 2, wrapEnds: 24, wrapOn: 98,
+			repeat: 146, cutRepeat: 0, repeatSave: 4, literalMatch: 128, cutLiteralMatch: 42}
 	case 4:
-		return tokenCycles{literals: 96, near: 80, far: 222, copy: 250, call: 204,
-			cutLiterals: 74, cutNear: 62, cutFar: 62, cutCopy: 154, wrapEnds: 76, wrapOn: 150,
-			repeat: 158, cutRepeat: 100, repeatSave: 8, literalMatch: 148, cutLiteralMatch: 62}
+		return tokenCycles{literals: 102, near: 80, far: 216, copy: 232, call: 216,
+			cutLiterals: 0, cutNear: 0, cutFar: 2, cutCopy: 2, wrapEnds: 28, wrapOn: 102,
+			repeat: 166, cutRepeat: 0, repeatSave: 8, literalMatch: 122, cutLiteralMatch: 42}
 	}
-	return tokenCycles{literals: 96, near: 80, far: 222, copy: 242, call: 204,
-		cutLiterals: 74, cutNear: 62, cutFar: 62, cutCopy: 146, wrapEnds: 68, wrapOn: 142,
-		repeat: 154, cutRepeat: 96, repeatSave: 4, literalMatch: 148, cutLiteralMatch: 62}
+	return tokenCycles{literals: 102, near: 80, far: 216, copy: 232, call: 216,
+		cutLiterals: 0, cutNear: 0, cutFar: 2, cutCopy: 2, wrapEnds: 20, wrapOn: 94,
+		repeat: 162, cutRepeat: 0, repeatSave: 4, literalMatch: 122, cutLiteralMatch: 42}
 }
 
 // crossings is the expected count of refill ends inside a token of n units
