@@ -9,7 +9,7 @@
 // tune's where it is 0. -fast keeps every token inside the jump form of
 // proto/MAAT_fast.S: one-byte offsets of at most 254 bytes, matches and
 // copies of at most 63 units and literal runs of at most 127. -v4 writes
-// version 4 of proto/README.md: the jump form, inside the limits of -fast,
+// version 4 of doc/SPEC.md: the jump form, inside the limits of -fast,
 // with the repeat and the literal match. -w is the weight of the parse in
 // cycles a byte, 0 for bytes alone; where it is not set it is 128 at -v4
 // and 0 otherwise. -passes parses up to n

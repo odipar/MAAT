@@ -19,7 +19,7 @@
 ; and MAAT_DEPTH 6, the D the packer writes by default. With none set, the
 ; build is k = 2 through a ring of 256 bytes.
 ;
-; It reads a stream of the version 4 of proto/README.md as written, and at
+; It reads a stream of the version 4 of doc/SPEC.md as written, and at
 ; k = 2 one of version 3 that proto/rig.py rewrites in the same form, from
 ; a file whose matches and copies are at most 63 units, whose literal runs
 ; are at most 127 units and whose one-byte offsets are at most 254 bytes.

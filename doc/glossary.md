@@ -8,8 +8,9 @@ The terms of this repository, in prose and in code.
 | token | one operation of the stream, a whole number of bytes |
 | control byte | the first byte of a token, which defines its kind and length |
 | literal run | a token followed by the units it writes |
-| repeat | at k = 1, the byte before the write position, again; at k = 2 in the version 4 of proto/README.md, the unit |
-| literal match | in the version 4 of proto/README.md, one literal unit, then a match |
+| repeat | the unit before the write position, again: at k = 1, and at version 4 at every k |
+| literal match | at version 4, one literal unit, then a match |
+| jump form | the bytes of the tokens at version 4, in which the control byte of a match is minus twice its units (SPEC.md 3.9) |
 | match | units read back from the ring at an offset |
 | copy | units read from the stream as data |
 | call | a token that replays a span of the stream as tokens |

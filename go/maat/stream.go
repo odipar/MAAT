@@ -60,7 +60,7 @@ type Stream struct {
 	input []uint32
 	unit  int
 	near  int  // the furthest offset of the one-byte form, in units
-	jump  bool // version 4: the jump form of proto/README.md
+	jump  bool // version 4: the jump form of doc/SPEC.md 3.9
 	codes jumpCodes
 	bytes []byte
 }

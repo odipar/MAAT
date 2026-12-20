@@ -23,7 +23,7 @@ const (
 // where it is 0, and LongestRun the longest literal run in units,
 // RunMostAt(Unit) where it is 0. At k = 2 a Near of 127, a Longest of 63
 // and a LongestRun of 127 keep every token inside the jump form that
-// proto/README.md defines. Weight above 0 parses for
+// doc/SPEC.md 3.9 defines. Weight above 0 parses for
 // the cycles of the decoder in proto/ as well as the bytes, at Weight
 // cycles a byte, for refills of Refill units through a ring of Ring units:
 // a match whose source is behind the ring's first byte, and where the ring
@@ -31,7 +31,7 @@ const (
 // leaves both out. A Weight of 0 parses for bytes alone, and the stream is
 // the same as without these fields.
 //
-// Version 4 writes a file of version 4: the jump form of proto/README.md,
+// Version 4 writes a file of version 4: the jump form of doc/SPEC.md 3.9,
 // with the repeat and the literal match. It caps Near at 254 bytes,
 // JumpNearMost(Unit) units, Longest at 63 units and LongestRun at 127, or
 // 16 at k = 1, and a LongestRun of 0 is that cap. A Version of 0 writes

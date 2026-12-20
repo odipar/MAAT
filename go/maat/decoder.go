@@ -73,7 +73,7 @@ func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
 // at unit size unit through a ring of ringSize bytes, with at most depth
 // frames open. At version 3 a call that is the last token of a span goes on
 // in the frame of the call around it. Version 4 is version 3 in the jump
-// form of proto/README.md, with the repeat and the literal match.
+// form of doc/SPEC.md 3.9, with the repeat and the literal match.
 func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decoder {
 	if ringSize < unit || ringSize%unit != 0 {
 		panic(fmt.Sprintf("a ring of %d bytes at k = %d", ringSize, unit))
