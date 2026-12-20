@@ -9,6 +9,7 @@ import (
 // frames, outermost first: a rewind saves these.
 type Saved struct {
 	at, left       int
+	held, heldAt   int // version 4: the units of the match of a literal match, and its offset in bytes
 	fromRing       bool
 	source, offset int
 	spanEnds       []int // where the span of each frame ends
@@ -30,6 +31,7 @@ type Decoder struct {
 	written int
 	depth   int
 	fold    bool // version 3: the last call of a span shares the frame around it
+	proto   bool // version 4: a repeat and a literal match at k = 2
 	deepest int  // the most frames open at once so far
 	Saved
 	reads int
@@ -69,7 +71,8 @@ func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
 // NewDecoderVersion returns a decoder of a stream of format version version
 // at unit size unit through a ring of ringSize bytes, with at most depth
 // frames open. At version 3 a call that is the last token of a span goes on
-// in the frame of the call around it.
+// in the frame of the call around it, and version 4, at k = 2, adds the
+// repeat and the literal match of proto/README.md to version 3.
 func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decoder {
 	if ringSize < unit || ringSize%unit != 0 {
 		panic(fmt.Sprintf("a ring of %d bytes at k = %d", ringSize, unit))
@@ -77,11 +80,11 @@ func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decod
 	if depth < 1 || depth > DepthMost {
 		panic(fmt.Sprintf("a D of %d", depth))
 	}
-	if version < FlatVersion || version > Version {
+	if version < FlatVersion || version > ProtoVersion || (version == ProtoVersion && unit != 2) {
 		panic(fmt.Sprintf("a version of %d", version))
 	}
 	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth,
-		fold: version == Version}
+		fold: version >= Version, proto: version == ProtoVersion}
 }
 
 // Deepest is the most frames open at once since the first refill.
@@ -170,6 +173,11 @@ func (d *Decoder) PeekTail() (tail int, err error) {
 }
 
 func (d *Decoder) token() bool {
+	if d.held > 0 {
+		d.left, d.held = d.held, 0
+		d.ringAt(d.heldAt)
+		return true
+	}
 	for {
 		for open := len(d.spanEnds); open > 0 && d.at == d.spanEnds[open-1]; open-- {
 			d.at = d.backs[open-1]
@@ -241,7 +249,9 @@ func (d *Decoder) token() bool {
 			d.need(d.at, 1)
 			b := d.u8(d.at)
 			d.at++
-			if b != 0 {
+			if b == 1 && d.proto {
+				d.ringAt(d.unit) // a repeat
+			} else if b != 0 {
 				d.ringAt((256 - b) * d.unit)
 			} else {
 				d.need(d.at, 2)
@@ -261,6 +271,14 @@ func (d *Decoder) token() bool {
 					d.need(d.source, d.left*d.unit)
 				}
 			}
+		} else if d.proto && control > 0xC0 {
+			d.need(d.at, 3)
+			d.heldAt = (256 - d.u8(d.at)) * d.unit
+			d.fromRing = false
+			d.source = d.at + 1
+			d.at += 3
+			d.left = 1
+			d.held = control - 0xC0
 		} else if d.unit > 1 {
 			if control != 0x80 {
 				panic(bad("the control byte %d at k = %d, at %d", control, d.unit, start))
@@ -421,6 +439,8 @@ func folds(stream []byte, unit int) (int, int) {
 				at += 2
 			}
 			at++
+		case unit == 2 && control > 0xC0:
+			at += 3 // a literal match of version 4
 		case unit > 1:
 			at += 1 + int(stream[at])*unit
 		case control < 0xC0:

@@ -30,12 +30,17 @@ const (
 // is not a multiple of the refill, a cut at the ring's end. A Ring of 0
 // leaves both out. A Weight of 0 parses for bytes alone, and the stream is
 // the same as without these fields.
+//
+// Version 4, at k = 2, writes a file of version 4: the repeat and the
+// literal match of proto/README.md, and one-byte offsets of at most 254
+// units. A Version of 0 writes version 1 or 3, as D sets.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
 	Depth                          int
 	Near, Longest, LongestRun      int
 	Weight, Refill, Ring           int
+	Version                        int
 }
 
 // DefaultOptions is the widest reach, without a cap or a loop, D = 6.
@@ -83,6 +88,9 @@ func Pack(data []byte, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("a weight of %d for refills of %d units through %d",
 			o.Weight, o.Refill, o.Ring)
 	}
+	if o.Version != 0 && (o.Version != ProtoVersion || unit != 2) {
+		return Result{}, fmt.Errorf("a version of %d at k = %d", o.Version, unit)
+	}
 	o.Depth = max(o.Depth, 1)
 	units := Split(data, unit)
 	n := len(units)
@@ -124,6 +132,9 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if near == 0 {
 		near = NearMost
 	}
+	if o.Version == ProtoVersion {
+		near = min(near, NearMost-1) // an offset byte of 1 is a repeat
+	}
 	if longest == 0 {
 		longest = MatchMost
 	}
@@ -135,7 +146,8 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 		from, loop = o.Loop, n-o.Loop
 	}
 	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
-		o.Depth, tries, near, longest, longestRun, o.Weight, o.Refill, o.Ring, from, loop})
+		o.Depth, tries, near, longest, longestRun, o.Weight, o.Refill, o.Ring, from, loop,
+		o.Version == ProtoVersion})
 	levels := 1
 	if cap > 0 {
 		levels = cap + 1
@@ -194,6 +206,9 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 			return parse(data, units, o, capped)
 		}
 		version, depth = Version, max(1, frames)
+	}
+	if o.Version == ProtoVersion {
+		version = ProtoVersion
 	}
 	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, depth, version, stream}
 	padded := make([]byte, n*unit)

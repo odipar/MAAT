@@ -14,6 +14,7 @@ const (
 	Version      = 3          // the third byte of the signature of a file whose spans contain calls
 	NestVersion  = 2          // a file whose spans contain calls, a frame a call
 	FlatVersion  = 1          // the version of a file whose spans do not contain a call
+	ProtoVersion = 4          // version 3 with the repeat and the literal match of proto/README.md, at k = 2
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
 	MatchMost    = 127        // the longest match, copy or call of one token, in units
@@ -27,6 +28,10 @@ const (
 	offsetRewind = 8
 	offsetDepth  = 18
 )
+
+// LiteralMatchMost is the longest match of a literal match of version 4, in
+// units.
+const LiteralMatchMost = 63
 
 // Signature is magic, version and k in one long, of a file of D = depth.
 func Signature(unit, depth int) uint32 {
@@ -120,7 +125,7 @@ func Write(f File) []byte {
 }
 
 // Read reads a file and checks the header, with the reason where the bytes
-// are not a MAAT file of version 1, 2 or 3.
+// are not a MAAT file of version 1, 2 or 3, or of version 4 at k = 2.
 func Read(b []byte) (File, error) {
 	if len(b) < HeaderSize {
 		return File{}, fmt.Errorf("too short to be a MAAT file")
@@ -130,11 +135,12 @@ func Read(b []byte) (File, error) {
 		return File{}, fmt.Errorf("not a MAAT file")
 	}
 	version := int(signature >> 8 & 0xFF)
-	if version != FlatVersion && version != NestVersion && version != Version {
+	unit := int(signature & 0xFF)
+	if version != FlatVersion && version != NestVersion && version != Version &&
+		(version != ProtoVersion || unit != 2) {
 		return File{}, fmt.Errorf("MAAT format version %d, not %d, %d or %d", version,
 			FlatVersion, NestVersion, Version)
 	}
-	unit := int(signature & 0xFF)
 	if problem := CheckUnit(unit); problem != "" {
 		return File{}, fmt.Errorf("%s", problem)
 	}

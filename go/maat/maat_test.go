@@ -48,7 +48,7 @@ func phrases(rnd *rand.Rand) []byte {
 // TestTheVersionFollowsD writes a file of D = 3 as version 3 with D at
 // bytes 18 and 19, a file of D = 1, or of a Depth of 0, as version 1 with
 // zero there, and a file of version 3 and D = 1 with 1 there; version 2
-// reads, and version 4 is an error.
+// reads, and version 4 at k = 1 is an error.
 func TestTheVersionFollowsD(t *testing.T) {
 	stream := []byte{0, 0, 0, 0}
 	deep := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Depth: 3, Stream: stream})
@@ -276,9 +276,13 @@ func TestTheProgramFindsTheFewestBytes(t *testing.T) {
 
 // TestTheWeightReadsBack packs every input for the cycles of proto/ at
 // several weights, with and without the limits of the jump form and a ring
-// that is not a multiple of the refill; Pack reads every file back. A
-// weight of 0 writes the stream of the options without these fields.
+// that is not a multiple of the refill, and at version 4 inside the jump
+// form; Pack reads every file back. A weight of 0 writes the stream of the
+// options without these fields.
+//
+// Across the inputs, version 4 writes a repeat and a literal match.
 func TestTheWeightReadsBack(t *testing.T) {
+	var repeats, linked int
 	for _, input := range inputs() {
 		n := (len(input) + 1) / 2
 		for _, loop := range []int{-1, 0, n / 2} {
@@ -294,32 +298,77 @@ func TestTheWeightReadsBack(t *testing.T) {
 				t.Fatalf("r=%d: a weight of 0 changed the stream (%v)", loop, err)
 			}
 			for _, weight := range []int{0, 8, 32} {
-				for _, jump := range []bool{false, true} {
+				for _, version := range []int{-1, 0, ProtoVersion} {
 					o.Weight, o.Near, o.Longest, o.LongestRun = weight, 0, 0, 0
-					if jump {
+					o.Version = max(version, 0)
+					if version >= 0 {
 						o.Near, o.Longest, o.LongestRun = 127, 63, 127
 					}
 					r, err := Pack(input, o)
 					if err != nil {
-						t.Fatalf("w=%d jump=%v r=%d: %v", weight, jump, loop, err)
+						t.Fatalf("w=%d v=%d r=%d: %v", weight, version, loop, err)
 					}
-					if jump && !jumpForm(r.File[HeaderSize:]) {
-						t.Fatalf("w=%d r=%d: a token outside the jump form", weight, loop)
+					if version >= 0 && !jumpForm(r.File[HeaderSize:], version) {
+						t.Fatalf("w=%d v=%d r=%d: a token outside the jump form",
+							weight, version, loop)
+					}
+					if version == ProtoVersion {
+						if r.File[2] != ProtoVersion {
+							t.Fatalf("w=%d r=%d: version %d", weight, loop, r.File[2])
+						}
+						repeats += count(r.File[HeaderSize:], true)
+						linked += count(r.File[HeaderSize:], false)
 					}
 				}
 			}
 		}
 	}
+	if repeats == 0 || linked == 0 {
+		t.Fatalf("version 4 wrote %d repeats and %d literal matches", repeats, linked)
+	}
 }
 
-// jumpForm reports whether every token of a stream at k = 2 is inside the
-// jump form of proto/: a match or copy of at most 63 units, a literal run
-// of at most 127 units, and a one-byte offset of at most 127 units.
-func jumpForm(stream []byte) bool {
+// count is the repeats, or the literal matches, of a stream of version 4.
+func count(stream []byte, repeats bool) int {
+	n := 0
 	for p := 0; p < len(stream); {
 		c := int(stream[p])
 		switch {
-		case c >= 0x80:
+		case c == 0x80:
+			p += 2 + 2*int(stream[p+1])
+		case c > 0xC0:
+			if !repeats {
+				n++
+			}
+			p += 4
+		case c == 0 || stream[p+1] == 0:
+			p += 4
+		default:
+			if repeats && stream[p+1] == 1 {
+				n++
+			}
+			p += 2
+		}
+	}
+	return n
+}
+
+// jumpForm reports whether every token of a stream at k = 2 is inside the
+// jump form of proto/: a match, copy or repeat of at most 63 units, a
+// literal run of at most 127 units, a one-byte offset of at most 127 units,
+// and at version 4 a literal match whose match is at most 63 units.
+func jumpForm(stream []byte, version int) bool {
+	for p := 0; p < len(stream); {
+		c := int(stream[p])
+		switch {
+		case c > 0xC0 && version == ProtoVersion:
+			if 256-int(stream[p+1]) > 127 {
+				return false
+			}
+			p += 4
+		case c > 0x80:
+			return false
+		case c == 0x80:
 			if stream[p+1] > 127 {
 				return false
 			}
@@ -330,6 +379,8 @@ func jumpForm(stream []byte) bool {
 			return false
 		case stream[p+1] == 0:
 			p += 4
+		case stream[p+1] == 1 && version == ProtoVersion:
+			p += 2
 		case 256-int(stream[p+1]) > 127:
 			return false
 		default:

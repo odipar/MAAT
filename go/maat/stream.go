@@ -14,12 +14,16 @@ const (
 	Call
 	Loop
 	End
+	// LiteralMatch, of version 4 at k = 2, is outside the Java tree: one
+	// literal unit, then a match.
+	LiteralMatch
 )
 
 // Token is one token of a parse, before it is bytes. Lengths and offsets
 // count units; a place in the stream counts bytes. Value is the first unit
-// of a literal run, the offset of a match or a loop, the first byte of a
-// copy or of a span.
+// of a literal run, the offset of a match, a literal match or a loop, the
+// first byte of a copy or of a span. Span is the bytes of a span, and the
+// literal unit of a literal match, whose Length counts that unit.
 type Token struct {
 	Kind          Kind
 	Length, Value int
@@ -38,7 +42,10 @@ func costNear(kind Kind, length, offset, unit, near int) int {
 	case Literals:
 		return RunHead(unit) + length*unit
 	case Repeat:
-		return 1
+		if unit == 1 {
+			return 1
+		}
+		return 2
 	case Match:
 		if offset <= near {
 			return 2
@@ -96,10 +103,23 @@ func (s *Stream) Write(t Token) int {
 			}
 		}
 	case Repeat:
+		if unit == 2 { // version 4
+			checkLength(length)
+			s.put(length)
+			s.put(1)
+			break
+		}
 		if unit != 1 || length < 1 || length > RunMost {
 			panic(fmt.Sprintf("a repeat of %d", length))
 		}
 		s.put(0xC0 | (length - 1))
+	case LiteralMatch:
+		if unit != 2 || length < 2 || length > LiteralMatchMost+1 || t.Value < 1 || t.Value > s.near {
+			panic(fmt.Sprintf("a literal match of %d units %d back", length, t.Value))
+		}
+		s.put(0xC0 + length - 1)
+		s.put(256 - t.Value)
+		s.putWord(int(s.input[t.Span]))
 	case Match:
 		checkLength(length)
 		offset := t.Value

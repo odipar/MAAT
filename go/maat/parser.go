@@ -7,10 +7,11 @@ const inf = int(^uint32(0)>>1) / 4
 
 // The kinds of choice the program records, in the low three bits.
 const (
-	chooseLiterals = 1
-	chooseRepeat   = 2
-	chooseNear     = 3
-	chooseFar      = 4
+	chooseLiterals     = 1
+	chooseRepeat       = 2
+	chooseNear         = 3
+	chooseFar          = 4
+	chooseLiteralMatch = 5
 )
 
 // matches is the longest match at every unit of a section, as Matches
@@ -68,26 +69,36 @@ type parseOptions struct {
 	// units (-1 and 0 without a rewind).
 	near, longest, longestRun        int
 	weight, refill, ring, from, loop int
+	// proto writes the repeat and the literal match of version 4 at k = 2.
+	proto bool
 }
 
-// The cycles of a token on proto/MAAT_fast.S at a MAAT_ALIGNED of 120 or
-// 128, beside its unit moves, and of a cut inside it, as
-// proto/constants.py measures them.
+// The cycles of a token on proto/MAAT_fast.S at a MAAT_ALIGNED of 256,
+// beside its unit moves at 12 cycles a unit, and of a cut inside it, as
+// proto/constants.py measures them. Below 256 a match whose source is
+// behind the ring's first byte is 8 cycles more, and a repeat 10.
 const (
-	cycLiterals = 100
-	cycNear     = 122
-	cycFar      = 196
-	cycCopy     = 216
-	cycCall     = 194
-	cutLiterals = 68
-	cutNear     = 72
-	cutFar      = 72
-	cutCopy     = 138
+	cycLiterals = 96
+	cycNear     = 80
+	cycFar      = 222
+	cycCopy     = 242
+	cycCall     = 204
+	cutLiterals = 74
+	cutNear     = 62
+	cutFar      = 62
+	cutCopy     = 146
 	// A match in the one-byte form whose source is behind the ring's first
 	// byte: the source ends before the ring's last byte, or goes on from
-	// its first byte. At a MAAT_ALIGNED of 256 each is 8 cycles fewer.
-	wrapEnds = 32
-	wrapOn   = 102
+	// its first byte.
+	wrapEnds = 68
+	wrapOn   = 142
+	// Version 4: a repeat, whose units move in 8 cycles, and a literal
+	// match.
+	cycRepeat       = 154
+	cutRepeat       = 96
+	repeatSave      = 4
+	cycLiteralMatch = 148
+	cutLiteralMatch = 62
 )
 
 // crossings is the expected count of refill ends inside a token of n units
@@ -147,6 +158,16 @@ func gcd(a, b int) int {
 	return a
 }
 
+// repeat is the cycles of a repeat of n units beside its unit moves, and
+// of a cut inside it: at k = 1 those of a literal run, and at k = 2 each
+// unit moves in repeatSave cycles fewer than a unit of a match.
+func (o parseOptions) repeat(n int) (int, int) {
+	if o.unit == 1 {
+		return cycLiterals, cutLiterals
+	}
+	return cycRepeat - repeatSave*n, cutRepeat
+}
+
 // price is the cost of a token of n units at unit at: its bytes, or above
 // a weight of 0, weight times its bytes, its cycles, and the cycles of
 // a cut for each refill end inside it.
@@ -161,8 +182,12 @@ func (o parseOptions) price(bytes, cycles, cut, at, n int) int {
 func (o parseOptions) replayed(t Token, at int) int {
 	cycles, cut := cycFar, cutFar
 	switch t.Kind {
-	case Literals, Repeat:
+	case Literals:
 		cycles, cut = cycLiterals, cutLiterals
+	case Repeat:
+		cycles, cut = o.repeat(t.Length)
+	case LiteralMatch:
+		cycles, cut = cycLiteralMatch+o.wraps(at+1, t.Length-1, t.Value), cutLiteralMatch
 	case Copy:
 		cycles, cut = cycCopy, cutCopy
 	case Match:
@@ -247,9 +272,16 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		if r.o.capped() {
 			edge = (at/r.o.period+1)*r.o.period - from
 		}
-		repeat := 0
+		repeat, repeatBytes := 0, 1
 		if unit == 1 {
 			repeat = min(m.run[q0], RunMost)
+		} else if r.o.proto {
+			repeat, repeatBytes = min(m.run[q0], r.o.longest), 2
+		}
+		literalMatch, literalOffset := 0, 0
+		if r.o.proto && q0+1 < size && m.nearOffset[q0+1] <= r.o.near {
+			literalMatch = min(m.nearLength[q0+1], r.o.longest, LiteralMatchMost)
+			literalOffset = m.nearOffset[q0+1]
 		}
 		near, nearOffset := m.nearLength[q0], m.nearOffset[q0]
 		far := m.farLength[q0]
@@ -279,7 +311,8 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 			}
 			for n := 1; n <= repeat; n++ {
 				q := q0 + n
-				if v := r.o.price(1, cycLiterals, cutLiterals, at, n) + cost[level(q)][q]; v < best {
+				cycles, cut := r.o.repeat(n)
+				if v := r.o.price(repeatBytes, cycles, cut, at, n) + cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseRepeat
 				}
 			}
@@ -288,6 +321,13 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 				if v := r.o.price(2, cycNear, cutNear, at, n) + r.o.wraps(at, n, nearOffset) +
 					cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseNear
+				}
+			}
+			for n := 1; n <= literalMatch; n++ {
+				q := q0 + 1 + n
+				if v := r.o.price(4, cycLiteralMatch, cutLiteralMatch, at, n+1) +
+					r.o.wraps(at+1, n, literalOffset) + cost[level(q)][q]; v < best {
+					best, pick = v, n<<3|chooseLiteralMatch
 				}
 			}
 			if far > near {
@@ -327,6 +367,9 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 			token = Token{Kind: Repeat, Length: pick >> 3, Value: 1}
 		case chooseNear:
 			token = Token{Kind: Match, Length: pick >> 3, Value: p.m.nearOffset[q0]}
+		case chooseLiteralMatch:
+			token = Token{Kind: LiteralMatch, Length: pick>>3 + 1, Value: p.m.nearOffset[q0+1],
+				Span: at}
 		default:
 			token = Token{Kind: Match, Length: pick >> 3, Value: p.m.farOffset[q0]}
 		}
@@ -474,6 +517,9 @@ func (r *parser) writes(token Token, here int, p *plan) bool {
 		return r.sameBytes(here, token.Value, length)
 	case Repeat:
 		return here-1 >= p.from && r.sameUnits(here, here-1, length)
+	case LiteralMatch:
+		return r.input[here] == r.input[token.Span] && here+1-token.Value >= p.from &&
+			r.sameUnits(here+1, here+1-token.Value, length-1)
 	case Match:
 		return here-token.Value >= p.from && r.sameUnits(here, here-token.Value, length)
 	}

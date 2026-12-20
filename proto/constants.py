@@ -6,7 +6,7 @@ constant is a difference of cycles over the same refills, so the unit
 moves and the entry and return of a refill cancel. go/maat/parser.go
 records the column of fast256.
 
-    python3 proto/constants.py [wrap] [fast] [fastN] ...
+    python3 proto/constants.py [wrap] [fastN] ...
 """
 
 import sys
@@ -16,8 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "68k" / "test" / "emu"))
 import maat68k as m  # noqa: E402
 
-BUILDS = {"wrap": (ROOT / "68k" / "MAAT_wrap.S", {}),
-          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0})}
+BUILDS = {"wrap": (ROOT / "68k" / "MAAT_wrap.S", {})}
 
 
 def build(kind):
@@ -59,6 +58,15 @@ class Stream:
     def copy(self, n):
         end = len(self.b) + 4
         self.b += bytes([self.control(n), 0]) + (end - self.data).to_bytes(2, "big")
+        return self
+
+    def repeat(self, n):
+        self.b += bytes([256 - 2 * n, 1])
+        return self
+
+    def literal_match(self, n, off):
+        """A literal match: one unit, then a match of n units off units back."""
+        self.b += bytes([2 * n, 256 - 2 * off, 0x12, 0x34])
         return self
 
     def mark(self):
@@ -148,16 +156,33 @@ def measure(build):
         build, lambda s: s.mat(4, 20).mat(4, 8).mat(4, 8).mat(4, 8), 2) - base
     t["wrap, goes on"] = refill2(
         build, lambda s: s.mat(4, 18).mat(4, 8).mat(4, 8).mat(4, 8), 2) - base
+    if build == "wrap":
+        return t
+
+    # The tokens of version 4. A repeat moves a unit in 8 cycles, 4 fewer
+    # than a match, and its row is the cycles beside 12 a unit.
+    t["repeat"] = t["match"] + refill2(
+        build, lambda s: s.mat(4, 8).repeat(4).mat(4, 8).mat(4, 8), 2) - base + 4 * 4
+    t["literal match"] = t["match"] + refill2(
+        build, lambda s: s.mat(4, 8).literal_match(3, 8).mat(4, 8).mat(4, 8), 2) - base
+    cut = refill2(build, lambda s: s.mat(8, 8).repeat(16).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).repeat(8).repeat(8).mat(8, 8))
+    t["cut, repeat"] = cut - whole + t["repeat"]
+    cut = refill2(build, lambda s: s.mat(8, 8).literal_match(15, 8).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).literal_match(7, 8).literal_match(7, 8).mat(8, 8))
+    t["cut, literal match"] = cut - whole + t["literal match"]
     return t
 
 
 def main():
-    builds = sys.argv[1:] or ["wrap", "fast", "fast256"]
+    builds = sys.argv[1:] or ["wrap", "fast120", "fast256"]
     rows = {b: measure(b) for b in builds}
-    names = list(next(iter(rows.values())))
+    names = []
+    for b in builds:
+        names += [n for n in rows[b] if n not in names]
     print("%-18s" % "cycles" + "".join("%8s" % b for b in builds))
     for name in names:
-        print("%-18s" % name + "".join("%8d" % rows[b][name] for b in builds))
+        print("%-18s" % name + "".join("%8s" % rows[b].get(name, "") for b in builds))
 
 
 if __name__ == "__main__":
