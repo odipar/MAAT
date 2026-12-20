@@ -5,41 +5,53 @@
 ; Robbert's direction. Use it freely, including commercially, as long as your
 ; documentation says you used MAAT (see LICENSE).
 ;
-; A PROTOTYPE, outside the format. It reads a stream of version 3 whose
-; one-byte match offset counts bytes, as proto/rig.py rewrites a file of
-; version 3 whose one-byte offsets are at most 127 units. It decodes at
-; k = 2, at a MAAT_DEPTH above 1, in calls of at most 16 units:
+; A PROTOTYPE, outside the format. It decodes at k = 2, at a MAAT_DEPTH
+; above 1, with a budget of at most 32 bytes a call:
 ;
 ;       MAAT_UNIT       equ     2
 ;       MAAT_DEPTH      equ     6
-;       MAAT_ALIGNED    equ     256     ; a ring of 256 bytes on a boundary
+;       MAAT_ALIGNED    equ     120     ; a ring of 120 bytes on a boundary
 ;               include "MAAT_fast.S"
 ;
-; The calls, the registers and the caller's part are those of MAAT_wrap.S,
-; with two changes. d2 marks the token in hand:
+; It reads the jump form of a stream of version 3, which proto/rig.py
+; writes from a file whose matches and copies are at most 63 units, whose
+; literal runs are at most 127 units and whose one-byte offsets are at
+; most 127 units. A control byte is the distance of the jump into a ladder
+; of moves, minus the bytes of the token:
 ;
+;   match or copy   256 - 2n for n units, then the byte b of version 3,
+;                   whose offset counts bytes: 256 - b bytes back, or 0
+;                   and the word of the long form
+;   literal run     $01, then 256 - 2n for n units, then the 2n bytes
+;   call            $00, as in version 3, and the loop token and end code
+;
+; The calls and the caller's part are those of MAAT_wrap.S, with three
+; changes. d1 and d3 count bytes, and d2 marks the token in hand:
+;
+;   d1.w  minus the bytes of the token in hand, 0 for none
 ;   d2.w  below 0, a match -d2 bytes back from a1; 0, a copy from a2; 1,
 ;         literals at a0, behind which the stream goes on
+;   d3.w  the budget in bytes, from the caller; 0 at the return where the
+;         output reaches the end of the budget
 ;
 ; and the ring is any multiple of 2 bytes: a caller splits a call where it
 ; would write past the ring's last byte, and sets a1 back to the ring's
-; first byte between the two.
+; first byte between the two. A ring that is a multiple of the refill ends
+; where a refill ends, so the caller makes one call a refill.
 ;
-; A token whose units fit the budget subtracts them from it and enters a
-; ladder of 16 moves that ends in the read of the next token. One that does
-; not fit copies the units the budget covers, keeps the rest in hand and
-; returns, and the next call enters the path for its kind. A match whose
-; source is behind the ring's first byte copies up to the ring's last byte
-; and goes on from its first. Copies, and matches in the long form, go
-; through the segment loop of MAAT_wrap.S.
+; A token that fits the budget adds its control byte to the budget and
+; jumps by it into a ladder of 16 moves that ends in the read of the next
+; token. One that does not fit copies the bytes the budget covers, keeps
+; the rest in hand and returns, and the next call enters the path for its
+; kind. A match whose source is behind the ring's first byte copies up to
+; the ring's last byte and goes on from its first. Copies, and matches in
+; the long form, go through a segment loop.
 ;
-; Where MAAT_ALIGNED is N above 0, the ring is N bytes on a boundary of
-; 256, N even and at most 256: the source is a1 with d2 added to its low
-; byte, and the carry marks a source behind the ring's first byte, which
-; is then 256 - N bytes before the sum. At N = 256 a match 256 bytes back
-; at the ring's first byte goes to the segment loop. A ring that is a
-; multiple of the refill ends where a refill ends, so the caller makes one
-; call a refill.
+; Where MAAT_ALIGNED is 0 the ring is anywhere, below 32,768 bytes. Where
+; it is N above 0, the ring is N bytes on a boundary of 256, N even and at
+; most 256: the source is a1 with d2 added to its low byte, and the carry
+; marks a source behind the ring's first byte, which is then 256 - N bytes
+; before the sum.
 ; -----------------------------------------------------------------------------
 
         .if MAAT_UNIT<>2
@@ -59,13 +71,6 @@ MAAT_ALIGNED    equ     0
         .error "MAAT_ALIGNED is an even count of bytes"
         .endif
 
-; The units from a source behind the ring's first byte to its last byte.
-        .if MAAT_ALIGNED
-maat_to equr    d4
-        .else
-maat_to equr    d5
-        .endif
-
 MAAT_SIGNATURE  equ     $4D410300+MAAT_UNIT
 
 ; Jump table: slot 0 branches to MAAT_init, and slot 1 is MAAT_resume
@@ -80,14 +85,14 @@ MAAT_resume:
         move.w  d3,d4
         bra.w   maat_segment            ; a copy in hand
 
-; Literals: n units at a0, the whole run, or the units the budget covers.
-maat_run:
-        move.b  (a0)+,d1                ; n literal units
+; A control byte above 0 marks a literal run, and one of 0 a call.
+maat_other:
+        beq.w   maat_zero
+        move.b  (a0)+,d1                ; minus the bytes of the run
+; Literals at a0: the whole run, or the bytes the budget covers.
 maat_lit:
-        sub.w   d1,d3
-        bcs.s   maat_lcut
-        add.w   d1,d1
-        neg.w   d1
+        add.w   d1,d3
+        bcc.s   maat_lcut               ; the run is longer than the budget
         jmp     maat_lend(pc,d1.w)
 maat_lladder:
         .rept   16
@@ -99,11 +104,9 @@ maat_lend:
         moveq   #0,d1
         rts
 maat_lcut:
-        add.w   d1,d3                   ; the budget
-        sub.w   d3,d1                   ; the units left in hand
+        exg     d1,d3                   ; minus the bytes left in hand
+        sub.w   d1,d3                   ; minus the budget
         moveq   #1,d2
-        add.w   d3,d3
-        neg.w   d3
         jmp     maat_lcend(pc,d3.w)
 maat_lcladder:
         .rept   16
@@ -119,19 +122,18 @@ maat_token:
         cmpa.l  a4,a0
         beq.w   maat_back
 maat_read:
-        moveq   #0,d1
-        move.b  (a0)+,d1                ; the control byte
-        bmi.s   maat_run
-        beq.w   maat_zero
+        moveq   #-1,d1
+        move.b  (a0)+,d1                ; minus the bytes of a match
+        bpl.s   maat_other
         moveq   #-1,d2
         move.b  (a0)+,d2                ; minus the offset, in bytes
         beq.w   maat_far
-; A match of d1 units at -d2 bytes: the whole match, or the units the
+; A match of -d1 bytes at -d2 bytes: the whole match, or the bytes the
 ; budget covers, from a source in the ring.
 maat_match:
         .if MAAT_ALIGNED
         move.l  a1,d5
-        add.b   d2,d5                   ; the source, modulo the ring
+        add.b   d2,d5                   ; the source, modulo 256
         movea.l d5,a3
         bcc.s   maat_mwrap              ; behind the ring's first byte
         .else
@@ -142,10 +144,8 @@ maat_match:
         lea     (a1,d2.w),a3
         .endif
 maat_msrc:
-        sub.w   d1,d3
-        bcs.s   maat_mcut
-        add.w   d1,d1
-        neg.w   d1
+        add.w   d1,d3
+        bcc.s   maat_mcut               ; the match is longer than the budget
         jmp     maat_mend(pc,d1.w)
 maat_mladder:
         .rept   16
@@ -157,10 +157,8 @@ maat_mend:
         moveq   #0,d1
         rts
 maat_mcut:
-        add.w   d1,d3                   ; the budget
-        sub.w   d3,d1                   ; the units left in hand
-        add.w   d3,d3
-        neg.w   d3
+        exg     d1,d3                   ; minus the bytes left in hand
+        sub.w   d1,d3                   ; minus the budget
         jmp     maat_mcend(pc,d3.w)
 maat_mcladder:
         .rept   16
@@ -170,17 +168,16 @@ maat_mcend:
         moveq   #0,d3
         rts
 
-; A source behind the ring's first byte, in its last bytes. Where the token
-; ends before the ring's last byte, it is a source in the ring; where the
-; budget ends first, a cut; otherwise the units up to the ring's last byte,
-; and the rest of the token from its first.
+; A source behind the ring's first byte, in its last bytes; d4 is minus
+; the bytes to the ring's end. Where the token ends before the ring's last
+; byte, it is a source in the ring; where the budget ends first, a cut;
+; otherwise the bytes up to the ring's last byte, and the rest of the
+; token from its first.
 maat_mwrap:
         .if MAAT_ALIGNED
-        moveq   #0,d4
-        sub.b   d5,d4                   ; bytes to the ring's end
-        .if MAAT_ALIGNED=256
-        beq.s   maat_mring              ; 256 bytes back, at the ring's start
-        .else
+        moveq   #-1,d4
+        move.b  d5,d4
+        .if MAAT_ALIGNED<>256
         lea     MAAT_ALIGNED-256(a3),a3 ; the source in the ring
         .endif
         .else
@@ -188,69 +185,67 @@ maat_mwrap:
         swap    d0
         adda.w  d0,a3                   ; N on: the source in the ring
         swap    d0
-        neg.w   d5                      ; bytes to the ring's end
+        move.w  d5,d4
         .endif
-        lsr.w   #1,maat_to              ; units to the ring's end
-        cmp.w   d1,maat_to
-        bcc.w   maat_msrc               ; the token ends first
-        cmp.w   d3,maat_to
-        bcc.s   maat_wcut               ; the budget ends first
-        sub.w   maat_to,d1
-        sub.w   maat_to,d3
-        add.w   maat_to,maat_to
-        neg.w   maat_to
-        jmp     maat_wend(pc,maat_to.w)
+        cmp.w   d4,d1
+        bge.w   maat_msrc               ; the token ends first
+        move.w  d4,d5
+        add.w   d3,d5
+        ble.s   maat_wcut               ; the budget ends first
+        sub.w   d4,d1
+        move.w  d5,d3
+        jmp     maat_wend(pc,d4.w)
 maat_wladder:
         .rept   16
         move.w  (a3)+,(a1)+
         .endr
 maat_wend:
         bra.w   maat_match
-        .if MAAT_ALIGNED=256
-maat_mring:
-        move.w  d3,d4
-        bra.w   maat_segment
-        .endif
 maat_wcut:
-        sub.w   d1,d3
+        add.w   d1,d3
         bra.w   maat_mcut
 
-; The segment loop of MAAT_wrap.S, for a copy and for a match in the long
-; form: the units left of the budget or of the token, the fewer, up to the
-; ring's last byte for a source behind its first.
+; The segment loop, for a copy and for a match in the long form. d4 is the
+; budget on entry; a segment is minus the bytes of the budget or of the
+; token, the fewer, up to the ring's last byte for a source behind its
+; first.
 maat_segment:
+        neg.w   d4
         cmp.w   d1,d4
-        bls.s   maat_fits
+        bge.s   maat_fits
         move.w  d1,d4
 maat_fits:
         tst.w   d2
         beq.s   maat_stream
-        movea.l a1,a3
-        adda.w  d2,a3
+        .if MAAT_ALIGNED
+        move.l  a1,d5
+        add.b   d2,d5
+        movea.l d5,a3
+        bcs.s   maat_copy               ; the source is in the ring
+        ori.w   #$FF00,d5               ; minus the bytes to the ring's end
+        .if MAAT_ALIGNED<>256
+        lea     MAAT_ALIGNED-256(a3),a3
+        .endif
+        .else
+        lea     (a1,d2.w),a3
         move.w  d0,d5
         add.w   a1,d5
         add.w   d2,d5
-        bcs.s   maat_copy
-        neg.w   d5                      ; bytes from the source to the end
-        lsr.w   #1,d5
-        cmp.w   d4,d5
-        bcc.s   maat_wrapped
+        bcs.s   maat_copy               ; the source is in the ring
+        swap    d0
+        adda.w  d0,a3                   ; N on: the source in the ring
+        swap    d0
+        .endif
+        cmp.w   d5,d4
+        bge.s   maat_copy
         move.w  d5,d4                   ; the segment stops at the end
-maat_wrapped:
-        move.l  d0,d5
-        clr.w   d5
-        swap    d5                      ; N, zero-extended
-        adda.l  d5,a3
         bra.s   maat_copy
 maat_stream:
         movea.l a2,a3
-        adda.w  d4,a2
-        adda.w  d4,a2
+        suba.w  d4,a2
 maat_copy:
         sub.w   d4,d1
-        sub.w   d4,d3
-        add.w   d4,d4
-        neg.w   d4
+        add.w   d4,d3
         jmp     maat_copied(pc,d4.w)
 maat_ladder:
         .rept   16
@@ -288,6 +283,7 @@ maat_far:
 ; A control byte of zero: a call, the loop token or the end code, as in
 ; MAAT_wrap.S.
 maat_zero:
+        moveq   #0,d1
         move.b  (a0)+,d1
         move.w  (a0)+,d5
         tst.w   d1
@@ -318,7 +314,7 @@ maat_tail:
 maat_loop:
         move.w  d3,d4
         move.w  d5,d2
-        moveq   #-1,d1
+        move.w  #$8000,d1               ; 32,768 bytes, then the token again
         bra.w   maat_segment
 
 ; MAAT_init: a0 = the stream, a1 = the ring's first byte, d3.w = N, and a5 =

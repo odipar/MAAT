@@ -275,9 +275,9 @@ func TestTheProgramFindsTheFewestBytes(t *testing.T) {
 }
 
 // TestTheWeightReadsBack packs every input for the cycles of proto/ at
-// several weights, with and without a one-byte reach of 127 and a ring that
-// is not a multiple of the refill; Pack reads every file back. A weight of
-// 0 writes the stream of the options without these fields.
+// several weights, with and without the limits of the jump form and a ring
+// that is not a multiple of the refill; Pack reads every file back. A
+// weight of 0 writes the stream of the options without these fields.
 func TestTheWeightReadsBack(t *testing.T) {
 	for _, input := range inputs() {
 		n := (len(input) + 1) / 2
@@ -293,14 +293,48 @@ func TestTheWeightReadsBack(t *testing.T) {
 			if err != nil || !bytes.Equal(same.File, plain.File) {
 				t.Fatalf("r=%d: a weight of 0 changed the stream (%v)", loop, err)
 			}
-			for _, weight := range []int{8, 32} {
-				for _, near := range []int{0, 127} {
-					o.Weight, o.Near = weight, near
-					if _, err := Pack(input, o); err != nil {
-						t.Fatalf("w=%d near=%d r=%d: %v", weight, near, loop, err)
+			for _, weight := range []int{0, 8, 32} {
+				for _, jump := range []bool{false, true} {
+					o.Weight, o.Near, o.Longest, o.LongestRun = weight, 0, 0, 0
+					if jump {
+						o.Near, o.Longest, o.LongestRun = 127, 63, 127
+					}
+					r, err := Pack(input, o)
+					if err != nil {
+						t.Fatalf("w=%d jump=%v r=%d: %v", weight, jump, loop, err)
+					}
+					if jump && !jumpForm(r.File[HeaderSize:]) {
+						t.Fatalf("w=%d r=%d: a token outside the jump form", weight, loop)
 					}
 				}
 			}
 		}
 	}
+}
+
+// jumpForm reports whether every token of a stream at k = 2 is inside the
+// jump form of proto/: a match or copy of at most 63 units, a literal run
+// of at most 127 units, and a one-byte offset of at most 127 units.
+func jumpForm(stream []byte) bool {
+	for p := 0; p < len(stream); {
+		c := int(stream[p])
+		switch {
+		case c >= 0x80:
+			if stream[p+1] > 127 {
+				return false
+			}
+			p += 2 + 2*int(stream[p+1])
+		case c == 0:
+			p += 4
+		case c > 63:
+			return false
+		case stream[p+1] == 0:
+			p += 4
+		case 256-int(stream[p+1]) > 127:
+			return false
+		default:
+			p += 2
+		}
+	}
+	return true
 }

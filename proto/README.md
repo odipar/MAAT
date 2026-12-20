@@ -4,8 +4,9 @@ Issue [#7](https://github.com/odipar/MAAT/issues/7) measures a 68000
 decoder that keeps the cuts at a refill's end and at the ring's end, which
 depend on the write position, and a parse that weighs that decoder's
 cycles with the bytes. This folder has the decoder, the tools that
-measured it, and the steps that reproduce the figures of the issue. The
-figures themselves are in the issue.
+measured it, and the steps that reproduce the figures. The figures are
+in the issue and in the description of pull request
+[#8](https://github.com/odipar/MAAT/pull/8).
 
 ## What is here
 
@@ -15,14 +16,15 @@ figures themselves are in the issue.
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat` |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |
-| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring, a one-byte reach and a weight |
+| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring and a weight, inside the jump form or not |
 
-The Go packer in `go/maat` has the parse: `Options.Near` is the furthest
-offset of the one-byte form, and `Options.Weight`, `Refill` and `Ring`
+The Go packer in `go/maat` has the parse. `Options.Near`, `Longest` and
+`LongestRun` are the furthest one-byte offset, the longest match or copy
+and the longest literal run, and `Options.Weight`, `Refill` and `Ring`
 weigh the cycles of `MAAT_fast.S` with the bytes: each token, a cut at a
 refill's end, a match whose source is behind the ring's first byte, and
 a cut at the ring's end where the ring is not a multiple of the refill.
-With the four at 0 the packer writes the streams it writes without them;
+With the six at 0 the packer writes the streams it writes without them;
 the Java and C# packers do not have them yet.
 
 ## The ring
@@ -34,15 +36,24 @@ a refill: 120 or 240 bytes at 30 rows of k = 2. At 128 or 256 bytes the
 caller splits a refill at the ring's end, every 64/15 or 128/15 refills,
 and the parse prices a token cut there.
 
-## The stream the decoder reads
+## The jump form
 
-The decoder reads a stream of version 3 whose one-byte match offset counts
-bytes, not units: `rig.py` rewrites a one-byte offset of n units as 2n
-bytes. A file whose one-byte offsets are at most 127 units can be
-rewritten, which `-near 127` sets in `repack`; a match further back is in
-the long form, whose offset counts bytes already. The rewrite changes one
-byte in place for each such match, so calls and copies keep their
-offsets.
+The decoder reads the jump form of a stream of version 3 at k = 2. Its
+control byte is minus the bytes of the token, the distance of the jump
+into a ladder of moves, and its one-byte offset counts bytes:
+
+| Token | Version 3 | The jump form |
+|---|---|---|
+| match or copy of n units | `n`, then `b` | `256 - 2n`, then `b` |
+| one-byte offset of o units | `b` = `256 - o` | `b` = `256 - 2o` |
+| literal run of n units | `$80`, then `n` | `$01`, then `256 - 2n` |
+| call, loop token, end code | `$00` | `$00` |
+
+The decoder adds the control byte to the budget, which counts bytes, and
+jumps by it. A match or copy is at most 63 units, a literal run at most
+127 and a one-byte offset at most 127, which `-fast` sets in `repack`.
+`rig.py` rewrites such a file in place: each token keeps its length, so
+calls and copies keep their offsets.
 
 ## Reproducing the figures
 
@@ -61,7 +72,7 @@ decoded by MAAT_wrap.S and by the aligned build:
 
     (cd proto/repack && go build -o /tmp/repack .)
     /tmp/repack -p 30 -n 256 /tmp/today /tmp/tunes/*.ymxr
-    /tmp/repack -p 30 -n 256 -near 127 -w 32 /tmp/w32 /tmp/tunes/*.ymxr
+    /tmp/repack -p 30 -n 256 -fast -w 32 /tmp/w32 /tmp/tunes/*.ymxr
     PERFILE=/tmp/today.txt python3 proto/rig.py wrap /tmp/today/*.maat
     PERFILE=/tmp/w32.txt python3 proto/rig.py fast256 /tmp/w32/*.maat
     python3 proto/bottom.py /tmp/today.txt /tmp/w32.txt

@@ -19,8 +19,11 @@ const (
 // Depth of 0 is 1.
 //
 // Near is the furthest offset of the one-byte form in units, NearMost
-// where it is 0: 127 keeps every such offset inside a byte at k = 2 once
-// it counts bytes, as proto/README.md defines. Weight above 0 parses for
+// where it is 0. Longest is the longest match or copy in units, MatchMost
+// where it is 0, and LongestRun the longest literal run in units,
+// RunMostAt(Unit) where it is 0. At k = 2 a Near of 127, a Longest of 63
+// and a LongestRun of 127 keep every token inside the jump form that
+// proto/README.md defines. Weight above 0 parses for
 // the cycles of the decoder in proto/ as well as the bytes, at Weight
 // cycles a byte, for refills of Refill units through a ring of Ring units:
 // a match whose source is behind the ring's first byte, and where the ring
@@ -31,7 +34,8 @@ type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
 	Depth                          int
-	Near, Weight, Refill, Ring     int
+	Near, Longest, LongestRun      int
+	Weight, Refill, Ring           int
 }
 
 // DefaultOptions is the widest reach, without a cap or a loop, D = 6.
@@ -71,6 +75,9 @@ func Pack(data []byte, o Options) (Result, error) {
 	}
 	if o.Near < 0 || o.Near > NearMost {
 		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, NearMost)
+	}
+	if o.Longest < 0 || o.Longest > MatchMost || o.LongestRun < 0 || o.LongestRun > RunMostAt(unit) {
+		return Result{}, fmt.Errorf("a longest match of %d and run of %d units", o.Longest, o.LongestRun)
 	}
 	if o.Weight < 0 || o.Refill < 0 || o.Ring < 0 || (o.Weight > 0 && o.Refill == 0) {
 		return Result{}, fmt.Errorf("a weight of %d for refills of %d units through %d",
@@ -113,16 +120,22 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if o.Depth > 1 {
 		tries = Tries
 	}
-	near := o.Near
+	near, longest, longestRun := o.Near, o.Longest, o.LongestRun
 	if near == 0 {
 		near = NearMost
+	}
+	if longest == 0 {
+		longest = MatchMost
+	}
+	if longestRun == 0 {
+		longestRun = RunMostAt(unit)
 	}
 	from, loop := -1, 0
 	if o.Loop >= 0 && n-o.Loop > o.Reach {
 		from, loop = o.Loop, n-o.Loop
 	}
 	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
-		o.Depth, tries, near, o.Weight, o.Refill, o.Ring, from, loop})
+		o.Depth, tries, near, longest, longestRun, o.Weight, o.Refill, o.Ring, from, loop})
 	levels := 1
 	if cap > 0 {
 		levels = cap + 1

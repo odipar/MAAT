@@ -20,7 +20,7 @@ type matches struct {
 	nearLength, nearOffset, farLength, farOffset, run []int
 }
 
-func newMatches(input []uint32, from, to, reach, nearMost int) *matches {
+func newMatches(input []uint32, from, to, reach, nearMost, longest int) *matches {
 	size := to - from
 	m := &matches{make([]int, size), make([]int, size), make([]int, size),
 		make([]int, size), make([]int, size)}
@@ -30,7 +30,7 @@ func newMatches(input []uint32, from, to, reach, nearMost int) *matches {
 		length := 0
 		for i := size - 1; i >= offset; i-- {
 			if input[from+i] == input[from+i-offset] {
-				length = min(length+1, MatchMost)
+				length = min(length+1, longest)
 			} else {
 				length = 0
 			}
@@ -60,33 +60,34 @@ type parseOptions struct {
 	unit, reach, period, cap int
 	calls, copies            bool
 	depth, tries             int
-	// near is the furthest offset of the one-byte form. Above a weight of
-	// 0 the cost of a token is weight times its bytes and its cycles, for
-	// refills of refill units, through a ring of ring units where the
-	// caller splits a refill at the ring's end (0 where it does not), and
-	// from the rewind point from on a loop of loop units (-1 and 0 without
-	// a rewind).
-	near, weight, refill, ring, from, loop int
+	// near is the furthest offset of the one-byte form, longest the
+	// longest match or copy, and longestRun the longest literal run, all in
+	// units. Above a weight of 0 the cost of a token is weight times its
+	// bytes and its cycles, for refills of refill units through a ring of
+	// ring units (0 for none), from the rewind point from on a loop of loop
+	// units (-1 and 0 without a rewind).
+	near, longest, longestRun        int
+	weight, refill, ring, from, loop int
 }
 
-// The cycles of a token on proto/MAAT_fast.S at a MAAT_ALIGNED above 0,
-// beside its unit moves, and of a cut inside it, as proto/constants.py
-// measures them.
+// The cycles of a token on proto/MAAT_fast.S at a MAAT_ALIGNED of 120 or
+// 128, beside its unit moves, and of a cut inside it, as
+// proto/constants.py measures them.
 const (
-	cycLiterals = 96
-	cycNear     = 142
-	cycFar      = 224
-	cycCopy     = 240
-	cycCall     = 188
-	cutLiterals = 74
-	cutNear     = 78
-	cutFar      = 80
-	cutCopy     = 150
+	cycLiterals = 100
+	cycNear     = 122
+	cycFar      = 196
+	cycCopy     = 216
+	cycCall     = 194
+	cutLiterals = 68
+	cutNear     = 72
+	cutFar      = 72
+	cutCopy     = 138
 	// A match in the one-byte form whose source is behind the ring's first
 	// byte: the source ends before the ring's last byte, or goes on from
-	// its first byte.
-	wrapEnds = 40
-	wrapOn   = 114
+	// its first byte. At a MAAT_ALIGNED of 256 each is 8 cycles fewer.
+	wrapEnds = 32
+	wrapOn   = 102
 )
 
 // crossings is the expected count of refill ends inside a token of n units
@@ -228,7 +229,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 	if r.o.capped() {
 		levels = r.o.cap + 1
 	}
-	m := newMatches(r.input, from, to, r.o.reach, r.o.near)
+	m := newMatches(r.input, from, to, r.o.reach, r.o.near, r.o.longest)
 	size := to - from
 	p := &plan{from: from, size: size, m: m,
 		cost: make([][]int, levels), choice: make([][]int, levels)}
@@ -239,7 +240,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 	}
 	cost, choice := p.cost, p.choice
 	head := RunHead(unit)
-	runMost := RunMostAt(unit)
+	runMost := r.o.longestRun
 	for q0 := size - 1; q0 >= 0; q0-- {
 		at := from + q0
 		edge := int(^uint32(0) >> 1)
@@ -507,7 +508,7 @@ func (r *parser) copyLength(source, at int, p *plan) int {
 	if r.stream.Size()+4-source > BackMost {
 		return 0
 	}
-	most := min(MatchMost, p.from+p.size-at, (r.stream.Size()-source)/unit)
+	most := min(r.o.longest, p.from+p.size-at, (r.stream.Size()-source)/unit)
 	length := 0
 	for length < most && r.sameBytes(at+length, source+length*unit, 1) {
 		length++

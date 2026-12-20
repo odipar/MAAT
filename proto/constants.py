@@ -30,31 +30,35 @@ BUDGET = 16
 
 
 class Stream:
-    """Tokens as bytes; a short offset in bytes, or in units for wrap."""
+    """Tokens as bytes: version 3 for wrap, and the jump form of
+    proto/MAAT_fast.S for the others."""
 
-    def __init__(self, units):
+    def __init__(self, v3):
         self.b = bytearray()
-        self.units = units
+        self.v3 = v3
         self.data = None
 
+    def control(self, n):
+        return n if self.v3 else 256 - 2 * n
+
     def lit(self, n):
-        self.b += bytes([0x80, n])
+        self.b += bytes([0x80, n] if self.v3 else [0x01, 256 - 2 * n])
         if self.data is None:
             self.data = len(self.b)
         self.b += bytes(range(2 * n))
         return self
 
     def mat(self, n, off):
-        self.b += bytes([n, 256 - (off if self.units else 2 * off)])
+        self.b += bytes([self.control(n), 256 - (off if self.v3 else 2 * off)])
         return self
 
     def far(self, n, off):
-        self.b += bytes([n, 0]) + (0x10000 - 2 * off).to_bytes(2, "big")
+        self.b += bytes([self.control(n), 0]) + (0x10000 - 2 * off).to_bytes(2, "big")
         return self
 
     def copy(self, n):
         end = len(self.b) + 4
-        self.b += bytes([n, 0]) + (end - self.data).to_bytes(2, "big")
+        self.b += bytes([self.control(n), 0]) + (end - self.data).to_bytes(2, "big")
         return self
 
     def mark(self):
@@ -78,7 +82,8 @@ def cycles(kind, stream, refills):
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     out = []
     for _ in range(refills):
-        out.append(machine.call("MAAT_resume", d3=BUDGET))
+        out.append(machine.call("MAAT_resume",
+                                d3=BUDGET if kind == "wrap" else 2 * BUDGET))
         if machine.get(m.A[1]) == m.RING + ring:
             machine.set(m.A[1], m.RING)
     return out

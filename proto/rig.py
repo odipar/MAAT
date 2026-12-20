@@ -6,14 +6,13 @@ output of dmaat -r.
     python3 proto/rig.py wrap|fast|fastN file.maat ...
 
 wrap is 68k/MAAT_wrap.S on each file as written. fast is proto/MAAT_fast.S
-on each file with every one-byte match offset rewritten in bytes, and
-fastN its build for a ring of N bytes on a boundary of 256, fast256 or
-fast120 say. Each
-column is decoded in calls of P units, the period its header records,
-through a ring of M*2 bytes: a call is split where the output reaches R
-or O, or where it would write past the ring's last byte, and a1 is set back
-to the ring's first byte there. A rewind saves the state registers but a1
-where the output reaches R and restores them at O, as DTX does.
+on each file rewritten in the jump form, and fastN its build for a ring of
+N bytes on a boundary of 256, fast256 or fast120 say. Each column is
+decoded in calls of P units, the period its header records, through a
+ring of M*2 bytes: a call is split where the output reaches R or O, or
+where it would write past the ring's last byte, and a1 is set back to the
+ring's first byte there. A rewind saves the state registers but a1 where
+the output reaches R and restores them at O, as DTX does.
 
 Where PERFILE is set, a line a file is appended to it: the path, the
 cycles, the output bytes and the stream bytes.
@@ -79,6 +78,29 @@ def in_bytes(stream):
     return bytes(s)
 
 
+def in_jump(stream):
+    """The stream in the jump form of proto/MAAT_fast.S: each one-byte
+    offset in bytes, the control byte of a match or copy of n units 256 -
+    2n, and a literal run of n units $01 and 256 - 2n."""
+    s = bytearray(in_bytes(stream))
+    p = 0
+    while p < len(s):
+        c = s[p]
+        if c >= 0x80:
+            n = s[p + 1]
+            assert n <= 127, "a literal run of %d units" % n
+            s[p], s[p + 1] = 0x01, 256 - 2 * n
+            p += 2 + 2 * n
+        elif c == 0:
+            p += 4
+        else:
+            assert c <= 63, "a match or copy of %d units" % c
+            s[p] = 256 - 2 * c
+            p += 4 if s[p + 1] == 0 else 2
+    assert p == len(s)
+    return bytes(s)
+
+
 def expected(raw, passes):
     return subprocess.run([str(ROOT / "bin" / "dmaat"), "-r%d" % passes],
                           input=raw, capture_output=True, check=True).stdout
@@ -92,7 +114,8 @@ def run(kind, path, code, labels, aligned):
     rewind = None if rewind == 0xFFFFFFFF else rewind // 2
     reach = int.from_bytes(raw[12:14], "big")
     period = int.from_bytes(raw[14:16], "big")
-    stream = raw[20:] if kind == "wrap" else in_bytes(raw[20:])
+    stream = raw[20:] if kind == "wrap" else in_jump(raw[20:])
+    scale = 1 if kind == "wrap" else 2      # MAAT_fast.S counts bytes
     ring = reach * 2
     assert aligned in (0, ring), "%s has a ring of %d bytes" % (path, ring)
     want = expected(raw, 1 + REPEATS)
@@ -115,7 +138,7 @@ def run(kind, path, code, labels, aligned):
                     step = stop - at
             step = min(step, (m.RING + ring - machine.get(m.A[1])) // 2)
             start = machine.get(m.A[1])
-            cycles += machine.call("MAAT_resume", d3=step)
+            cycles += machine.call("MAAT_resume", d3=step * scale)
             assert machine.get(m.D[3]) & 0xFFFF == 0, "the end code inside a pass"
             got += machine.read(start, step * 2)
             if machine.get(m.A[1]) == m.RING + ring:
