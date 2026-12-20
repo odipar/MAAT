@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""The cycle constants of the parse, measured on the rig: small streams
+that differ by one token, decoded in refills of 16 units through a ring
+of 256 bytes on a boundary of 256, at k = 2. Each constant is a
+difference of cycles over the same refills, so the unit moves and the
+entry and return of a refill cancel. go/maat/parser.go records the
+column of fast256.
+
+    python3 proto/constants.py [wrap] [fast] [fast256]
+"""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "68k" / "test" / "emu"))
+import maat68k as m  # noqa: E402
+
+BUILDS = {"wrap": (ROOT / "68k" / "MAAT_wrap.S", {}),
+          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0}),
+          "fast256": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 1})}
+BUDGET = 16
+RING = 256
+
+
+class Stream:
+    """Tokens as bytes; a short offset in bytes, or in units for wrap."""
+
+    def __init__(self, units):
+        self.b = bytearray()
+        self.units = units
+        self.data = None
+
+    def lit(self, n):
+        self.b += bytes([0x80, n])
+        if self.data is None:
+            self.data = len(self.b)
+        self.b += bytes(range(2 * n))
+        return self
+
+    def mat(self, n, off):
+        self.b += bytes([n, 256 - (off if self.units else 2 * off)])
+        return self
+
+    def far(self, n, off):
+        self.b += bytes([n, 0]) + (0x10000 - 2 * off).to_bytes(2, "big")
+        return self
+
+    def copy(self, n):
+        end = len(self.b) + 4
+        self.b += bytes([n, 0]) + (end - self.data).to_bytes(2, "big")
+        return self
+
+    def mark(self):
+        return len(self.b)
+
+    def call(self, start, end):
+        after = len(self.b) + 4
+        self.b += bytes([0, end - start]) + (after - start).to_bytes(2, "big")
+        return self
+
+    def end(self):
+        self.b += bytes(4)
+        return bytes(self.b)
+
+
+def cycles(build, stream, refills):
+    source, symbols = BUILDS[build]
+    code, labels = m.assemble(str(source), 2, MAAT_DEPTH=6, **symbols)
+    machine = m.Machine(code, labels, stream)
+    machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=RING, a5=m.CALLS_TOP)
+    out = []
+    for _ in range(refills):
+        out.append(machine.call("MAAT_resume", d3=BUDGET))
+        if machine.get(m.A[1]) == m.RING + RING:
+            machine.set(m.A[1], m.RING)
+    return out
+
+
+def refill2(build, body, refills=3):
+    """Cycles of refills 2 on, after a literal run of 16 that fills
+    refill 1; body adds the tokens of refill 2 on."""
+    s = Stream(build == "wrap")
+    s.lit(BUDGET)
+    body(s)
+    return sum(cycles(build, s.end(), refills)[1:])
+
+
+def measure(build):
+    four = lambda s: s.mat(4, 8).mat(4, 8).mat(4, 8).mat(4, 8)
+    base = refill2(build, four, 2)
+    t = {}
+    t["match"] = base - refill2(build, lambda s: s.mat(8, 8).mat(4, 8).mat(4, 8), 2)
+    t["literals"] = t["match"] + refill2(
+        build, lambda s: s.mat(4, 8).lit(4).mat(4, 8).mat(4, 8), 2) - base
+    t["long match"] = t["match"] + refill2(
+        build, lambda s: s.mat(4, 8).far(4, 8).mat(4, 8).mat(4, 8), 2) - base
+    t["copy"] = t["match"] + refill2(
+        build, lambda s: s.mat(4, 8).copy(4).mat(4, 8).mat(4, 8), 2) - base
+
+    # A call of a span of two matches of 2 written in refill 1.
+    def spanned(call):
+        s = Stream(build == "wrap")
+        s.lit(12)
+        start = s.mark()
+        s.mat(2, 8).mat(2, 8)
+        end = s.mark()
+        s.mat(4, 8)
+        if call:
+            s.call(start, end)
+        else:
+            s.mat(2, 8).mat(2, 8)
+        s.mat(4, 8).mat(4, 8)
+        return sum(cycles(build, s.end(), 2)[1:])
+    t["call"] = spanned(True) - spanned(False)
+
+    # A refill's end inside a token: one token of 16 across refills 2 and
+    # 3, against two of 8 that end there.
+    cut = refill2(build, lambda s: s.mat(8, 8).mat(16, 8).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).mat(8, 8).mat(8, 8).mat(8, 8))
+    t["cut, match"] = cut - whole + t["match"]
+    cut = refill2(build, lambda s: s.mat(8, 8).lit(16).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).lit(8).lit(8).mat(8, 8))
+    t["cut, literals"] = cut - whole + t["literals"]
+
+    cut = refill2(build, lambda s: s.mat(8, 8).far(16, 8).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).far(8, 8).far(8, 8).mat(8, 8))
+    t["cut, long match"] = cut - whole + t["long match"]
+    cut = refill2(build, lambda s: s.mat(8, 8).copy(16).mat(8, 8))
+    whole = refill2(build, lambda s: s.mat(8, 8).copy(8).copy(8).mat(8, 8))
+    t["cut, copy"] = cut - whole + t["copy"]
+
+    # A source behind the ring's start, at unit 16: one that ends before
+    # the ring's end, and one that goes on from the ring's start.
+    t["wrap, ends first"] = refill2(
+        build, lambda s: s.mat(4, 20).mat(4, 8).mat(4, 8).mat(4, 8), 2) - base
+    t["wrap, goes on"] = refill2(
+        build, lambda s: s.mat(4, 18).mat(4, 8).mat(4, 8).mat(4, 8), 2) - base
+    return t
+
+
+def main():
+    builds = sys.argv[1:] or list(BUILDS)
+    rows = {b: measure(b) for b in builds}
+    names = list(next(iter(rows.values())))
+    print("%-18s" % "cycles" + "".join("%8s" % b for b in builds))
+    for name in names:
+        print("%-18s" % name + "".join("%8d" % rows[b][name] for b in builds))
+
+
+if __name__ == "__main__":
+    main()

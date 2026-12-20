@@ -273,3 +273,34 @@ func TestTheProgramFindsTheFewestBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWeightReadsBack packs every input for the cycles of proto/ at
+// several weights, with and without a one-byte reach of 127 and a ring that
+// is not a multiple of the refill; Pack reads every file back. A weight of
+// 0 writes the stream of the options without these fields.
+func TestTheWeightReadsBack(t *testing.T) {
+	for _, input := range inputs() {
+		n := (len(input) + 1) / 2
+		for _, loop := range []int{-1, 0, n / 2} {
+			o := DefaultOptions(2)
+			o.Loop = loop
+			plain, err := Pack(input, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Refill, o.Ring = 15, 128
+			same, err := Pack(input, o)
+			if err != nil || !bytes.Equal(same.File, plain.File) {
+				t.Fatalf("r=%d: a weight of 0 changed the stream (%v)", loop, err)
+			}
+			for _, weight := range []int{8, 32} {
+				for _, near := range []int{0, 127} {
+					o.Weight, o.Near = weight, near
+					if _, err := Pack(input, o); err != nil {
+						t.Fatalf("w=%d near=%d r=%d: %v", weight, near, loop, err)
+					}
+				}
+			}
+		}
+	}
+}

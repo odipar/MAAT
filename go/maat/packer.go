@@ -17,10 +17,19 @@ const (
 // -1, whether copies and calls are written, and Depth, the most calls open
 // at once. D of the file is the most frames open at once, Depth at most. A
 // Depth of 0 is 1.
+//
+// Near is the furthest offset of the one-byte form in units, NearMost
+// where it is 0: 127 keeps every such offset inside a byte at k = 2 once
+// it counts bytes, as proto/README.md defines. Weight above 0 parses for
+// the cycles of the decoder in proto/ as well as the bytes, at Weight
+// cycles a byte, for refills of Refill units through a ring of Ring units
+// (0 where the ring is a multiple of the refill). A Weight of 0 parses for
+// bytes alone, and the stream is the same as without these fields.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
 	Depth                          int
+	Near, Weight, Refill, Ring     int
 }
 
 // DefaultOptions is the widest reach, without a cap or a loop, D = 6.
@@ -57,6 +66,13 @@ func Pack(data []byte, o Options) (Result, error) {
 	}
 	if o.Depth < 0 || o.Depth > DepthMost {
 		return Result{}, fmt.Errorf("a D of %d is not 1..%d", o.Depth, DepthMost)
+	}
+	if o.Near < 0 || o.Near > NearMost {
+		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, NearMost)
+	}
+	if o.Weight < 0 || o.Refill < 0 || o.Ring < 0 || (o.Weight > 0 && o.Refill == 0) {
+		return Result{}, fmt.Errorf("a weight of %d for refills of %d units through %d",
+			o.Weight, o.Refill, o.Ring)
 	}
 	o.Depth = max(o.Depth, 1)
 	units := Split(data, unit)
@@ -95,8 +111,16 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if o.Depth > 1 {
 		tries = Tries
 	}
+	near := o.Near
+	if near == 0 {
+		near = NearMost
+	}
+	from, loop := -1, 0
+	if o.Loop >= 0 && n-o.Loop > o.Reach {
+		from, loop = o.Loop, n-o.Loop
+	}
 	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
-		o.Depth, tries})
+		o.Depth, tries, near, o.Weight, o.Refill, o.Ring, from, loop})
 	levels := 1
 	if cap > 0 {
 		levels = cap + 1

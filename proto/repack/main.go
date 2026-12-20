@@ -1,0 +1,92 @@
+// Command repack packs every live column of DTX4 and DTX5 tune files again
+// as a MAAT file whose header records the period of the table in units,
+// for the rig of proto/. Usage:
+//
+//	repack [-p rows] [-n bytes] [-near units] [-w weight] out-dir tune.ymxr...
+//
+// -p is the period in rows and -n the ring in bytes, both the writer's
+// where they are 0; the reach is the ring. -near is the furthest offset of
+// the one-byte form, 127 for the prototype decoders. -w is the weight of
+// the parse in cycles a byte, 0 for bytes alone. Each column is written to
+// out-dir as tune-cNN.maat, and a line a tune is printed.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/odipar/dtx/go/dtx"
+	"github.com/odipar/maat/go/maat"
+	"github.com/odipar/ymxr/go/ymxr"
+)
+
+func main() {
+	rows := flag.Int("p", 0, "the period in rows, 0 for the writer's")
+	ringBytes := flag.Int("n", 0, "the ring in bytes, 0 for the writer's")
+	near := flag.Int("near", 0, "the furthest offset of the one-byte form in units, 0 for 255")
+	weight := flag.Int("w", 0, "the weight of the parse in cycles a byte, 0 for bytes alone")
+	flag.Parse()
+	if flag.NArg() < 2 {
+		fmt.Fprintln(os.Stderr, "usage: repack [-p rows] [-n bytes] [-near units] [-w weight] out-dir tune.ymxr...")
+		os.Exit(2)
+	}
+	out := flag.Arg(0)
+	for _, name := range flag.Args()[1:] {
+		data, err := os.ReadFile(name)
+		check(err)
+		f, err := ymxr.Read(data)
+		check(err)
+		h, err := dtx.ReadHeader(f.Packed)
+		check(err)
+		p, err := dtx.ReadPayload4(f.Packed, h)
+		check(err)
+		t := f.Table
+		loop, err := dtx.Loop(t, p.Unit)
+		check(err)
+		replayed := loop >= 0 && t.Rows()*t.Width()/p.Unit-loop > p.Ring/p.Unit
+		period, err := dtx.PeriodOf(t.Rows(), t.Repeat(), t.Columns(), t.Width(),
+			p.Ring, p.Unit, replayed, p.Multiple)
+		check(err)
+		ring := p.Ring
+		if *rows > 0 {
+			period = *rows
+		}
+		if *ringBytes > 0 {
+			ring = *ringBytes
+		}
+		budget := period * t.Width() / p.Unit
+		base := strings.TrimSuffix(filepath.Base(name), ".ymxr")
+		for c := 0; c < t.Columns(); c++ {
+			if !p.IsLive(c) {
+				continue
+			}
+			o := maat.DefaultOptions(p.Unit)
+			o.Reach = ring / p.Unit
+			o.Loop = loop
+			o.Period, o.Cap = budget, 65535
+			o.Near = *near
+			if *weight > 0 {
+				o.Weight, o.Refill = *weight, budget
+				if (ring/p.Unit)%budget != 0 {
+					o.Ring = ring / p.Unit
+				}
+			}
+			r, err := maat.Pack(t.Column(c), o)
+			check(err)
+			file := filepath.Join(out, fmt.Sprintf("%s-c%02d.maat", base, c))
+			check(os.WriteFile(file, r.File, 0o644))
+		}
+		fmt.Printf("%s: rows %d, columns %d, k %d, ring %d bytes, period %d rows, %d units\n",
+			base, t.Rows(), t.Columns(), p.Unit, ring, period, budget)
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

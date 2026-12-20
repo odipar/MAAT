@@ -29,13 +29,18 @@ type Token struct {
 // Cost is the bytes of a token of this kind and offset before its
 // literals.
 func Cost(kind Kind, length, offset, unit int) int {
+	return costNear(kind, length, offset, unit, NearMost)
+}
+
+// costNear is Cost where the one-byte form reaches near units.
+func costNear(kind Kind, length, offset, unit, near int) int {
 	switch kind {
 	case Literals:
 		return RunHead(unit) + length*unit
 	case Repeat:
 		return 1
 	case Match:
-		if offset <= NearMost {
+		if offset <= near {
 			return 2
 		}
 		return 4
@@ -47,12 +52,13 @@ func Cost(kind Kind, length, offset, unit int) int {
 type Stream struct {
 	input []uint32
 	unit  int
+	near  int // the furthest offset of the one-byte form, in units
 	bytes []byte
 }
 
 // NewStream returns a stream of the units input at unit size unit.
 func NewStream(input []uint32, unit int) *Stream {
-	return &Stream{input: input, unit: unit}
+	return &Stream{input: input, unit: unit, near: NearMost}
 }
 
 // Size is the bytes written so far.
@@ -101,7 +107,7 @@ func (s *Stream) Write(t Token) int {
 			panic(fmt.Sprintf("a match %d units back", offset))
 		}
 		s.put(length)
-		if offset <= NearMost {
+		if offset <= s.near {
 			s.put(256 - offset)
 		} else {
 			s.put(0)

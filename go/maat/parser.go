@@ -20,11 +20,11 @@ type matches struct {
 	nearLength, nearOffset, farLength, farOffset, run []int
 }
 
-func newMatches(input []uint32, from, to, reach int) *matches {
+func newMatches(input []uint32, from, to, reach, nearMost int) *matches {
 	size := to - from
 	m := &matches{make([]int, size), make([]int, size), make([]int, size),
 		make([]int, size), make([]int, size)}
-	near := min(reach, NearMost)
+	near := min(reach, nearMost)
 	most := min(reach, size-1)
 	for offset := 1; offset <= most; offset++ {
 		length := 0
@@ -60,6 +60,88 @@ type parseOptions struct {
 	unit, reach, period, cap int
 	calls, copies            bool
 	depth, tries             int
+	// near is the furthest offset of the one-byte form. Above a weight of
+	// 0 the cost of a token is weight times its bytes and its cycles, for
+	// refills of refill units, through a ring of ring units where the
+	// caller splits a refill at the ring's end (0 where it does not), and
+	// from the rewind point from on a loop of loop units (-1 and 0 without
+	// a rewind).
+	near, weight, refill, ring, from, loop int
+}
+
+// The cycles of a token on proto/MAAT_fast.S at MAAT_ALIGNED 1, beside its
+// unit moves, and of a cut inside it, as proto/constants.py measures them.
+const (
+	cycLiterals = 96
+	cycNear     = 142
+	cycFar      = 224
+	cycCopy     = 240
+	cycCall     = 188
+	cutLiterals = 74
+	cutNear     = 78
+	cutFar      = 80
+	cutCopy     = 150
+)
+
+// crossings is the expected count of refill ends inside a token of n units
+// at unit at, times 1024: the ends at the multiples of the refill, and of
+// the ring where the caller splits a refill there.
+func (o parseOptions) crossings(at, n int) int {
+	if o.refill == 0 || n < 2 {
+		return 0
+	}
+	c := o.ends(at, n, o.refill)
+	if o.ring > 0 && o.ring%o.refill != 0 {
+		c += o.ends(at, n, o.ring)
+	}
+	return c
+}
+
+// ends is the expected count of the multiples of period inside a token,
+// times 1024. Where the stream reads the token once it is the count. A
+// rewind replays a token at or behind the rewind point L units further on
+// every pass, so over the passes a unit that is a multiple of g =
+// gcd(L, period) is an end in g/period of them, and any other unit in none.
+func (o parseOptions) ends(at, n, period int) int {
+	g, scale := period, 1024
+	if o.from >= 0 && at >= o.from {
+		g = gcd(o.loop, period)
+		scale = 1024 * g / period
+	}
+	return scale * ((at+n-1)/g - at/g)
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+// price is the cost of a token of n units at unit at: its bytes, or above
+// a weight of 0, weight times its bytes, its cycles, and the cycles of
+// a cut for each refill end inside it.
+func (o parseOptions) price(bytes, cycles, cut, at, n int) int {
+	if o.weight == 0 {
+		return bytes
+	}
+	return o.weight*bytes + cycles + cut*o.crossings(at, n)/1024
+}
+
+// replayed is the cycles of a token a call replays at unit at.
+func (o parseOptions) replayed(t Token, at int) int {
+	cycles, cut := cycFar, cutFar
+	switch t.Kind {
+	case Literals, Repeat:
+		cycles, cut = cycLiterals, cutLiterals
+	case Copy:
+		cycles, cut = cycCopy, cutCopy
+	case Match:
+		if t.Value <= o.near {
+			cycles, cut = cycNear, cutNear
+		}
+	}
+	return cycles + cut*o.crossings(at, t.Length)/1024
 }
 
 func (o parseOptions) capped() bool { return o.cap > 0 }
@@ -95,7 +177,9 @@ type parser struct {
 }
 
 func newParser(input []uint32, o parseOptions) *parser {
-	return &parser{input: input, o: o, stream: NewStream(input, o.unit),
+	stream := NewStream(input, o.unit)
+	stream.near = o.near
+	return &parser{input: input, o: o, stream: stream,
 		callIndex: map[uint64][]int{}, copyIndex: map[uint64][]int{}, deepest: 1}
 }
 
@@ -116,7 +200,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 	if r.o.capped() {
 		levels = r.o.cap + 1
 	}
-	m := newMatches(r.input, from, to, r.o.reach)
+	m := newMatches(r.input, from, to, r.o.reach, r.o.near)
 	size := to - from
 	p := &plan{from: from, size: size, m: m,
 		cost: make([][]int, levels), choice: make([][]int, levels)}
@@ -140,7 +224,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		}
 		near := m.nearLength[q0]
 		far := m.farLength[q0]
-		farCost := Cost(Match, 1, m.farOffset[q0], unit)
+		farCost := costNear(Match, 1, m.farOffset[q0], unit, r.o.near)
 		literals := min(runMost, size-q0)
 		for t := range levels {
 			if r.o.capped() && t == r.o.cap {
@@ -160,26 +244,26 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 			best, pick := inf, 0
 			for n := 1; n <= literals; n++ {
 				q := q0 + n
-				if v := head + n*unit + cost[level(q)][q]; v < best {
+				if v := r.o.price(head+n*unit, cycLiterals, cutLiterals, at, n) + cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseLiterals
 				}
 			}
 			for n := 1; n <= repeat; n++ {
 				q := q0 + n
-				if v := 1 + cost[level(q)][q]; v < best {
+				if v := r.o.price(1, cycLiterals, cutLiterals, at, n) + cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseRepeat
 				}
 			}
 			for n := 1; n <= near; n++ {
 				q := q0 + n
-				if v := 2 + cost[level(q)][q]; v < best {
+				if v := r.o.price(2, cycNear, cutNear, at, n) + cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseNear
 				}
 			}
 			if far > near {
 				for n := near + 1; n <= far; n++ {
 					q := q0 + n
-					if v := farCost + cost[level(q)][q]; v < best {
+					if v := r.o.price(farCost, cycFar, cutFar, at, n) + cost[level(q)][q]; v < best {
 						best, pick = v, n<<3|chooseFar
 					}
 				}
@@ -223,7 +307,7 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 				for _, source := range r.copyIndex[key] {
 					length := r.copyLength(source, at, p)
 					for n := length; n >= 1; n-- {
-						if v := 4 + p.cost[r.after(at, n, t)][q0+n]; v < best {
+						if v := r.o.price(4, cycCopy, cutCopy, at, n) + p.cost[r.after(at, n, t)][q0+n]; v < best {
 							best = v
 							token = Token{Kind: Copy, Length: n, Value: source}
 						}
@@ -236,11 +320,15 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 			if ok {
 				for _, from := range r.callIndex[key] {
 					reach := r.replay(from, at, t, p)
-					for k := 0; k < len(reach); k += 4 {
+					for k := 0; k < len(reach); k += 5 {
 						if closed && reach[k] == p.from+p.size {
 							continue
 						}
-						if v := 4 + p.cost[reach[k+2]][reach[k]-p.from]; v < best {
+						call := 4
+						if r.o.weight > 0 {
+							call = 4*r.o.weight + cycCall + reach[k+4]
+						}
+						if v := call + p.cost[reach[k+2]][reach[k]-p.from]; v < best {
 							best = v
 							token = Token{Kind: Call, Length: reach[k] - at,
 								Value: r.placed[from], Span: reach[k+1]}
@@ -274,8 +362,8 @@ func (r *parser) tail(t Token) {
 }
 
 // replay returns the places a call to the tokens from first on may end, as
-// quadruples: the unit, the span in bytes, the count of tokens begun and
-// how deep the calls of the span go. A replay stops at a call D deep, at
+// five figures: the unit, the span in bytes, the count of tokens begun, how
+// deep the calls of the span go, and the cycles of the tokens it replays. A replay stops at a call D deep, at
 // the end of the section, at a token that does not write the input there,
 // or at the cap; a call of the span is replayed whole or not at all.
 func (r *parser) replay(first, at, begun int, p *plan) []int {
@@ -283,7 +371,7 @@ func (r *parser) replay(first, at, begun int, p *plan) []int {
 	if r.stream.Size()+4-r.placed[first] > BackMost {
 		return nil
 	}
-	here, span, deep, count := at, 0, 0, begun+1 // the call
+	here, span, deep, count, cycles := at, 0, 0, begun+1, 0 // the call
 	var sequence []int
 	for which := first; which < len(r.tokens); which++ {
 		token := r.tokens[which]
@@ -297,7 +385,7 @@ func (r *parser) replay(first, at, begun int, p *plan) []int {
 			}
 			sequence = r.leaves(r.firsts[which], token.Span, sequence)
 		}
-		h, c, fits := here, count, true
+		h, c, y, fits := here, count, cycles, true
 		for _, k := range sequence {
 			leaf := r.tokens[k]
 			if r.o.capped() && c >= r.o.cap {
@@ -306,22 +394,24 @@ func (r *parser) replay(first, at, begun int, p *plan) []int {
 			}
 			if leaf.Kind == Call {
 				c++
+				y += cycCall
 				continue
 			}
 			if !r.writes(leaf, h, p) {
 				fits = false
 				break
 			}
+			y += r.o.replayed(leaf, h)
 			c = r.after(h, leaf.Length, c)
 			h += leaf.Length
 		}
 		if !fits {
 			break
 		}
-		here, count = h, c
+		here, count, cycles = h, c, y
 		span += r.sizes[which]
 		deep = max(deep, r.depths[which])
-		out = append(out, here, span, count, deep)
+		out = append(out, here, span, count, deep, cycles)
 	}
 	return out
 }
