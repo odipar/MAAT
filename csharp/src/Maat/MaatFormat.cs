@@ -25,6 +25,10 @@ public static class MaatFormat
     /// call.</summary>
     public const int FlatVersion = 1;
 
+    /// <summary>Version 3 in the jump form of doc/SPEC.md 3.9, with a
+    /// repeat and a literal match: read, not written.</summary>
+    public const int JumpVersion = 4;
+
     /// <summary>The bytes before the stream.</summary>
     public const int HeaderSize = 20;
 
@@ -128,7 +132,7 @@ public static class MaatFormat
 
     /// <summary>A file, its header checked.</summary>
     /// <exception cref="InvalidDataException">with the reason where the
-    /// bytes are not a MAAT file of version 1 or 2</exception>
+    /// bytes are not a MAAT file of version 1, 2, 3 or 4</exception>
     public static File Read(byte[] b)
     {
         if (b.Length < HeaderSize)
@@ -141,10 +145,11 @@ public static class MaatFormat
             throw new InvalidDataException("not a MAAT file");
         }
         int version = (int)(signature >> 8 & 0xFF);
-        if (version != FlatVersion && version != NestVersion && version != Version)
+        if (version != FlatVersion && version != NestVersion && version != Version
+                && version != JumpVersion)
         {
             throw new InvalidDataException($"MAAT format version {version},"
-                    + $" not {FlatVersion}, {NestVersion} or {Version}");
+                    + $" not {FlatVersion}, {NestVersion}, {Version} or {JumpVersion}");
         }
         int unit = (int)(signature & 0xFF);
         if (CheckUnit(unit) is string problem)

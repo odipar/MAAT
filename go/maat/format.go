@@ -14,7 +14,7 @@ const (
 	Version      = 3          // the third byte of the signature of a file whose spans contain calls
 	NestVersion  = 2          // a file whose spans contain calls, a frame a call
 	FlatVersion  = 1          // the version of a file whose spans do not contain a call
-	ProtoVersion = 4          // the jump form of doc/SPEC.md 3.9, with a repeat and a literal match
+	JumpVersion  = 4          // the jump form of doc/SPEC.md 3.9, with a repeat and a literal match
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
 	MatchMost    = 127        // the longest match, copy or call of one token, in units
@@ -187,9 +187,9 @@ func Read(b []byte) (File, error) {
 	version := int(signature >> 8 & 0xFF)
 	unit := int(signature & 0xFF)
 	if version != FlatVersion && version != NestVersion && version != Version &&
-		version != ProtoVersion {
+		version != JumpVersion {
 		return File{}, fmt.Errorf("MAAT format version %d, not %d, %d, %d or %d", version,
-			FlatVersion, NestVersion, Version, ProtoVersion)
+			FlatVersion, NestVersion, Version, JumpVersion)
 	}
 	if problem := CheckUnit(unit); problem != "" {
 		return File{}, fmt.Errorf("%s", problem)

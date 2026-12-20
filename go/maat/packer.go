@@ -57,6 +57,46 @@ func DefaultOptions(unit int) Options {
 		Depth: Depth}
 }
 
+// The weight and the passes of JumpOptions: the sum of the changes of
+// bytes and cycles a tune is the least from a weight of 128 to 256, and
+// four passes write the bytes of nine (proto/README.md).
+const (
+	JumpWeight = 128
+	JumpPasses = 4
+)
+
+// JumpOptions is the options of version 4 for 68k/MAAT_fast.S at unit
+// size unit, through a ring of ring bytes, refilled refill units at a
+// time: a reach of the ring, the parse weighed at JumpWeight cycles a byte
+// in JumpPasses passes, D = 6, without a cap or a loop. The ring is a
+// multiple of the unit size, at most 256 bytes, and the refill is 1 to the
+// budget of a call of the decoder, 32 units at k = 1 and 16 at k = 2 or 4.
+func JumpOptions(unit, ring, refill int) (Options, error) {
+	if problem := CheckUnit(unit); problem != "" {
+		return Options{}, fmt.Errorf("%s", problem)
+	}
+	if ring < unit || ring > 256 || ring%unit != 0 {
+		return Options{}, fmt.Errorf("a ring of %d bytes is not a multiple of %d up to 256",
+			ring, unit)
+	}
+	if budget := JumpBudgetMost(unit); refill < 1 || refill > budget {
+		return Options{}, fmt.Errorf("a refill of %d units is not 1..%d", refill, budget)
+	}
+	o := DefaultOptions(unit)
+	o.Reach, o.Version, o.Passes = ring/unit, JumpVersion, JumpPasses
+	o.Weight, o.Refill, o.Ring = JumpWeight, refill, ring/unit
+	return o, nil
+}
+
+// JumpBudgetMost is the most units a call of 68k/MAAT_fast.S writes at
+// unit size unit: the moves of its ladders, MAAT_RUNG.
+func JumpBudgetMost(unit int) int {
+	if unit == 1 {
+		return 32
+	}
+	return 16
+}
+
 // Result is a packed file and its figures, as MaatPacker.Result: Depth is
 // D of the file.
 type Result struct {
@@ -90,7 +130,7 @@ func Pack(data []byte, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, NearMost)
 	}
 	runMost := RunMostAt(unit)
-	if o.Version == ProtoVersion {
+	if o.Version == JumpVersion {
 		runMost = max(runMost, JumpRunMost)
 	}
 	if o.Longest < 0 || o.Longest > MatchMost || o.LongestRun < 0 || o.LongestRun > runMost {
@@ -100,7 +140,7 @@ func Pack(data []byte, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("a weight of %d for refills of %d units through %d",
 			o.Weight, o.Refill, o.Ring)
 	}
-	if o.Version != 0 && o.Version != ProtoVersion {
+	if o.Version != 0 && o.Version != JumpVersion {
 		return Result{}, fmt.Errorf("a version of %d", o.Version)
 	}
 	if o.Passes < 0 {
@@ -192,11 +232,11 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	}
 	if longestRun == 0 {
 		longestRun = RunMostAt(unit)
-		if o.Version == ProtoVersion {
+		if o.Version == JumpVersion {
 			longestRun = JumpRunMost
 		}
 	}
-	if o.Version == ProtoVersion {
+	if o.Version == JumpVersion {
 		near, longest = min(near, JumpNearMost(unit)), min(longest, JumpMost)
 		longestRun = min(longestRun, jumpAt(unit).runMost())
 	}
@@ -206,7 +246,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	}
 	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
 		o.Depth, tries, near, longest, longestRun, o.Weight, o.Refill, o.Ring, from, loop,
-		o.Version == ProtoVersion, jumpCodes{}, tokenCycles{}})
+		o.Version == JumpVersion, jumpCodes{}, tokenCycles{}})
 	r.edges, r.record = edges, record
 	if record {
 		r.found = map[int][]edge{}
@@ -261,14 +301,14 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	// frames open at once.
 	version, depth := FlatVersion, 1
 	if r.deepest > 1 {
-		frames, furthest := folds(stream, unit, o.Version == ProtoVersion)
+		frames, furthest := folds(stream, unit, o.Version == JumpVersion)
 		if furthest > BackMost {
 			return Result{}, 0, r.found, errTooDeep
 		}
 		version, depth = Version, max(1, frames)
 	}
-	if o.Version == ProtoVersion {
-		version = ProtoVersion
+	if o.Version == JumpVersion {
+		version = JumpVersion
 	}
 	f := File{unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap, depth, version, stream}
 	padded := make([]byte, n*unit)

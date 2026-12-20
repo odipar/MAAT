@@ -4,7 +4,7 @@ go 1.26
 
 require (
 	github.com/odipar/dtx/go v0.17.0
-	github.com/odipar/maat/go v0.3.0
+	github.com/odipar/maat/go v0.4.0
 	github.com/odipar/ymxr/go v0.0.0
 )
 

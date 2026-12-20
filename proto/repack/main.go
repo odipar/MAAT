@@ -31,12 +31,6 @@ import (
 	"github.com/odipar/ymxr/go/ymxr"
 )
 
-// v4Weight is the weight of the parse at -v4 where -w is not set: of the
-// weights proto/README.md compares, the one with the least sum of the
-// changes of stream bytes and cycles an output byte, as the mean of the
-// tunes.
-const v4Weight = 128
-
 func main() {
 	rows := flag.Int("p", 0, "the period in rows, 0 for the writer's")
 	ringBytes := flag.Int("n", 0, "the ring in bytes, 0 for the writer's")
@@ -53,7 +47,7 @@ func main() {
 	if *weight < 0 {
 		*weight = 0
 		if *v4 {
-			*weight = v4Weight
+			*weight = maat.JumpWeight
 		}
 	}
 	out := flag.Arg(0)
@@ -113,7 +107,7 @@ func main() {
 				o.Weight, o.Refill, o.Ring = *weight, budget, ring/unit
 			}
 			if *v4 {
-				o.Version = maat.ProtoVersion
+				o.Version = maat.JumpVersion
 			}
 			o.Passes = *passes
 			r, err := maat.Pack(t.Column(c), o)

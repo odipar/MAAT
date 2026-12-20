@@ -274,11 +274,12 @@ func TestTheProgramFindsTheFewestBytes(t *testing.T) {
 	}
 }
 
-// TestTheWeightReadsBack packs every input for the cycles of proto/ at
-// several weights, with and without the limits of the jump form and a ring
-// that is not a multiple of the refill, and at version 4, which is the
-// jump form with or without the limits; Pack reads every file back. A
-// weight of 0 writes the stream of the options without these fields.
+// TestTheWeightReadsBack packs every input for the cycles of
+// 68k/MAAT_fast.S at several weights, with and without the limits of the
+// jump form and a ring that is not a multiple of the refill, and at version
+// 4, which is the jump form with or without the limits; Pack reads every
+// file back. A weight of 0 writes the stream of the options without these
+// fields.
 //
 // Across the inputs, version 4 writes a repeat and a literal match.
 func TestTheWeightReadsBack(t *testing.T) {
@@ -301,7 +302,7 @@ func TestTheWeightReadsBack(t *testing.T) {
 				for _, c := range []struct {
 					version int
 					limits  bool
-				}{{0, false}, {0, true}, {ProtoVersion, true}, {ProtoVersion, false}} {
+				}{{0, false}, {0, true}, {JumpVersion, true}, {JumpVersion, false}} {
 					version := c.version
 					o.Weight, o.Near, o.Longest, o.LongestRun, o.Version = weight, 0, 0, 0, version
 					if c.limits {
@@ -311,13 +312,13 @@ func TestTheWeightReadsBack(t *testing.T) {
 					if err != nil {
 						t.Fatalf("w=%d v=%d r=%d: %v", weight, version, loop, err)
 					}
-					if (c.limits || version == ProtoVersion) &&
+					if (c.limits || version == JumpVersion) &&
 						!jumpForm(r.File[HeaderSize:], version) {
 						t.Fatalf("w=%d v=%d r=%d: a token outside the jump form",
 							weight, version, loop)
 					}
-					if version == ProtoVersion {
-						if r.File[2] != ProtoVersion {
+					if version == JumpVersion {
+						if r.File[2] != JumpVersion {
 							t.Fatalf("w=%d r=%d: version %d", weight, loop, r.File[2])
 						}
 						repeats += count(r.File[HeaderSize:], true)
@@ -356,13 +357,13 @@ func count(stream []byte, repeats bool) int {
 }
 
 // jumpForm reports whether every token of a stream at k = 2 is inside the
-// jump form of proto/. At version 3: a match or copy of at most 63 units,
-// a literal run of at most 127 units, and a one-byte offset of at most 127
-// units. At version 4, the stream is the jump form: every control byte and
-// one-byte offset is even, but for the $01 of a literal run and the $01 of
-// a repeat.
+// jump form of 68k/MAAT_fast.S. At version 3: a match or copy of at most 63
+// units, a literal run of at most 127 units, and a one-byte offset of at
+// most 127 units. At version 4, the stream is the jump form: every control
+// byte and one-byte offset is even, but for the $01 of a literal run and
+// the $01 of a repeat.
 func jumpForm(stream []byte, version int) bool {
-	if version == ProtoVersion {
+	if version == JumpVersion {
 		for p := 0; p < len(stream); {
 			c, b := int(stream[p]), int(stream[p+1])
 			switch {
@@ -415,7 +416,7 @@ func TestPassesKeepTheCheapest(t *testing.T) {
 	for _, input := range inputs() {
 		n := (len(input) + 1) / 2
 		for _, loop := range []int{-1, 0, n / 2} {
-			for _, version := range []int{0, ProtoVersion} {
+			for _, version := range []int{0, JumpVersion} {
 				for _, weight := range []int{0, 32} {
 					o := DefaultOptions(2)
 					o.Reach, o.Loop, o.Version = 128, loop, version
@@ -459,7 +460,7 @@ func TestVersion4AtEveryUnit(t *testing.T) {
 				for _, weight := range []int{0, 32} {
 					for _, passes := range []int{1, 4} {
 						o := DefaultOptions(unit)
-						o.Reach, o.Loop, o.Version, o.Passes = 256/unit, loop, ProtoVersion, passes
+						o.Reach, o.Loop, o.Version, o.Passes = 256/unit, loop, JumpVersion, passes
 						o.Weight, o.Refill, o.Ring = weight, 16, 256/unit
 						r, err := Pack(input, o)
 						if err != nil {
@@ -490,6 +491,55 @@ func TestVersion4AtEveryUnit(t *testing.T) {
 			t.Fatalf("k=%d: %d repeats, %d literal matches and %d literal runs",
 				unit, kinds[0], kinds[1], kinds[2])
 		}
+	}
+}
+
+// TestJumpOptions packs every input with JumpOptions at k = 1, 2 and 4,
+// through rings of 256 and 120 bytes in refills of the most units of a
+// call, and of one unit, and decodes it: version 4, every token inside the
+// jump form. A ring or a refill outside the limits of the decoder is an
+// error.
+func TestJumpOptions(t *testing.T) {
+	for _, unit := range []int{1, 2, 4} {
+		for _, ring := range []int{256, 120} {
+			for _, refill := range []int{JumpBudgetMost(unit), 1} {
+				o, err := JumpOptions(unit, ring, refill)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, input := range inputs()[:4] {
+					r, err := Pack(input, o)
+					if err != nil {
+						t.Fatalf("k=%d ring %d refill %d: %v", unit, ring, refill, err)
+					}
+					f, err := Read(r.File)
+					if err != nil || f.Version != JumpVersion || f.Reach*unit != ring {
+						t.Fatalf("k=%d ring %d: version %d, reach %d (%v)", unit, ring,
+							f.Version, f.Reach, err)
+					}
+					out, err := Decode(f, 1)
+					if err != nil || !bytes.Equal(out[:len(input)], input) {
+						t.Fatalf("k=%d ring %d refill %d: the output differs (%v)",
+							unit, ring, refill, err)
+					}
+					if _, ok := jumpKinds(r.File[HeaderSize:], unit); !ok {
+						t.Fatalf("k=%d ring %d: a token outside the jump form", unit, ring)
+					}
+				}
+			}
+		}
+		for _, bad := range [][2]int{{258, 1}, {unit - 1, 1}, {256, 0},
+			{256, JumpBudgetMost(unit) + 1}} {
+			if _, err := JumpOptions(unit, bad[0], bad[1]); err == nil {
+				t.Fatalf("k=%d: a ring of %d and a refill of %d", unit, bad[0], bad[1])
+			}
+		}
+	}
+	if _, err := JumpOptions(3, 120, 1); err == nil {
+		t.Fatal("a unit size of 3")
+	}
+	if _, err := JumpOptions(4, 122, 1); err == nil {
+		t.Fatal("a ring of 122 bytes at k = 4")
 	}
 }
 

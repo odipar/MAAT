@@ -5,16 +5,22 @@ namespace Maat;
 /// decoders make. A refill reads a token only where its budget is left and
 /// the token in hand has ended. A call opens with its span and the
 /// position behind it, and closes where the stream reaches the end of its
-/// span; at most D calls are open at once. Every rule of doc/SPEC.md a
-/// stream can break is checked, and a broken rule is an
-/// InvalidDataException.
+/// span; at most D calls are open at once. At version 4 the tokens are
+/// in the jump form of doc/SPEC.md 3.9. Every rule of doc/SPEC.md a stream
+/// can break is checked, and a broken rule is an InvalidDataException.
 /// </summary>
 public sealed class MaatDecoder
 {
     /// <summary>The registers of the decoder but the write pointer, and the
-    /// frames, outermost first: a rewind saves these.</summary>
-    public record struct Saved(int At, int Left, bool FromRing, int Source, int Offset,
-            int[] SpanEnds, int[] Backs, bool Ended);
+    /// frames, outermost first: a rewind saves these. At version 4 Pending is
+    /// the units of the match of a literal match, and PendingAt its offset in
+    /// bytes.</summary>
+    public record struct Saved(int At, int Left, int Pending, int PendingAt, bool FromRing,
+            int Source, int Offset, int[] SpanEnds, int[] Backs, bool Ended);
+
+    /// <summary>The repeats of one control byte at version 4 and k = 1:
+    /// 2j - 1 for j units.</summary>
+    public const int JumpRepeats = 48;
 
     /// <summary>The registers of the decoder but the write pointer and the
     /// frames.</summary>
@@ -22,6 +28,8 @@ public sealed class MaatDecoder
     {
         internal int At;        // the stream position
         internal int Left;      // units left of the token in hand
+        internal int Pending;   // version 4: the units of the match of a literal match
+        internal int PendingAt; // and its offset in bytes
         internal bool FromRing; // the source is the ring, at Offset
         internal int Source;    // or the stream, from this byte on
         internal int Offset;    // bytes back from the write pointer
@@ -35,6 +43,8 @@ public sealed class MaatDecoder
     private readonly int[] backs;       // where the stream goes on behind each
     private int open;                   // the frames, the innermost last
     private readonly bool fold;         // version 3: a span's last call shares a frame
+    private readonly bool jump;         // version 4: the jump form
+    private readonly int repeats;       // version 4: the repeats of one control byte
     private int write;
     private int written;
     private Registers s;
@@ -50,14 +60,17 @@ public sealed class MaatDecoder
     /// <summary>A decoder of a stream of format version version at unit
     /// size unit through a ring of ringSize bytes, with at most depth calls
     /// open. At version 3 a call that is the last token of a span goes on in
-    /// the frame of the call around it.</summary>
+    /// the frame of the call around it. Version 4 is version 3 in the jump
+    /// form of doc/SPEC.md 3.9.</summary>
     public MaatDecoder(byte[] stream, int unit, int ringSize, int depth, int version)
     {
-        if (version < MaatFormat.FlatVersion || version > MaatFormat.Version)
+        if (version < MaatFormat.FlatVersion || version > MaatFormat.JumpVersion)
         {
             throw new ArgumentException($"a version of {version}");
         }
-        fold = version == MaatFormat.Version;
+        fold = version >= MaatFormat.Version;
+        jump = version == MaatFormat.JumpVersion;
+        repeats = jump && unit == 1 ? JumpRepeats : 0;
         if (ringSize < unit || ringSize % unit != 0)
         {
             throw new ArgumentException($"a ring of {ringSize} bytes at k = {unit}");
@@ -83,8 +96,8 @@ public sealed class MaatDecoder
     public bool Ended => s.Ended;
 
     /// <summary>The registers a rewind saves.</summary>
-    public Saved Save() => new(s.At, s.Left, s.FromRing, s.Source, s.Offset,
-            spanEnds[..open], backs[..open], s.Ended);
+    public Saved Save() => new(s.At, s.Left, s.Pending, s.PendingAt, s.FromRing, s.Source,
+            s.Offset, spanEnds[..open], backs[..open], s.Ended);
 
     /// <summary>Restores the registers a rewind saves; the write pointer is
     /// left as it is.</summary>
@@ -94,6 +107,8 @@ public sealed class MaatDecoder
         {
             At = saved.At,
             Left = saved.Left,
+            Pending = saved.Pending,
+            PendingAt = saved.PendingAt,
             FromRing = saved.FromRing,
             Source = saved.Source,
             Offset = saved.Offset,
@@ -174,6 +189,13 @@ public sealed class MaatDecoder
 
     private bool Token()
     {
+        if (s.Pending > 0)
+        {
+            s.Left = s.Pending;
+            s.Pending = 0;
+            RingAt(s.PendingAt);
+            return true;
+        }
         while (true)
         {
             while (open > 0 && s.At == spanEnds[open - 1])
@@ -250,7 +272,11 @@ public sealed class MaatDecoder
                 Deepest = Math.Max(Deepest, open);
                 continue;
             }
-            if (control < 0x80)
+            if (jump)
+            {
+                JumpForm(start, control);
+            }
+            else if (control < 0x80)
             {
                 s.Left = control;
                 Need(s.At, 1);
@@ -262,27 +288,7 @@ public sealed class MaatDecoder
                 }
                 else
                 {
-                    Need(s.At, 2);
-                    int word = U16(s.At);
-                    s.At += 2;
-                    if (word == 0)
-                    {
-                        throw Bad($"a reserved token at {start}");
-                    }
-                    if (word >= 0x8000)
-                    {
-                        RingAt(65536 - word);
-                    }
-                    else
-                    {
-                        s.FromRing = false;
-                        s.Source = s.At - word;
-                        if (s.Source < 0 || (unit > 1 && s.Source % 2 != 0))
-                        {
-                            throw Bad($"a copy from the byte {s.Source}, at {start}");
-                        }
-                        Need(s.Source, s.Left * unit);
-                    }
+                    LongForm(start);
                 }
             }
             else if (unit > 1)
@@ -323,6 +329,119 @@ public sealed class MaatDecoder
             Reads++;
             return true;
         }
+    }
+
+    /// <summary>Reads the word of a match or a copy in the long
+    /// form.</summary>
+    private void LongForm(int start)
+    {
+        Need(s.At, 2);
+        int word = U16(s.At);
+        s.At += 2;
+        if (word == 0)
+        {
+            throw Bad($"a reserved token at {start}");
+        }
+        if (word >= 0x8000)
+        {
+            RingAt(65536 - word);
+            return;
+        }
+        s.FromRing = false;
+        s.Source = s.At - word;
+        if (s.Source < 0 || (unit > 1 && s.Source % 2 != 0))
+        {
+            throw Bad($"a copy from the byte {s.Source}, at {start}");
+        }
+        Need(s.Source, s.Left * unit);
+    }
+
+    /// <summary>Reads a token of version 4 whose control byte is not 0: a
+    /// literal run, $01 and minus its moves, or 2j - 1 for a literal run or
+    /// a repeat where the unit size has codes of one byte; a literal match,
+    /// twice the units of its match, then minus the bytes of the offset,
+    /// then the unit; and a match, copy or repeat, minus its moves, then
+    /// minus the bytes of the offset, 0 and the word of the long form, or 1
+    /// for a repeat. A move is two bytes of code, one a unit.</summary>
+    private void JumpForm(int start, int control)
+    {
+        if (repeats > 0 && control < 0x80 && control % 2 != 0)
+        {
+            int j = (control + 1) / 2;
+            if (j <= repeats)
+            {
+                s.Left = j;
+                RingAt(unit);
+            }
+            else
+            {
+                Literals(j - repeats);
+            }
+            return;
+        }
+        if (control > 1 && control < 0x80 && control % 2 != 0)
+        {
+            throw Bad($"the control byte {control}, at {start}");
+        }
+        Need(s.At, 1);
+        int b = U8(s.At);
+        s.At++;
+        if (control == 1)
+        {
+            if (b == 0 || b % 2 != 0)
+            {
+                throw Bad($"a literal run of {256 - b} moves, at {start}");
+            }
+            Literals((256 - b) / 2);
+        }
+        else if (control < 0x80)
+        {
+            if (b < 2 || (256 - b) % unit != 0)
+            {
+                throw Bad($"the control byte {control} and offset byte {b}, at {start}");
+            }
+            Need(s.At, unit);
+            s.FromRing = false;
+            s.Source = s.At;
+            s.At += unit;
+            s.Left = 1;
+            s.Pending = control / 2;
+            s.PendingAt = 256 - b;
+        }
+        else
+        {
+            if (control % 2 != 0 || control == 0x80)
+            {
+                throw Bad($"the control byte {control}, at {start}");
+            }
+            s.Left = (256 - control) / 2;
+            if (b == 0)
+            {
+                LongForm(start);
+            }
+            else if (b == 1 && repeats == 0)
+            {
+                RingAt(unit);
+            }
+            else if (b == 1 || (256 - b) % unit != 0)
+            {
+                throw Bad($"an offset byte of {b}, at {start}");
+            }
+            else
+            {
+                RingAt(256 - b);
+            }
+        }
+    }
+
+    /// <summary>Reads a literal run of n units.</summary>
+    private void Literals(int n)
+    {
+        s.Left = n;
+        s.FromRing = false;
+        s.Source = s.At;
+        s.At += n * unit;
+        Need(s.Source, n * unit);
     }
 
     private void RingAt(int bytes)

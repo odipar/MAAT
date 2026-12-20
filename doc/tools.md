@@ -30,8 +30,9 @@ a time.
 
     bin/dmaat [-rN] [-silent] < input.maat > output
 
-Unpacks a MAAT file with the reference decoder, which checks every rule of
-SPEC.md 5. `-rN` writes the pass and then N-1 repeats of its loop section.
+Unpacks a MAAT file of version 1 to 4 with the reference decoder, which
+checks every rule of SPEC.md 5. `-rN` writes the pass and then N-1 repeats
+of its loop section.
 
 ## The parse
 
@@ -59,9 +60,13 @@ inputs.
 
 `go/cmd/maat` and `go/cmd/dmaat` read the flags of the Java tools and
 write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
-the API. GoParityTest packs and unpacks its inputs under thirteen sets
-of flags in both trees, the defaults among them, and compares the files
-and the outputs.
+the API. The Go tree alone writes version 4: `maat.JumpOptions` returns
+the options for MAAT_fast.S at a unit size, a ring and a refill.
+GoParityTest packs and unpacks its inputs under thirteen sets of flags in
+both trees, the defaults among them, and compares the files and the
+outputs. It unpacks the files of version 4 that the Go packer writes of
+its inputs under eleven sets of switches, and the streams that break each
+rule of SPEC.md 3.9, in both trees.
 
 ## The C# tree
 
@@ -72,7 +77,8 @@ and the outputs.
 `MaatPacker.Pack`, `MaatDecoder.Decode` and `MaatFormat.Read` in
 `csharp/src/Maat` are the API. CSharpParityTest packs and unpacks the
 inputs of GoParityTest under the sets of flags of GoParityTest and six of
-a D, in both trees, and compares the files and the outputs.
+a D, in both trees, and compares the files and the outputs, and unpacks
+the files and streams of version 4 of GoParityTest in both trees.
 
 ## The Java API
 

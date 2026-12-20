@@ -2,6 +2,8 @@ package org.maat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -108,6 +110,43 @@ final class CSharpParityTest {
                         cs("dmaat", mine, play),
                         input.length + " bytes " + flags + ": the two trees unpack the same");
             }
+        }
+    }
+
+    /** The exit status of {@code tool} on {@code input}. */
+    private static int status(String tool, byte[] input) throws IOException, InterruptedException {
+        Process ran = new ProcessBuilder(List.of("dotnet", built.resolve(tool + ".dll").toString(), "-silent")).start();
+        ran.getOutputStream().write(input);
+        ran.getOutputStream().close();
+        ran.getInputStream().readAllBytes();
+        ran.getErrorStream().readAllBytes();
+        return ran.waitFor();
+    }
+
+    /**
+     * Files of version 4 from the Go packer, which alone writes them: both
+     * trees unpack each to the input and the repeats of its loop section,
+     * and reject each stream that breaks a rule of doc/SPEC.md 3.9.
+     */
+    @Test
+    void everyFileOfVersion4UnpacksTheSameInBothTrees() throws Exception {
+        for (JumpFiles.Jump jump : JumpFiles.files()) {
+            List<String> play = List.of("-r" + jump.passes());
+            byte[] mine = java(() -> Dmaat.main(argv(play)), jump.file());
+            assertArrayEquals(jump.output(), mine, jump.name() + ": this tree unpacks the input");
+            assertArrayEquals(mine, cs("dmaat", jump.file(), play),
+                    jump.name() + ": the two trees unpack the same");
+        }
+        for (byte[] file : JumpFiles.wellFormed()) {
+            assertEquals(file[3] + 128, MaatDecoder.decode(MaatFormat.read(file), 1).length);
+            assertEquals(0, status("dmaat", file), "the C# tree reads a well-formed stream");
+        }
+        for (byte[] file : JumpFiles.broken()) {
+            String token = String.format("$%02X $%02X at k = %d", file[20 + (file[3] == 1 ? 136 : 130)],
+                    file[21 + (file[3] == 1 ? 136 : 130)], file[3]);
+            assertThrows(IllegalStateException.class,
+                    () -> MaatDecoder.decode(MaatFormat.read(file), 1), token);
+            assertNotEquals(0, status("dmaat", file), "the C# tree rejects " + token);
         }
     }
 }

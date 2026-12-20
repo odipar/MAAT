@@ -35,6 +35,9 @@ patterns. A call that is the last token of a span goes on in the frame
 of the call around it. The header records D, the most frames open at
 once, and a decoder keeps a stack of D frames. A file whose spans do not
 contain a call is version 1 of the format, and any other file version 3.
+Version 4 is version 3 in the jump form, whose control byte is the jump
+into the ladder of moves of a 68000 decoder; the Go module writes it, and
+every tree reads it ([doc/SPEC.md](doc/SPEC.md) 3.9).
 
 ## Quick start
 
@@ -51,6 +54,8 @@ at three tokens, and calls go 6 deep by default (`-d1` for version 1).
 [MAAT.S](68k/MAAT.S) decodes into one buffer, [MAAT_wrap.S](68k/MAAT_wrap.S)
 through a ring in counted calls, as DTX does, and
 [MAAT_ring.S](68k/MAAT_ring.S) through a ring in calls of any size.
+[MAAT_fast.S](68k/MAAT_fast.S) decodes version 4 through a ring of at most
+256 bytes on a boundary of 256, in counted calls.
 [doc/decoders.md](doc/decoders.md) defines the state and the sizes.
 
 ## The repository
@@ -60,7 +65,7 @@ through a ring in counted calls, as DTX does, and
 | `src/main/java/org/maat` | the packer `maat`, the unpacker `dmaat` and the reference decoder |
 | `go` | the Go module `github.com/odipar/maat/go`: the same packer, decoder and commands, which write the same bytes |
 | `csharp` | the C# tree: the same packer, decoder and commands, which write the same bytes |
-| `68k` | the three decoders |
+| `68k` | the four decoders |
 | `68k/test/emu` | the Unicorn rigs that decode every packed file on a 68000 |
 | `doc` | the format, the decoders, the tools, the requirements and the glossary |
 | `bin` | the tools and `bin/suite` |

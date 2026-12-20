@@ -8,13 +8,13 @@ import (
 // Saved is the registers of the decoder but the write pointer, and the
 // frames, outermost first: a rewind saves these.
 type Saved struct {
-	at, left       int
-	held, heldAt   int // version 4: the units of the match of a literal match, and its offset in bytes
-	fromRing       bool
-	source, offset int
-	spanEnds       []int // where the span of each frame ends
-	backs          []int // where the stream goes on behind each
-	ended          bool
+	at, left           int
+	pending, pendingAt int // version 4: the units of the match of a literal match, and its offset in bytes
+	fromRing           bool
+	source, offset     int
+	spanEnds           []int // where the span of each frame ends
+	backs              []int // where the stream goes on behind each
+	ended              bool
 }
 
 // Decoder is the reference decoder, a refill at a time, in the steps the
@@ -31,7 +31,7 @@ type Decoder struct {
 	written int
 	depth   int
 	fold    bool // version 3: the last call of a span shares the frame around it
-	proto   bool // version 4: the jump form
+	jump    bool // version 4: the jump form
 	codes   jumpCodes
 	deepest int // the most frames open at once so far
 	Saved
@@ -81,11 +81,11 @@ func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decod
 	if depth < 1 || depth > DepthMost {
 		panic(fmt.Sprintf("a D of %d", depth))
 	}
-	if version < FlatVersion || version > ProtoVersion {
+	if version < FlatVersion || version > JumpVersion {
 		panic(fmt.Sprintf("a version of %d", version))
 	}
 	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth,
-		fold: version >= Version, proto: version == ProtoVersion, codes: jumpAt(unit)}
+		fold: version >= Version, jump: version == JumpVersion, codes: jumpAt(unit)}
 }
 
 // Deepest is the most frames open at once since the first refill.
@@ -174,9 +174,9 @@ func (d *Decoder) PeekTail() (tail int, err error) {
 }
 
 func (d *Decoder) token() bool {
-	if d.held > 0 {
-		d.left, d.held = d.held, 0
-		d.ringAt(d.heldAt)
+	if d.pending > 0 {
+		d.left, d.pending = d.pending, 0
+		d.ringAt(d.pendingAt)
 		return true
 	}
 	for {
@@ -245,7 +245,7 @@ func (d *Decoder) token() bool {
 			d.deepest = max(d.deepest, len(d.spanEnds))
 			continue
 		}
-		if d.proto {
+		if d.jump {
 			d.jumpForm(start, control)
 		} else if control < 0x80 {
 			d.left = control
@@ -348,7 +348,7 @@ func (d *Decoder) jumpForm(start, control int) {
 		d.source = d.at
 		d.at += d.unit
 		d.left = 1
-		d.held, d.heldAt = control/2, 256-b
+		d.pending, d.pendingAt = control/2, 256-b
 	default:
 		if control%2 != 0 || control == 0x80 {
 			panic(bad("the control byte %d, at %d", control, start))

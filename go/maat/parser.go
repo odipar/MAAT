@@ -74,10 +74,10 @@ type parseOptions struct {
 	// units (-1 and 0 without a rewind).
 	near, longest, longestRun        int
 	weight, refill, ring, from, loop int
-	// proto writes version 4: the jump form, with the repeat and the
+	// jump writes version 4: the jump form, with the repeat and the
 	// literal match, in the codes of the unit size. c is the cycles of the
 	// tokens.
-	proto bool
+	jump  bool
 	codes jumpCodes
 	c     tokenCycles
 }
@@ -179,7 +179,7 @@ func gcd(a, b int) int {
 // version 4 each unit moves in repeatSave cycles fewer than a unit of a
 // match.
 func (o parseOptions) repeat(n int) (int, int) {
-	if !o.proto {
+	if !o.jump {
 		return o.c.literals, o.c.cutLiterals
 	}
 	return o.c.repeat - o.c.repeatSave*n, o.c.cutRepeat
@@ -188,7 +188,7 @@ func (o parseOptions) repeat(n int) (int, int) {
 // head is the bytes of a literal run of n units before its literals.
 func (o parseOptions) head(n int) int {
 	switch {
-	case !o.proto:
+	case !o.jump:
 		return RunHead(o.unit)
 	case o.codes.odd(n, false) > 0:
 		return 1
@@ -268,12 +268,12 @@ type parser struct {
 
 func newParser(input []uint32, o parseOptions) *parser {
 	o.c = cyclesAt(o.unit)
-	if o.proto {
+	if o.jump {
 		o.codes = jumpAt(o.unit)
 	}
 	stream := NewStream(input, o.unit)
 	stream.near = o.near
-	stream.jump = o.proto
+	stream.jump = o.jump
 	stream.codes = o.codes
 	return &parser{input: input, o: o, stream: stream,
 		callIndex: map[uint64][]int{}, copyIndex: map[uint64][]int{}, deepest: 1}
@@ -318,13 +318,13 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		switch {
 		case r.o.codes.repeats > 0:
 			repeat = min(m.run[q0], r.o.longest, r.o.codes.repeats)
-		case r.o.proto:
+		case r.o.jump:
 			repeat, repeatBytes = min(m.run[q0], r.o.longest), 2
 		case unit == 1:
 			repeat = min(m.run[q0], RunMost)
 		}
 		literalMatch, literalOffset := 0, 0
-		if r.o.proto && q0+1 < size && m.nearOffset[q0+1] <= r.o.near {
+		if r.o.jump && q0+1 < size && m.nearOffset[q0+1] <= r.o.near {
 			literalMatch = min(m.nearLength[q0+1], r.o.longest)
 			literalOffset = m.nearOffset[q0+1]
 		}

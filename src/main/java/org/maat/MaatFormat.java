@@ -36,6 +36,12 @@ public final class MaatFormat {
     /** The version of a file whose spans do not contain a call. */
     public static final int FLAT_VERSION = 1;
 
+    /**
+     * Version 3 in the jump form of doc/SPEC.md 3.9, with a repeat and a
+     * literal match: read, not written.
+     */
+    public static final int JUMP_VERSION = 4;
+
     public static final int OFFSET_SIGNATURE = 0;
     public static final int OFFSET_SIZE = 4;
     public static final int OFFSET_REWIND = 8;
@@ -155,7 +161,7 @@ public final class MaatFormat {
      * Reads a file, checking the header.
      *
      * @throws IllegalArgumentException with a printable reason where the
-     *     bytes are not a MAAT file of version 1, 2 or 3
+     *     bytes are not a MAAT file of version 1, 2, 3 or 4
      */
     public static File read(byte[] bytes) {
         if (bytes.length < HEADER_SIZE) {
@@ -166,9 +172,10 @@ public final class MaatFormat {
             throw new IllegalArgumentException("not a MAAT file");
         }
         int version = (signature >> 8) & 0xFF;
-        if (version != FLAT_VERSION && version != NEST_VERSION && version != VERSION) {
-            throw new IllegalArgumentException("MAAT format version " + version
-                    + ", not " + FLAT_VERSION + ", " + NEST_VERSION + " or " + VERSION);
+        if (version != FLAT_VERSION && version != NEST_VERSION && version != VERSION
+                && version != JUMP_VERSION) {
+            throw new IllegalArgumentException("MAAT format version " + version + ", not "
+                    + FLAT_VERSION + ", " + NEST_VERSION + ", " + VERSION + " or " + JUMP_VERSION);
         }
         int unit = signature & 0xFF;
         String problem = checkUnit(unit);
