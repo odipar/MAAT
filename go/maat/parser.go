@@ -12,7 +12,12 @@ const (
 	chooseNear         = 3
 	chooseFar          = 4
 	chooseLiteralMatch = 5
+	chooseCall         = 6
 )
+
+// edge is a call one pass of a parse finds at a unit, for the plan of the
+// next pass: the unit after the call, and its price.
+type edge struct{ end, price int }
 
 // matches is the longest match at every unit of a section, as Matches
 // computes it in the Java tree: one pass an offset, from the last unit to
@@ -206,6 +211,9 @@ type plan struct {
 	from, size   int
 	cost, choice [][]int
 	m            *matches
+	// the cost and choice at the level of 0 without the edges of the pass
+	// before
+	tokenCost, tokenChoice []int
 }
 
 func (p *plan) value(begun int) int { return p.cost[begun][0] }
@@ -229,6 +237,11 @@ type parser struct {
 	copies    int
 	calls     int
 	deepest   int
+	// edges is the calls of the pass before at each unit, found the calls
+	// of this pass where record is set, and total the price of its tokens.
+	edges, found map[int][]edge
+	record       bool
+	total        int
 }
 
 func newParser(input []uint32, o parseOptions) *parser {
@@ -266,6 +279,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		p.cost[t][size] = terminal[t]
 	}
 	cost, choice := p.cost, p.choice
+	p.tokenCost, p.tokenChoice = make([]int, size), make([]int, size)
 	head := RunHead(unit)
 	runMost := r.o.longestRun
 	for q0 := size - 1; q0 >= 0; q0-- {
@@ -340,6 +354,16 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 					}
 				}
 			}
+			if t == 0 {
+				p.tokenCost[q0], p.tokenChoice[q0] = best, pick
+				for _, e := range r.edges[at] {
+					if e.end <= to {
+						if v := e.price + cost[0][e.end-from]; v < best {
+							best, pick = v, chooseCall
+						}
+					}
+				}
+			}
 			cost[t][q0] = best
 			choice[t][q0] = pick
 		}
@@ -361,6 +385,11 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 		at := p.from + q0
 		best := p.cost[t][q0]
 		pick := p.choice[t][q0]
+		if pick&7 == chooseCall {
+			// a call of the pass before; the calls below find it where the
+			// stream of this pass has it
+			best, pick = p.tokenCost[q0], p.tokenChoice[q0]
+		}
 		var token Token
 		switch pick & 7 {
 		case chooseLiterals:
@@ -415,18 +444,46 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 				}
 			}
 		}
+		if r.record {
+			r.findCalls(p, at, token.Length, closed)
+		}
 		r.emit(token, at, first, deep)
 		if token.Kind == Call {
 			t = tokenEnd
 		} else {
 			t = r.after(at, token.Length, t)
 		}
+		r.total += best - p.cost[t][q0+token.Length]
 		q0 += token.Length
 		if p.cost[t][q0] >= inf {
 			return 0, fmt.Errorf("the pass left the program's paths at unit %d", at)
 		}
 	}
 	return t, nil
+}
+
+// findCalls keeps each call at the n units from unit at on as an edge for
+// the next pass.
+func (r *parser) findCalls(p *plan, at, n int, closed bool) {
+	for a := at; a < at+n; a++ {
+		key, ok := r.key(a)
+		if !ok {
+			continue
+		}
+		for _, from := range r.callIndex[key] {
+			reach := r.replay(from, a, 0, p)
+			for k := 0; k < len(reach); k += 5 {
+				if closed && reach[k] == p.from+p.size {
+					continue
+				}
+				price := 4
+				if r.o.weight > 0 {
+					price = 4*r.o.weight + cycCall + reach[k+4]
+				}
+				r.found[a] = append(r.found[a], edge{reach[k], price})
+			}
+		}
+	}
 }
 
 func (r *parser) tail(t Token) {

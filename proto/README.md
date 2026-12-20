@@ -16,7 +16,7 @@ in the issue and in the description of pull request
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat`, or at version 4 with the column |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |
-| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring and a weight, inside the jump form or not, at version 3 or 4 |
+| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring, a weight and a count of passes, inside the jump form or not, at version 3 or 4 |
 
 The Go packer in `go/maat` has the parse. `Options.Near`, `Longest` and
 `LongestRun` are the furthest one-byte offset, the longest match or copy
@@ -24,9 +24,11 @@ and the longest literal run, and `Options.Weight`, `Refill` and `Ring`
 weigh the cycles of `MAAT_fast.S` with the bytes: each token, a cut at a
 refill's end, a match whose source is behind the ring's first byte, and
 a cut at the ring's end where the ring is not a multiple of the refill.
-`Options.Version` 4 writes version 4. With the seven at 0 the packer
-writes the streams it writes without them; the Java and C# packers do not
-have them yet.
+`Options.Version` 4 writes version 4. `Options.Passes` parses up to that
+many times: each pass after the first plans with the calls the pass
+before found at each unit, and the packer keeps the pass whose tokens
+cost the least. With the eight at 0 the packer writes the streams it
+writes without them; the Java and C# packers do not have them yet.
 
 ## The ring
 
@@ -95,12 +97,12 @@ its `ym/test` folder; `repack` needs it, and DTX's Go module, through
         i=$((i+1)); /tmp/ym-to-ymxr -dtx5 < "$y" > /tmp/tunes/$i.ymxr
     done
 
-Then today's parse and a weighted one at version 4, a ring of 256 bytes
-and 30 rows, decoded by MAAT_wrap.S and by MAAT_fast.S:
+Then today's parse and a weighted one at version 4 in four passes, a ring
+of 256 bytes and 30 rows, decoded by MAAT_wrap.S and by MAAT_fast.S:
 
     (cd proto/repack && go build -o /tmp/repack .)
     /tmp/repack -p 30 -n 256 /tmp/today /tmp/tunes/*.ymxr
-    /tmp/repack -p 30 -n 256 -fast -v4 -w 48 /tmp/w48 /tmp/tunes/*.ymxr
+    /tmp/repack -p 30 -n 256 -fast -v4 -w 48 -passes 4 /tmp/w48 /tmp/tunes/*.ymxr
     PERFILE=/tmp/today.txt python3 proto/rig.py wrap /tmp/today/*.maat
     PERFILE=/tmp/w48.txt python3 proto/rig.py fast256 /tmp/w48/*.maat
     python3 proto/bottom.py /tmp/today.txt /tmp/w48.txt

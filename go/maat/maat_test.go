@@ -404,3 +404,43 @@ func jumpForm(stream []byte, version int) bool {
 	}
 	return true
 }
+
+// TestPassesKeepTheCheapest packs every input in one pass and in four, at a
+// reach of 128 units as through a ring, at versions 3 and 4 and at weights
+// of 0 and 32. Each reads back, and at a weight of 0 four passes write at
+// most the bytes of one. Across the inputs, four passes write fewer bytes
+// than one at least once.
+func TestPassesKeepTheCheapest(t *testing.T) {
+	fewer := 0
+	for _, input := range inputs() {
+		n := (len(input) + 1) / 2
+		for _, loop := range []int{-1, 0, n / 2} {
+			for _, version := range []int{0, ProtoVersion} {
+				for _, weight := range []int{0, 32} {
+					o := DefaultOptions(2)
+					o.Reach, o.Loop, o.Version = 128, loop, version
+					o.Weight, o.Refill, o.Ring = weight, 15, 128
+					one, err := Pack(input, o)
+					if err != nil {
+						t.Fatalf("v=%d w=%d r=%d: %v", version, weight, loop, err)
+					}
+					o.Passes = 4
+					four, err := Pack(input, o)
+					if err != nil {
+						t.Fatalf("v=%d w=%d r=%d, four passes: %v", version, weight, loop, err)
+					}
+					if weight == 0 && four.Stream > one.Stream {
+						t.Fatalf("v=%d r=%d: four passes wrote %d bytes, one %d",
+							version, loop, four.Stream, one.Stream)
+					}
+					if four.Stream < one.Stream {
+						fewer++
+					}
+				}
+			}
+		}
+	}
+	if fewer == 0 {
+		t.Fatal("four passes never wrote fewer bytes than one")
+	}
+}
