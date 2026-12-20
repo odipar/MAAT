@@ -123,6 +123,40 @@ At k = 1 two branches on the path of a match are long, past ladders of
 at k = 1 against 216 for a literal run of one unit and a match, and 122
 at k = 2 or 4 against 182.
 
+## The weight
+
+The parse prices a token at the weight w times its bytes, plus its
+cycles on `MAAT_fast.S`, and at w = 0 by its bytes alone. A greater w
+writes fewer bytes and costs more cycles. At k = 2, a ring of 256 bytes
+and 30 rows, in four passes, against today's parse decoded by
+MAAT_wrap.S, as the mean of the tunes:
+
+| w | Stream bytes | Against today | Cycles an output byte | Against today | Sum of the two |
+|---|---|---|---|---|---|
+| 0 | 33,112 | -3.4% | 13.15 | -29.8% | -33.2 |
+| 32 | 35,870 | +3.1% | 12.03 | -35.3% | -32.2 |
+| 48 | 34,482 | +0.2% | 12.17 | -34.6% | -34.4 |
+| 64 | 33,912 | -1.6% | 12.25 | -33.9% | -35.5 |
+| 96 | 33,536 | -2.6% | 12.32 | -33.5% | -36.1 |
+| 128 | 33,202 | -3.1% | 12.43 | -33.2% | -36.3 |
+| 192 | 33,068 | -3.3% | 12.49 | -33.0% | -36.3 |
+| 256 | 32,992 | -3.4% | 12.52 | -32.9% | -36.3 |
+
+The sum is the least from w = 128 to 256, the heaviest weight measured:
+above 128 a pack is smaller by about the share of cycles it adds. At w =
+256 it is smaller than at w = 0, at 4.8% fewer cycles. The sum at the
+other rings and k:
+
+| Ring and k | w = 0 | w = 32 | w = 48 | w = 128 |
+|---|---|---|---|---|
+| 256 bytes, k = 1 | -27.3 | -24.5 | -26.6 | -29.7 |
+| 256 bytes, k = 4 | -33.2 | -34.9 | -36.4 | -37.1 |
+| 128 bytes, k = 2 | -37.9 | -37.5 | -39.9 | -41.9 |
+| 120 bytes, k = 2 | -37.4 | -37.5 | -39.8 | -41.7 |
+
+At k = 1 and 4, w = 256 is 0.1 above w = 128. `repack -v4` weighs the
+parse at w = 128 where `-w` is not set.
+
 ## Reproducing the figures
 
 YMXR in a checkout beside this one, at `../YMXR`, converts the dumps of
@@ -130,28 +164,29 @@ its `ym/test` folder; `repack` needs it, and DTX's Go module, through
 `repack/go.mod`. From the root of this checkout:
 
     (cd ../YMXR/go && go build -o /tmp/ym-to-ymxr ./cmd/ym-to-ymxr)
-    mkdir -p /tmp/tunes /tmp/today /tmp/w48
+    mkdir -p /tmp/tunes /tmp/today /tmp/v4
     i=0; for y in ../YMXR/ym/test/*.ym; do
         i=$((i+1)); /tmp/ym-to-ymxr -dtx5 < "$y" > /tmp/tunes/$i.ymxr
     done
 
-Then today's parse and a weighted one at version 4 in four passes, a ring
+Then today's parse and one at version 4 in four passes at w = 128, a ring
 of 256 bytes and 30 rows, decoded by MAAT_wrap.S and by MAAT_fast.S:
 
     (cd proto/repack && go build -o /tmp/repack .)
     /tmp/repack -p 30 -n 256 /tmp/today /tmp/tunes/*.ymxr
-    /tmp/repack -p 30 -n 256 -fast -v4 -w 48 -passes 4 /tmp/w48 /tmp/tunes/*.ymxr
+    /tmp/repack -p 30 -n 256 -v4 -passes 4 /tmp/v4 /tmp/tunes/*.ymxr
     PERFILE=/tmp/today.txt python3 proto/rig.py wrap /tmp/today/*.maat
-    PERFILE=/tmp/w48.txt python3 proto/rig.py fast256 /tmp/w48/*.maat
-    python3 proto/bottom.py /tmp/today.txt /tmp/w48.txt
+    PERFILE=/tmp/v4.txt python3 proto/rig.py fast256 /tmp/v4/*.maat
+    python3 proto/bottom.py /tmp/today.txt /tmp/v4.txt
     python3 proto/constants.py
 
-For a ring of 120 bytes, run `repack` with `-n 120` and `rig.py` with
-`fast120`. At k = 1, run `repack` with `-k 1`, and at k = 4 with `-k 4
--p 32`, a period of a whole number of units; `rig.py` reads k from each
-file, and `constants.py -k 1` measures the cycles at k = 1. At k = 4
-`repack` skips the columns of tune 10, whose loop begins inside a unit.
-The tunes are numbered in the order of their names, as in the issue.
-`rig.py` decodes the first pass and three passes of the loop section;
-`REPEATS` sets another count. Each run of `rig.py` is one process at a
-full core: run a few at a time.
+For another weight, run `repack` with `-w`. For a ring of 120 bytes, run
+`repack` with `-n 120` and `rig.py` with `fast120`. At k = 1, run
+`repack` with `-k 1`, and at k = 4 with `-k 4 -p 32`, a period of a
+whole number of units; `rig.py` reads k from each file, and
+`constants.py -k 1` measures the cycles at k = 1. At k = 4 `repack`
+skips the columns of tune 10, whose loop begins inside a unit. The tunes
+are numbered in the order of their names, as in the issue. `rig.py`
+decodes the first pass and three passes of the loop section; `REPEATS`
+sets another count. Each run of `rig.py` is one process at a full core:
+run a few at a time.

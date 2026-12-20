@@ -10,8 +10,9 @@
 // proto/MAAT_fast.S: one-byte offsets of at most 254 bytes, matches and
 // copies of at most 63 units and literal runs of at most 127. -v4 writes
 // version 4 of proto/README.md: the jump form, inside the limits of -fast,
-// with the repeat and the literal match. -w is the weight
-// of the parse in cycles a byte, 0 for bytes alone. -passes parses up to n
+// with the repeat and the literal match. -w is the weight of the parse in
+// cycles a byte, 0 for bytes alone; where it is not set it is 128 at -v4
+// and 0 otherwise. -passes parses up to n
 // times, each pass after the first planned with the calls of the pass
 // before, and keeps the cheapest. Each column is written to out-dir as
 // tune-cNN.maat, at -v4 with the column beside it as tune-cNN.col, and a
@@ -30,18 +31,30 @@ import (
 	"github.com/odipar/ymxr/go/ymxr"
 )
 
+// v4Weight is the weight of the parse at -v4 where -w is not set: of the
+// weights proto/README.md compares, the one with the least sum of the
+// changes of stream bytes and cycles an output byte, as the mean of the
+// tunes.
+const v4Weight = 128
+
 func main() {
 	rows := flag.Int("p", 0, "the period in rows, 0 for the writer's")
 	ringBytes := flag.Int("n", 0, "the ring in bytes, 0 for the writer's")
 	fast := flag.Bool("fast", false, "keep every token inside the jump form of proto/MAAT_fast.S")
 	v4 := flag.Bool("v4", false, "write version 4: the jump form, with the repeat and the literal match")
 	passes := flag.Int("passes", 0, "parse up to this many times, each pass after the first planned with the calls of the pass before")
-	weight := flag.Int("w", 0, "the weight of the parse in cycles a byte, 0 for bytes alone")
+	weight := flag.Int("w", -1, "the weight of the parse in cycles a byte, 0 for bytes alone; 128 at -v4 and 0 otherwise where it is not set")
 	k := flag.Int("k", 0, "the unit size, 0 for the tune's")
 	flag.Parse()
 	if flag.NArg() < 2 {
 		fmt.Fprintln(os.Stderr, "usage: repack [-p rows] [-n bytes] [-k unit] [-fast] [-v4] [-w weight] [-passes n] out-dir tune.ymxr...")
 		os.Exit(2)
+	}
+	if *weight < 0 {
+		*weight = 0
+		if *v4 {
+			*weight = v4Weight
+		}
 	}
 	out := flag.Arg(0)
 	for _, name := range flag.Args()[1:] {
