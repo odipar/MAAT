@@ -16,8 +16,8 @@
 ;       MAAT_DEPTH  equ     6
 ;               include "MAAT_wrap.S"
 ;
-; MAAT_DEPTH is the most frames open at once, for a file whose spans contain
-; calls, and 1 where it is not set.
+; MAAT_UNIT is 2 where it is not set. MAAT_DEPTH is the most frames open at
+; once, for a file whose spans contain calls, and 1 where it is not set.
 ;
 ; THE END IS THE CALLER'S. For an output of O units the caller makes
 ; T = ceil(O/C) calls. A call past the end code returns with the units of
@@ -89,6 +89,10 @@
 ; A budget of 0 may read one token, and leaves a1 where it is.
 ; -----------------------------------------------------------------------------
 
+        .if ^^defined MAAT_UNIT
+        .else
+MAAT_UNIT       equ     2
+        .endif
         .if ^^defined MAAT_DEPTH
         .else
 MAAT_DEPTH      equ     1

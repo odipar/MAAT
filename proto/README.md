@@ -12,7 +12,7 @@ in the issue and in the description of pull request
 
 | Path | What it is |
 |---|---|
-| `MAAT_fast.S` | The decoder, k = 1, 2 or 4, for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, a multiple of k, at most 256) |
+| `MAAT_fast.S` | The decoder, k = 1, 2 or 4, for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, a multiple of k, at most 256); without `MAAT_UNIT` and `MAAT_ALIGNED` it is k = 2 and a ring of 256 bytes |
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat`, or at version 4 with the column |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |

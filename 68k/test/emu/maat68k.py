@@ -75,7 +75,8 @@ _BUILT = {}
 
 def assemble(name, unit, **symbols):
     """68k/`name` at `unit`, as rmac assembles it: the bytes and the
-    address of every label, from the start of the code."""
+    address of every label, from the start of the code. A `unit` of None
+    leaves MAAT_UNIT unset."""
     key = (name, unit, tuple(sorted(symbols.items())))
     if key in _BUILT:
         return _BUILT[key]
@@ -83,7 +84,7 @@ def assemble(name, unit, **symbols):
         source = Path(work, "t.s")
         listing = Path(work, "t.lst")
         binary = Path(work, "t.bin")
-        lines = ["MAAT_UNIT equ %d" % unit]
+        lines = ["MAAT_UNIT equ %d" % unit] if unit else []
         lines += ["%s equ %d" % item for item in sorted(symbols.items())]
         lines.append('        include "%s"' % name)
         source.write_text("\n".join(lines) + "\n")
@@ -106,13 +107,17 @@ def assemble(name, unit, **symbols):
 def decoder(name, unit, depth):
     """68k/`name` at `unit` built for files of D = `depth`: the default
     MAAT_DEPTH at 1, and MAAT_DEPTH = `depth` above it. The build of
-    MAAT_DEPTH 1 is the build of the default."""
+    MAAT_DEPTH 1 is the build of the default, and the build at k = 2 the
+    build of the default MAAT_UNIT."""
+    symbols = {} if depth == 1 else {"MAAT_DEPTH": depth}
+    built = assemble(name, unit, **symbols)
     if depth == 1:
-        built = assemble(name, unit)
         assert built[0] == assemble(name, unit, MAAT_DEPTH=1)[0], \
             "%s at k=%d: MAAT_DEPTH 1 differs from the default" % (name, unit)
-        return built
-    return assemble(name, unit, MAAT_DEPTH=depth)
+    if unit == 2:
+        assert built[0] == assemble(name, None, **symbols)[0], \
+            "%s at MAAT_DEPTH %d: MAAT_UNIT 2 differs from the default" % (name, depth)
+    return built
 
 
 def pack(data, *flags):

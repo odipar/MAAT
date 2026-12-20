@@ -15,6 +15,10 @@
 ;       MAAT_ALIGNED    equ     120     ; a ring of 120 bytes on a boundary
 ;               include "MAAT_fast.S"
 ;
+; A symbol that is not set is the default: MAAT_UNIT 2, MAAT_ALIGNED 256
+; and MAAT_DEPTH 6, the D the packer writes by default. With none set, the
+; build is k = 2 through a ring of 256 bytes.
+;
 ; It reads a stream of the version 4 of proto/README.md as written, and at
 ; k = 2 one of version 3 that proto/rig.py rewrites in the same form, from
 ; a file whose matches and copies are at most 63 units, whose literal runs
@@ -66,6 +70,19 @@
 ; ring, so an offset byte of 1 is a match. The high byte of d1 is $FF at
 ; the read of a control byte, so the read is one move.b.
 ; -----------------------------------------------------------------------------
+
+        .if ^^defined MAAT_UNIT
+        .else
+MAAT_UNIT       equ     2
+        .endif
+        .if ^^defined MAAT_ALIGNED
+        .else
+MAAT_ALIGNED    equ     256
+        .endif
+        .if ^^defined MAAT_DEPTH
+        .else
+MAAT_DEPTH      equ     6
+        .endif
 
         .if MAAT_UNIT<>1
         .if MAAT_UNIT<>2

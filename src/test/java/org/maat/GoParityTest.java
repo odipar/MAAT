@@ -40,10 +40,11 @@ final class GoParityTest {
 
     /**
      * Flags that reach every branch of the parse: the units, reaches, caps,
-     * loops, the plain parse, and D of 1 and 2 beside the default of 6.
+     * loops, the plain parse, D of 1 and 2 beside the default of 6, and the
+     * defaults, k = 2 and a ring of 256 bytes.
      */
-    static final List<List<String>> FLAGS = List.of(
-            List.of("-k1"), List.of("-k2"), List.of("-k4"),
+    static final List<List<String>> FLAGS = List.of(List.of(),
+            List.of("-k1", "-m32768"), List.of("-k2", "-m16384"), List.of("-k4", "-m8192"),
             List.of("-k1", "-m256", "-p16", "-t3"), List.of("-k2", "-m128", "-p16", "-t3"),
             List.of("-k4", "-m64", "-p8", "-t2"), List.of("-k1", "-plain", "-m512"),
             List.of("-k1", "-m64", "-r10"), List.of("-k2", "-m4096", "-r0"),
@@ -92,6 +93,13 @@ final class GoParityTest {
         return caught.toByteArray();
     }
 
+    /** The unit size of a set of flags: its -k, or the default. */
+    static int unit(List<String> flags) {
+        return flags.stream().filter(flag -> flag.startsWith("-k"))
+                .mapToInt(flag -> Integer.parseInt(flag.substring(2))).findFirst()
+                .orElse(Maat.UNIT);
+    }
+
     private static String[] argv(List<String> flags) {
         List<String> all = new ArrayList<>();
         all.add("-silent");
@@ -103,7 +111,7 @@ final class GoParityTest {
     void everyInputPacksAndUnpacksTheSameInBothTrees() throws Exception {
         for (byte[] input : inputs()) {
             for (List<String> flags : FLAGS) {
-                int unit = Integer.parseInt(flags.get(0).substring(2));
+                int unit = unit(flags);
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;
                 if (loops && units <= 10) {

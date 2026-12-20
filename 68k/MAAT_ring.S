@@ -16,8 +16,8 @@
 ;       MAAT_DEPTH  equ     6
 ;               include "MAAT_ring.S"
 ;
-; MAAT_DEPTH is the most frames open at once, for a file whose spans contain
-; calls, and 1 where it is not set.
+; MAAT_UNIT is 2 where it is not set. MAAT_DEPTH is the most frames open at
+; once, for a file whose spans contain calls, and 1 where it is not set.
 ;
 ; The file is doc/SPEC.md's, and opening one is shown in MAAT.S. So is the
 ; rewind: a loop longer than the reach is replayed by saving the state
@@ -83,6 +83,10 @@
 ;      a MAAT_DEPTH of 1 the a5 of MAAT_init is even
 ; -----------------------------------------------------------------------------
 
+        .if ^^defined MAAT_UNIT
+        .else
+MAAT_UNIT       equ     2
+        .endif
         .if ^^defined MAAT_DEPTH
         .else
 MAAT_DEPTH      equ     1

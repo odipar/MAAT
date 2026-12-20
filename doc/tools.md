@@ -9,8 +9,8 @@ to standard error.
 
 | flag | effect |
 |---|---|
-| `-kK` | the unit size, 1, 2 or 4 bytes; the input is padded with zeros to a whole number of units |
-| `-mN` | the reach, N units: a match goes back at most N units, and a ring of N·K bytes decodes the stream; the default is 32768/K |
+| `-kK` | the unit size, 1, 2 or 4 bytes; the input is padded with zeros to a whole number of units; the default is 2 |
+| `-mN` | the reach, N units: a match goes back at most N units, and a ring of N·K bytes decodes the stream; the default is 256/K, a ring of 256 bytes |
 | `-pP` | the period: a reader refills P units at a time |
 | `-tC` | the cap: at most C tokens begin in a period; with `-p` |
 | `-rR` | the loop point: after the last unit the output goes on from unit R, without an end |
@@ -59,8 +59,9 @@ inputs.
 
 `go/cmd/maat` and `go/cmd/dmaat` read the flags of the Java tools and
 write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
-the API. GoParityTest packs and unpacks its inputs under twelve sets of
-flags in both trees and compares the files and the outputs.
+the API. GoParityTest packs and unpacks its inputs under thirteen sets
+of flags in both trees, the defaults among them, and compares the files
+and the outputs.
 
 ## The C# tree
 

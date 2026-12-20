@@ -1,10 +1,10 @@
 # The 68000 decoders
 
-Three decoders, each built for one unit size with `MAAT_UNIT` and for at
-most `MAAT_DEPTH` frames open at once, 1 where it is not set. Each file
-defines its contract and its numbered assumptions; this document covers
-what they share and which one a caller uses. The format they read
-is [SPEC.md](SPEC.md).
+Three decoders, each built for one unit size with `MAAT_UNIT`, 2 where it
+is not set, and for at most `MAAT_DEPTH` frames open at once, 1 where it
+is not set. Each file defines its contract and its numbered assumptions;
+this document covers what they share and which one a caller uses. The
+format they read is [SPEC.md](SPEC.md).
 
 A build of `MAAT_DEPTH` 1 reads files of version 1, where a span does not
 contain a call. A build of a `MAAT_DEPTH` above 1 reads files of the three

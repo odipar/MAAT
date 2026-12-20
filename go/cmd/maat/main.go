@@ -13,11 +13,12 @@ import (
 )
 
 const usage = `Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
-  -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
+  -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
   -mN     Reach: a match goes back at most N units, and a ring
-          of N*K bytes decodes the stream (default 32768/K)
+          of N*K bytes decodes the stream (default 256/K, a
+          ring of 256 bytes)
   -pP     Period: a caller refills P units at a time
   -tC     Cap: at most C tokens begin in one period (with -p)
   -rR     Loop: after the last unit, the output continues
@@ -47,8 +48,12 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
+// The unit size without -k, and the ring without -m, in bytes: a reach of
+// ring/K units.
+const unitSize, ring = 2, 256
+
 func main() {
-	unit, reach, period, capped, loop := 1, -1, 0, 0, -1
+	unit, reach, period, capped, loop := unitSize, -1, 0, 0, -1
 	depth := maat.Depth
 	plain, silent := false, false
 	args := os.Args[1:]
@@ -87,7 +92,7 @@ func main() {
 		fail(problem)
 	}
 	if reach < 0 {
-		reach = maat.ReachMost(unit)
+		reach = ring / unit
 	}
 	if !silent {
 		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n", maat.Version)

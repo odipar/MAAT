@@ -93,7 +93,7 @@ final class CSharpParityTest {
     void everyInputPacksAndUnpacksTheSameInBothTrees() throws Exception {
         for (byte[] input : GoParityTest.inputs()) {
             for (List<String> flags : FLAGS) {
-                int unit = Integer.parseInt(flags.get(0).substring(2));
+                int unit = GoParityTest.unit(flags);
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;
                 if (loops && units <= 10) {

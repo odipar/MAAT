@@ -6,10 +6,16 @@ import java.util.Locale;
 /** Command-line MAAT packer: standard input in, standard output out, the report on standard error. */
 public final class Maat {
 
+    /** The unit size without -k. */
+    static final int UNIT = 2;
+
+    /** The ring without -m, in bytes: a reach of RING/K units. */
+    static final int RING = 256;
+
     private Maat() {}
 
     public static void main(String[] args) {
-        int unit = 1;
+        int unit = UNIT;
         int reach = -1;
         int period = 0;
         int cap = 0;
@@ -44,11 +50,12 @@ public final class Maat {
             usage("""
                     Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] \
 < input > output.maat
-                      -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
+                      -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
                               whole number of them
                       -mN     Reach: a match goes back at most N units, and a ring
-                              of N*K bytes decodes the stream (default 32768/K)
+                              of N*K bytes decodes the stream (default 256/K, a
+                              ring of 256 bytes)
                       -pP     Period: a caller refills P units at a time
                       -tC     Cap: at most C tokens begin in one period (with -p)
                       -rR     Loop: after the last unit, the output continues
@@ -67,7 +74,7 @@ public final class Maat {
             throw error(problem);
         }
         if (reach < 0) {
-            reach = MaatFormat.reachMost(unit);
+            reach = RING / unit;
         }
         if (!silent) {
             System.err.println("MAAT: a byte-coded LZ packer, format version " + MaatFormat.VERSION

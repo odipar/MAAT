@@ -6,11 +6,12 @@ using Maat;
 
 const string usage = """
 Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
-  -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
+  -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
   -mN     Reach: a match goes back at most N units, and a ring
-          of N*K bytes decodes the stream (default 32768/K)
+          of N*K bytes decodes the stream (default 256/K, a
+          ring of 256 bytes)
   -pP     Period: a caller refills P units at a time
   -tC     Cap: at most C tokens begin in one period (with -p)
   -rR     Loop: after the last unit, the output continues
@@ -21,7 +22,11 @@ Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > outpu
   -silent Leave the report off standard error
 """;
 
-int unit = 1, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
+// The unit size without -k, and the ring without -m, in bytes: a reach of
+// Ring/K units.
+const int UnitSize = 2, Ring = 256;
+
+int unit = UnitSize, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
 bool plain = false, silent = false;
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
@@ -79,7 +84,7 @@ if (MaatFormat.CheckUnit(unit) is string problem)
 }
 if (reach < 0)
 {
-    reach = MaatFormat.ReachMost(unit);
+    reach = Ring / unit;
 }
 if (!silent)
 {
