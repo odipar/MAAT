@@ -3,16 +3,17 @@
 Issue [#7](https://github.com/odipar/MAAT/issues/7) measures a 68000
 decoder that keeps the cuts at a refill's end and at the ring's end, which
 depend on the write position, and a parse that weighs that decoder's
-cycles with the bytes. This folder has the decoder, the tools that
-measured it, and the steps that reproduce the figures. The figures are
-in the issue and in the description of pull request
-[#8](https://github.com/odipar/MAAT/pull/8).
+cycles with the bytes. The decoder is
+[68k/MAAT_fast.S](../68k/MAAT_fast.S), of version 4, and
+[doc/decoders.md](../doc/decoders.md) defines its caller's part. This
+folder has the tools that measured it, and the steps that reproduce the
+figures. The figures are in the issue and in the description of pull
+request [#8](https://github.com/odipar/MAAT/pull/8).
 
 ## What is here
 
 | Path | What it is |
 |---|---|
-| `MAAT_fast.S` | The decoder, k = 1, 2 or 4, for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, a multiple of k, at most 256); without `MAAT_UNIT` and `MAAT_ALIGNED` it is k = 2 and a ring of 256 bytes |
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat`, or at version 4 with the column |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |
@@ -106,29 +107,29 @@ MAAT_wrap.S, as the mean of the tunes:
 
 | w | Stream bytes | Against today | Cycles an output byte | Against today | Sum of the two |
 |---|---|---|---|---|---|
-| 0 | 33,112 | -3.4% | 13.15 | -29.8% | -33.2 |
-| 32 | 35,870 | +3.1% | 12.03 | -35.3% | -32.2 |
-| 48 | 34,482 | +0.2% | 12.17 | -34.6% | -34.4 |
-| 64 | 33,912 | -1.6% | 12.25 | -33.9% | -35.5 |
-| 96 | 33,536 | -2.6% | 12.32 | -33.5% | -36.1 |
-| 128 | 33,202 | -3.1% | 12.43 | -33.2% | -36.3 |
-| 192 | 33,068 | -3.3% | 12.49 | -33.0% | -36.3 |
-| 256 | 32,992 | -3.4% | 12.52 | -32.9% | -36.3 |
+| 0 | 33,112 | -3.4% | 13.28 | -29.2% | -32.6 |
+| 32 | 35,870 | +3.1% | 12.17 | -34.6% | -31.4 |
+| 48 | 34,482 | +0.2% | 12.32 | -33.9% | -33.7 |
+| 64 | 33,912 | -1.6% | 12.39 | -33.1% | -34.7 |
+| 96 | 33,536 | -2.6% | 12.46 | -32.8% | -35.4 |
+| 128 | 33,202 | -3.1% | 12.57 | -32.5% | -35.6 |
+| 192 | 33,068 | -3.3% | 12.63 | -32.3% | -35.6 |
+| 256 | 32,992 | -3.4% | 12.66 | -32.2% | -35.6 |
 
 The sum is the least from w = 128 to 256, the heaviest weight measured:
 above 128 a pack is smaller by about the share of cycles it adds. At w =
-256 it is smaller than at w = 0, at 4.8% fewer cycles. The sum at the
+256 it is smaller than at w = 0, at 4.7% fewer cycles. The sum at the
 other rings and k:
 
 | Ring and k | w = 0 | w = 32 | w = 48 | w = 128 |
 |---|---|---|---|---|
-| 256 bytes, k = 1 | -27.3 | -24.5 | -26.6 | -29.7 |
-| 256 bytes, k = 4 | -33.2 | -34.9 | -36.4 | -37.1 |
+| 256 bytes, k = 1 | -26.8 | -23.9 | -26.1 | -29.1 |
+| 256 bytes, k = 4 | -32.5 | -33.9 | -35.4 | -36.2 |
 | 128 bytes, k = 2 | -37.9 | -37.5 | -39.9 | -41.9 |
 | 120 bytes, k = 2 | -37.4 | -37.5 | -39.8 | -41.7 |
 
-At k = 1 and 4, w = 256 is 0.1 above w = 128. `repack -v4` weighs the
-parse at w = 128 where `-w` is not set.
+At k = 1, w = 256 equals w = 128 to one decimal, and at k = 4 it is 0.1
+above. `repack -v4` weighs the parse at w = 128 where `-w` is not set.
 
 ## Reproducing the figures
 

@@ -23,7 +23,7 @@ def build(kind):
     """The source and symbols of a build: fastN is the aligned build for a
     ring of N bytes."""
     if kind.startswith("fast") and kind[4:].isdigit():
-        return ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
+        return ROOT / "68k" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
     return BUILDS[kind]
 BUDGET = 16
 K = 2
@@ -32,7 +32,7 @@ REPEATS = 48            # the repeats of one byte at k = 1
 
 class Stream:
     """Tokens as bytes at k = K: version 3 for wrap, and the jump form of
-    proto/MAAT_fast.S for the others."""
+    68k/MAAT_fast.S for the others."""
 
     def __init__(self, v3):
         self.b = bytearray()

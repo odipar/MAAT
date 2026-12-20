@@ -82,7 +82,7 @@ type parseOptions struct {
 	c     tokenCycles
 }
 
-// tokenCycles is the cycles of a token on proto/MAAT_fast.S at a
+// tokenCycles is the cycles of a token on 68k/MAAT_fast.S at a
 // MAAT_ALIGNED of 256, beside its unit moves, and of a cut inside it, as
 // proto/constants.py measures them at a unit size.
 type tokenCycles struct {

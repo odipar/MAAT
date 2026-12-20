@@ -72,6 +72,11 @@ test_maat_wrap.py, test_maat_loops.py.
 
 R3.5. decoders.md records the size of every build. ConsistencyTest.
 
+R3.6. MAAT_fast.S, at k = 1, 2 and 4, through rings of 256, 128 and 120
+bytes, decodes every stream of version 4 the Go packer writes, byte for
+byte, in calls of a refill split at the ring's end, and for three passes
+of a loop. test_maat_fast.py, through RigsTest.
+
 ## R4. The trees
 
 R4.1. The Java tree is the reference. The Go tree, the module

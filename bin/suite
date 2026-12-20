@@ -10,7 +10,8 @@ set -e
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
-# GoParityTest builds the Go tools and reads them against the Java tree.
+# GoParityTest builds the Go tools and reads them against the Java tree,
+# and test_maat_fast.py builds the Go packer of version 4.
 if ! command -v go >/dev/null 2>&1; then
     echo "suite: GoParityTest builds the Go tools, and go is not on the path" >&2
     exit 2

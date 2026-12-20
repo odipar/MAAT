@@ -127,15 +127,15 @@ def pack(data, *flags):
 
 
 def depth(file):
-    """D of a file: the word at byte 18 at versions 2 and 3, and 1 at 1."""
+    """D of a file: the word at byte 18 at versions 2 to 4, and 1 at 1."""
     version = file[2]
-    assert version in (1, 2, 3), "version %d" % version
+    assert version in (1, 2, 3, 4), "version %d" % version
     return struct.unpack(">H", file[18:20])[0] if version > 1 else 1
 
 
 def build(file):
     """The MAAT_DEPTH a file needs: 1 at version 1, and D but 2 at the least
-    at versions 2 and 3, whose spans may contain calls at any D."""
+    at versions 2 to 4, whose spans may contain calls at any D."""
     return 1 if file[2] == 1 else max(2, depth(file))
 
 

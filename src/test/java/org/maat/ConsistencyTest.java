@@ -59,7 +59,7 @@ final class ConsistencyTest {
             }
         }
         assertEquals(List.of("MAAT.S 1", "MAAT.S 6", "MAAT_wrap.S 1", "MAAT_wrap.S 6",
-                "MAAT_ring.S 1", "MAAT_ring.S 6"), rows);
+                "MAAT_ring.S 1", "MAAT_ring.S 6", "MAAT_fast.S 6"), rows);
     }
 
     /**

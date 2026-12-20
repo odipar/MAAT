@@ -7,7 +7,7 @@ file.col beside it, which repack writes.
     python3 proto/rig.py wrap|fastN file.maat ...
 
 wrap is 68k/MAAT_wrap.S on each file as written. fastN is
-proto/MAAT_fast.S for a ring of N bytes on a boundary of 256, fast256 or
+68k/MAAT_fast.S for a ring of N bytes on a boundary of 256, fast256 or
 fast120 say, on a file of version 4 as written, and on one of version 3
 at k = 2 rewritten in the jump form. Each column is decoded in calls of P
 units, the period its header records, through a ring of M*k bytes: a
@@ -40,7 +40,7 @@ def build(kind):
     """The source and symbols of a build: fastN is the aligned build for a
     ring of N bytes."""
     if kind.startswith("fast") and kind[4:].isdigit():
-        return ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
+        return ROOT / "68k" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
     return BUILDS[kind]
 REPEATS = int(os.environ.get("REPEATS", "3"))
 
@@ -60,7 +60,7 @@ m68k_cycles.Cycles._settle = settle
 
 
 def in_jump(stream):
-    """A stream of version 3 in the jump form of proto/MAAT_fast.S: the
+    """A stream of version 3 in the jump form of 68k/MAAT_fast.S: the
     control byte of a match or copy of n units 256 - 2n, each one-byte
     offset of o units 256 - 2o, and a literal run of n units $01 and 256 -
     2n."""

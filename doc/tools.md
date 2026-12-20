@@ -110,6 +110,7 @@ with `-d1` and with `-d6`, and decodes a file of `-d1` with the build of
 | `test_maat_wrap.py` | MAAT_wrap.S in calls of one period through rings of 64, 256 and 4096 bytes, every unit, with and without a cap, the tokens a call reads against the cap, and the frames open at once against D |
 | `test_maat_ring.py` | MAAT_ring.S in calls of random budgets, its done state, an empty stack of frames after the end code, a file of `-d1` under the build of `MAAT_DEPTH` 6 too, and MAAT.S in one call and in resumed calls |
 | `test_maat_loops.py` | the loop token and the rewind under all three decoders, for three passes, the cap on the first pass and on the passes after, MAAT_wrap.S outside a call at the rewind point of a file of `-d6`, and MAAT.S and MAAT_ring.S, which may have a call open there, with the stack of frames saved and restored with the registers |
+| `test_maat_fast.py` | MAAT_fast.S on files of version 4 from the Go packer, every unit, rings of 256, 128 and 120 bytes, the parse by bytes and at a weight of 128, in calls of a refill of 15 units split at the ring's end, the loop token and the rewind for three passes, each file's signature, and the frames open at once against D; a file of `-d1` decodes with the build of `MAAT_DEPTH` 2 |
 | `m68k_cycles.py` | the cycle tables, against the encodings of the M68000 user's manual |
 
 `$MAAT_CORPUS`, a directory, adds its files to the inputs of every rig.

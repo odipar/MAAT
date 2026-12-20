@@ -1,10 +1,11 @@
 # The 68000 decoders
 
-Three decoders, each built for one unit size with `MAAT_UNIT`, 2 where it
-is not set, and for at most `MAAT_DEPTH` frames open at once, 1 where it
-is not set. Each file defines its contract and its numbered assumptions;
-this document covers what they share and which one a caller uses. The
-format they read is [SPEC.md](SPEC.md).
+Three decoders of versions 1 to 3, each built for one unit size with
+`MAAT_UNIT`, 2 where it is not set, and for at most `MAAT_DEPTH` frames
+open at once, 1 where it is not set, and MAAT_fast.S, the decoder of
+version 4 (the last section). Each file defines its contract and its
+numbered assumptions; this document covers what they share and which one
+a caller uses. The format they read is [SPEC.md](SPEC.md).
 
 A build of `MAAT_DEPTH` 1 reads files of version 1, where a span does not
 contain a call. A build of a `MAAT_DEPTH` above 1 reads files of the three
@@ -39,7 +40,7 @@ it reads a token only where its budget is left, so a stream packed with a
 cap reads at most the cap a refill of a period. MAAT_ring.S stops each call
 at the ring's end, for callers with calls of any size, and reads the next
 token as soon as the one in hand ends, so `d1.w` = 0 after a call means
-done.
+done. A file of version 4 needs MAAT_fast.S.
 
 Every build decodes every token, copies and calls among them, and the code
 is the same in ROM or RAM.
@@ -137,3 +138,55 @@ where that is a call token, its call is open. Above a `MAAT_DEPTH` of 1 the
 caller saves the bytes from `a5` up to the `a5` it passed to `MAAT_init`
 with the registers, `MAAT_DEPTH`*4 bytes at most, and restores them with
 the registers. Files of every version rewind this way.
+
+## MAAT_fast.S, version 4
+
+MAAT_fast.S decodes files of version 4, the jump form of SPEC.md 3.9,
+through a ring of N bytes that begins on a boundary of 256: `MAAT_ALIGNED`
+N, a multiple of the unit size and at most 256, and 256 where it is not
+set. It keeps the frames in memory, so `MAAT_DEPTH` is above 1, and 6
+where it is not set. The table is the build at a ring of 256 bytes.
+
+| decoder | `MAAT_DEPTH` | k = 1 | k = 2 | k = 4 | calls |
+|---|---:|---:|---:|---:|---|
+| [MAAT_fast.S](../68k/MAAT_fast.S) | 6 | 1024 B | 746 B | 750 B | `MAAT_init`, `MAAT_resume` |
+
+A control byte of a match, a copy or a repeat is minus twice its units:
+the decoder adds it to the budget and jumps by it into a ladder of moves.
+An offset byte is added to the low byte of `a1`, and a carry marks a
+source in the ring. [proto/README.md](../proto/README.md) compares its
+cycles with those of MAAT_wrap.S.
+
+The caller's part is that of MAAT_wrap.S, with these differences:
+
+- A budget is 1 to `MAAT_RUNG` units: 32 at k = 1, and 16 at k = 2 and
+  4.
+- `d3.w` is twice the units of the budget on the way in. At the return it
+  is 0, or minus twice the units of the token in hand.
+- Where a call would write past the ring's last byte, the caller splits
+  it there and sets `a1` back to the ring's first byte between the two
+  calls. A ring that is a multiple of the refill ends where a refill ends,
+  and the caller makes one call a refill.
+- `MAAT_init` sets `d1`, `a2` and `a4`, and leaves `a0`, `a1` and `a5`
+  as the caller passes them: the stream behind the header, the ring's
+  first byte, and the address just past the stack of frames.
+
+Four registers of the state differ:
+
+| register | contents |
+|---|---|
+| `d0.l` | the stream source of a copy in hand, or the unit of a repeat |
+| `d1.w` | minus twice the units of the token in hand |
+| `d2.w` | minus the offset in bytes of a match in hand; 0 for a copy |
+| `a2` | the path the next call enters |
+
+`a0`, `a1`, `a4` and `a5` are as in MAAT_wrap.S, and the caller moves the
+eight with `movem.l d0-d2/a0-a2/a4-a5`. Only `d6`, `d7` and `a6` survive a
+call.
+
+A token that ends where the budget ends reads the next token before the
+return. Where that is a call token, the read sets `a0` back to it and
+returns, and the next call reads it again. No call is open where the
+output reaches R (SPEC.md 7), so the stack of frames is empty there, and
+the caller saves `d0-d2/a0/a2/a4-a5` at R and restores them at O, every
+pass, as for MAAT_wrap.S.

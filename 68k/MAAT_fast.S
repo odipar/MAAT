@@ -1,11 +1,11 @@
 ; -----------------------------------------------------------------------------
-; MAAT_fast.S - a prototype of a faster ring decoder, for issue #7
+; MAAT_fast.S - the ring decoder of version 4, the jump form
 ;
 ; By Robbert van Dalen. Written by Claude (Anthropic's Claude Code) under
 ; Robbert's direction. Use it freely, including commercially, as long as your
 ; documentation says you used MAAT (see LICENSE).
 ;
-; A PROTOTYPE, outside the format. It decodes at a MAAT_DEPTH above 1,
+; It decodes files of version 4 (doc/SPEC.md 3.9) at a MAAT_DEPTH above 1,
 ; with a budget of at most MAAT_RUNG units a call, 32 at k = 1 and 16 at k
 ; = 2 or 4, through a ring of N bytes on a boundary of 256, N a multiple of
 ; the unit size and at most 256:
@@ -19,13 +19,12 @@
 ; and MAAT_DEPTH 6, the D the packer writes by default. With none set, the
 ; build is k = 2 through a ring of 256 bytes.
 ;
-; It reads a stream of the version 4 of doc/SPEC.md as written, and at
-; k = 2 one of version 3 that proto/rig.py rewrites in the same form, from
-; a file whose matches and copies are at most 63 units, whose literal runs
-; are at most 127 units and whose one-byte offsets are at most 254 bytes.
-; A control byte is minus twice the units of the token, the distance of
-; the jump into a ladder of moves of a unit, 2 bytes each, or a positive
-; code:
+; At k = 2 it also reads a file of version 3 that proto/rig.py rewrites in
+; the same form, where the matches and copies are at most 63 units, the
+; literal runs at most 127 units and the one-byte offsets at most 254
+; bytes. A control byte is minus twice the units of the token, the
+; distance of the jump into a ladder of moves of a unit, 2 bytes each, or
+; a positive code:
 ;
 ;   match or copy   256 - 2n for n units, then 256 - ko for o units back,
 ;                   or 0 and the word of the long form
@@ -115,7 +114,7 @@ MAAT_REPEATS    equ     48              ; the repeats of one byte
 MAAT_RUNG       equ     16
         .endif
 
-MAAT_SIGNATURE  equ     $4D410300+MAAT_UNIT
+MAAT_SIGNATURE  equ     $4D410400+MAAT_UNIT
 
 ; A unit from a3 to a1, from the stream at a0 to a1, and from d4 to a1.
         .macro MAAT_COPY
@@ -544,7 +543,22 @@ maat_rcladder:
         .rept   MAAT_RUNG
         MAAT_FILL
         .endr
+; At a ring of 256 bytes a1 may be the ring's end, 256 bytes past its
+; first byte, where maat_repeat reads the unit 256 bytes past the one
+; behind a1. This call wrote the unit behind a1, inside the ring, so the
+; cut reads it again there.
 maat_rcend:
+        .if MAAT_ALIGNED=256
+        .if MAAT_UNIT=4
+        move.l  -4(a1),d0
+        .endif
+        .if MAAT_UNIT=2
+        move.w  -2(a1),d0
+        .endif
+        .if MAAT_UNIT=1
+        move.b  -1(a1),d0
+        .endif
+        .endif
         move.w  d3,d1                   ; minus twice the units left
         rts
 

@@ -7,7 +7,7 @@
 // -p is the period in rows and -n the ring in bytes, both the writer's
 // where they are 0; the reach is the ring. -k packs at that unit size, the
 // tune's where it is 0. -fast keeps every token inside the jump form of
-// proto/MAAT_fast.S: one-byte offsets of at most 254 bytes, matches and
+// 68k/MAAT_fast.S: one-byte offsets of at most 254 bytes, matches and
 // copies of at most 63 units and literal runs of at most 127. -v4 writes
 // version 4 of doc/SPEC.md: the jump form, inside the limits of -fast,
 // with the repeat and the literal match. -w is the weight of the parse in
@@ -40,7 +40,7 @@ const v4Weight = 128
 func main() {
 	rows := flag.Int("p", 0, "the period in rows, 0 for the writer's")
 	ringBytes := flag.Int("n", 0, "the ring in bytes, 0 for the writer's")
-	fast := flag.Bool("fast", false, "keep every token inside the jump form of proto/MAAT_fast.S")
+	fast := flag.Bool("fast", false, "keep every token inside the jump form of 68k/MAAT_fast.S")
 	v4 := flag.Bool("v4", false, "write version 4: the jump form, with the repeat and the literal match")
 	passes := flag.Int("passes", 0, "parse up to this many times, each pass after the first planned with the calls of the pass before")
 	weight := flag.Int("w", -1, "the weight of the parse in cycles a byte, 0 for bytes alone; 128 at -v4 and 0 otherwise where it is not set")

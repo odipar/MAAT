@@ -23,13 +23,13 @@ const (
 // where it is 0, and LongestRun the longest literal run in units,
 // RunMostAt(Unit) where it is 0. At k = 2 a Near of 127, a Longest of 63
 // and a LongestRun of 127 keep every token inside the jump form that
-// doc/SPEC.md 3.9 defines. Weight above 0 parses for
-// the cycles of the decoder in proto/ as well as the bytes, at Weight
-// cycles a byte, for refills of Refill units through a ring of Ring units:
-// a match whose source is behind the ring's first byte, and where the ring
-// is not a multiple of the refill, a cut at the ring's end. A Ring of 0
-// leaves both out. A Weight of 0 parses for bytes alone, and the stream is
-// the same as without these fields.
+// doc/SPEC.md 3.9 defines. Weight above 0 parses for the cycles of
+// 68k/MAAT_fast.S as well as the bytes, at Weight cycles a byte, for
+// refills of Refill units through a ring of Ring units: a match whose
+// source is behind the ring's first byte, and where the ring is not a
+// multiple of the refill, a cut at the ring's end. A Ring of 0 leaves both
+// out. A Weight of 0 parses for bytes alone, and the stream is the same as
+// without these fields.
 //
 // Version 4 writes a file of version 4: the jump form of doc/SPEC.md 3.9,
 // with the repeat and the literal match. It caps Near at 254 bytes,
