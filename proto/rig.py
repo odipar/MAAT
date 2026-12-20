@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Cycles of a ring decoder on MAAT files at k = 2, over the first pass and
-REPEATS passes of the loop section (3 where it is not set), against the
-output of dmaat -r, or for a file of version 4 against the column
+"""Cycles of a ring decoder on MAAT files of one k, over the first pass
+and REPEATS passes of the loop section (3 where it is not set), against
+the output of dmaat -r, or for a file of version 4 against the column
 file.col beside it, which repack writes.
 
     python3 proto/rig.py wrap|fastN file.maat ...
@@ -9,9 +9,9 @@ file.col beside it, which repack writes.
 wrap is 68k/MAAT_wrap.S on each file as written. fastN is
 proto/MAAT_fast.S for a ring of N bytes on a boundary of 256, fast256 or
 fast120 say, on a file of version 4 as written, and on one of version 3
-rewritten in the jump form. Each column is
-decoded in calls of P units, the period its header records, through a
-ring of M*2 bytes: a call is split where the output reaches R or O, or
+at k = 2 rewritten in the jump form. Each column is decoded in calls of P
+units, the period its header records, through a ring of M*k bytes: a
+call is split where the output reaches R or O, or
 where it would write past the ring's last byte, and a1 is set back to the
 ring's first byte there. A rewind saves the state registers but a1 where
 the output reaches R and restores them at O, as DTX does.
@@ -91,13 +91,16 @@ def in_jump(stream):
 
 def expected(path, raw, passes):
     """The output of passes passes: dmaat -r of the file, or at version 4
-    the column, then its loop section, units R to O, passes - 1 times. The
-    loop section of a stream without a rewind point is the loop token's."""
+    the column with zeros up to whole units, then its loop section, units R
+    to O, passes - 1 times. The loop section of a stream without a rewind
+    point is the loop token's."""
     if raw[2] != 4:
         return subprocess.run([str(ROOT / "bin" / "dmaat"), "-r%d" % passes],
                               input=raw, capture_output=True, check=True).stdout
     column = open(os.path.splitext(path)[0] + ".col", "rb").read()
-    assert len(column) == int.from_bytes(raw[4:8], "big"), "%s: another column" % path
+    pad = int.from_bytes(raw[4:8], "big") - len(column)
+    assert 0 <= pad < raw[3], "%s: another column" % path
+    column += bytes(pad)        # the packer pads a column to whole units
     rewind = int.from_bytes(raw[8:12], "big")
     if rewind == 0xFFFFFFFF:
         tail = raw[-4:]
@@ -108,22 +111,23 @@ def expected(path, raw, passes):
 
 def run(kind, path, code, labels, aligned):
     raw = open(path, "rb").read()
-    assert raw[3] == 2, "%s is not of k = 2" % path
+    k = raw[3]
     assert kind != "wrap" or raw[2] != 4, "%s is of version 4" % path
-    size = int.from_bytes(raw[4:8], "big") // 2
+    assert kind == "wrap" or raw[2] == 4 or k == 2, "%s is of version 3 at k = %d" % (path, k)
+    size = int.from_bytes(raw[4:8], "big") // k
     rewind = int.from_bytes(raw[8:12], "big")
-    rewind = None if rewind == 0xFFFFFFFF else rewind // 2
+    rewind = None if rewind == 0xFFFFFFFF else rewind // k
     reach = int.from_bytes(raw[12:14], "big")
     period = int.from_bytes(raw[14:16], "big")
     stream = raw[20:] if kind == "wrap" or raw[2] == 4 else in_jump(raw[20:])
-    scale = 1 if kind == "wrap" else 2      # MAAT_fast.S counts bytes
-    ring = reach * 2
+    scale = 1 if kind == "wrap" else 2      # MAAT_fast.S counts 2 a unit
+    ring = reach * k
     assert aligned in (0, ring), "%s has a ring of %d bytes" % (path, ring)
     want = expected(path, raw, 1 + REPEATS)
     machine = m.Machine(code, labels, stream)
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     saved = machine.state() if rewind == 0 else None
-    total = len(want) // 2
+    total = len(want) // k
     ends = [size * (j + 1) - j * (rewind or 0) for j in range(1 + REPEATS)]
     first, loop = [], []
     got = bytearray()
@@ -137,11 +141,11 @@ def run(kind, path, code, labels, aligned):
             for stop in (ends + [rewind]) if rewind is not None else []:
                 if at < stop < at + step:
                     step = stop - at
-            step = min(step, (m.RING + ring - machine.get(m.A[1])) // 2)
+            step = min(step, (m.RING + ring - machine.get(m.A[1])) // k)
             start = machine.get(m.A[1])
             cycles += machine.call("MAAT_resume", d3=step * scale)
             assert machine.get(m.D[3]) & 0xFFFF == 0, "the end code inside a pass"
-            got += machine.read(start, step * 2)
+            got += machine.read(start, step * k)
             if machine.get(m.A[1]) == m.RING + ring:
                 machine.set(m.A[1], m.RING)
             at += step
@@ -153,7 +157,7 @@ def run(kind, path, code, labels, aligned):
                     for register, value in zip(m.STATE, saved):
                         machine.set(register, value)
                     machine.set(m.A[1], a1)
-        (first if done < size else loop).append((cycles, budget))
+        (first if done < size else loop).append((cycles, budget * k))
         done += budget
     assert bytes(got) == want, "%s decodes to other bytes" % path
     return first, loop, len(stream)
@@ -162,10 +166,12 @@ def run(kind, path, code, labels, aligned):
 def main():
     kind = sys.argv[1]
     source, symbols = build(kind)
-    code, labels = m.assemble(str(source), 2, MAAT_DEPTH=6, **symbols)
+    k = open(sys.argv[2], "rb").read()[3]
+    code, labels = m.assemble(str(source), k, MAAT_DEPTH=6, **symbols)
     first, loop = [], []
     stream_bytes = 0
     for path in sys.argv[2:]:
+        assert open(path, "rb").read()[3] == k, "%s is not of k = %d" % (path, k)
         f, l, b = run(kind, path, code, labels, symbols.get("MAAT_ALIGNED", 0))
         first += f
         loop += l
@@ -173,22 +179,22 @@ def main():
         if os.environ.get("PERFILE"):
             with open(os.environ["PERFILE"], "a") as out:
                 out.write("%s %d %d %d\n" % (path, sum(c for c, _ in f + l),
-                                              2 * sum(u for _, u in f + l), b))
+                                              sum(u for _, u in f + l), b))
     names = sorted((at, name) for name, at in labels.items())
     starts = [at for at, _ in names]
     parts = collections.Counter()
     for pc, cycles in BY_PC.items():
         i = bisect.bisect_right(starts, pc - m.CODE) - 1
         parts[names[i][1] if i >= 0 else "?"] += cycles
-    print("%s: columns %d, stream bytes %d, decoder %d bytes"
-          % (kind, len(sys.argv) - 2, stream_bytes, len(code)))
+    print("%s: k %d, columns %d, stream bytes %d, decoder %d bytes"
+          % (kind, k, len(sys.argv) - 2, stream_bytes, len(code)))
     for name, refills in (("first pass", first), ("loop passes", loop),
                           ("all", first + loop)):
         if refills:
             c = [x for x, _ in refills]
             print("  %-12s refills %6d  mean %6.1f  sd %5.1f  most %5d  %5.2f cycles a byte"
                   % (name, len(c), statistics.mean(c), statistics.pstdev(c), max(c),
-                     sum(c) / (2.0 * sum(u for _, u in refills))))
+                     sum(c) / float(sum(u for _, u in refills))))
     refills = len(first + loop)
     for name, cycles in parts.most_common():
         print("    %-14s %5.1f%%  %6.1f a refill"

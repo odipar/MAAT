@@ -31,8 +31,9 @@ type Decoder struct {
 	written int
 	depth   int
 	fold    bool // version 3: the last call of a span shares the frame around it
-	proto   bool // version 4: the jump form at k = 2
-	deepest int  // the most frames open at once so far
+	proto   bool // version 4: the jump form
+	codes   jumpCodes
+	deepest int // the most frames open at once so far
 	Saved
 	reads int
 }
@@ -71,8 +72,8 @@ func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
 // NewDecoderVersion returns a decoder of a stream of format version version
 // at unit size unit through a ring of ringSize bytes, with at most depth
 // frames open. At version 3 a call that is the last token of a span goes on
-// in the frame of the call around it. Version 4, at k = 2, is version 3 in
-// the jump form of proto/README.md, with the repeat and the literal match.
+// in the frame of the call around it. Version 4 is version 3 in the jump
+// form of proto/README.md, with the repeat and the literal match.
 func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decoder {
 	if ringSize < unit || ringSize%unit != 0 {
 		panic(fmt.Sprintf("a ring of %d bytes at k = %d", ringSize, unit))
@@ -80,11 +81,11 @@ func NewDecoderVersion(stream []byte, unit, ringSize, depth, version int) *Decod
 	if depth < 1 || depth > DepthMost {
 		panic(fmt.Sprintf("a D of %d", depth))
 	}
-	if version < FlatVersion || version > ProtoVersion || (version == ProtoVersion && unit != 2) {
+	if version < FlatVersion || version > ProtoVersion {
 		panic(fmt.Sprintf("a version of %d", version))
 	}
 	return &Decoder{stream: stream, unit: unit, ring: make([]byte, ringSize), depth: depth,
-		fold: version >= Version, proto: version == ProtoVersion}
+		fold: version >= Version, proto: version == ProtoVersion, codes: jumpAt(unit)}
 }
 
 // Deepest is the most frames open at once since the first refill.
@@ -309,32 +310,43 @@ func (d *Decoder) longForm(start int) {
 }
 
 // jumpForm reads a token of version 4 whose control byte is not 0: a
-// literal run, $01 and minus its bytes; a literal match, twice the units of
-// its match, then minus the bytes of the offset, then the unit; and a match,
-// copy or repeat, minus its bytes, then minus the bytes of the offset, 0
-// and the word of the long form, or 1 for a repeat.
+// literal run, $01 and minus its moves, or 2n + 1 for a literal run or a
+// repeat of n units where the codes of the unit size have one; a literal
+// match, twice the units of its match, then minus the bytes of the offset,
+// then the unit; and a match, copy or repeat, minus its moves, then minus
+// the bytes of the offset, 0 and the word of the long form, or 1 for a
+// repeat. A move is two bytes of code, one a unit.
 func (d *Decoder) jumpForm(start, control int) {
+	if d.codes.repeats > 0 && control < 0x80 && control%2 != 0 {
+		j := (control + 1) / 2
+		if j <= d.codes.repeats {
+			d.left = j
+			d.ringAt(d.unit) // a repeat
+		} else {
+			d.literals(j - d.codes.repeats)
+		}
+		return
+	}
+	if control > 1 && control < 0x80 && control%2 != 0 {
+		panic(bad("the control byte %d, at %d", control, start))
+	}
 	d.need(d.at, 1)
 	b := d.u8(d.at)
 	d.at++
 	switch {
 	case control == 1:
 		if b == 0 || b%2 != 0 {
-			panic(bad("a literal run of %d bytes, at %d", 256-b, start))
+			panic(bad("a literal run of %d moves, at %d", 256-b, start))
 		}
-		d.left = (256 - b) / 2
-		d.fromRing = false
-		d.source = d.at
-		d.at += 256 - b
-		d.need(d.source, 256-b)
+		d.literals((256 - b) / 2)
 	case control < 0x80:
-		if control%2 != 0 || b == 0 || b%2 != 0 {
+		if b < 2 || (256-b)%d.unit != 0 {
 			panic(bad("the control byte %d and offset byte %d, at %d", control, b, start))
 		}
-		d.need(d.at, 2)
+		d.need(d.at, d.unit)
 		d.fromRing = false
 		d.source = d.at
-		d.at += 2
+		d.at += d.unit
 		d.left = 1
 		d.held, d.heldAt = control/2, 256-b
 	default:
@@ -345,14 +357,23 @@ func (d *Decoder) jumpForm(start, control int) {
 		switch {
 		case b == 0:
 			d.longForm(start)
-		case b == 1:
+		case b == 1 && d.codes.repeats == 0:
 			d.ringAt(d.unit) // a repeat
-		case b%2 != 0:
+		case b == 1 || (256-b)%d.unit != 0:
 			panic(bad("an offset byte of %d, at %d", b, start))
 		default:
 			d.ringAt(256 - b)
 		}
 	}
+}
+
+// literals reads a literal run of n units.
+func (d *Decoder) literals(n int) {
+	d.left = n
+	d.fromRing = false
+	d.source = d.at
+	d.at += n * d.unit
+	d.need(d.source, n*d.unit)
 }
 
 func (d *Decoder) ringAt(bytes int) {
@@ -479,10 +500,14 @@ func folds(stream []byte, unit int, jump bool) (int, int) {
 				deepest = max(deepest, len(ends))
 			}
 			at -= word
+		case jump && control < 0x80 && control%2 != 0 && jumpAt(unit).repeats > 0:
+			if j := (control + 1) / 2; j > jumpAt(unit).repeats {
+				at += (j - jumpAt(unit).repeats) * unit
+			}
 		case jump && control == 1:
-			at += 1 + 256 - int(stream[at])
+			at += 1 + (256-int(stream[at]))/2*unit
 		case jump && control < 0x80:
-			at += 3
+			at += 1 + unit
 		case jump:
 			if stream[at] == 0 {
 				at += 2

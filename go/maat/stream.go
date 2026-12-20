@@ -14,8 +14,8 @@ const (
 	Call
 	Loop
 	End
-	// LiteralMatch, of version 4 at k = 2, is outside the Java tree: one
-	// literal unit, then a match.
+	// LiteralMatch, of version 4, is outside the Java tree: one literal
+	// unit, then a match.
 	LiteralMatch
 )
 
@@ -61,6 +61,7 @@ type Stream struct {
 	unit  int
 	near  int  // the furthest offset of the one-byte form, in units
 	jump  bool // version 4: the jump form of proto/README.md
+	codes jumpCodes
 	bytes []byte
 }
 
@@ -82,7 +83,7 @@ func (s *Stream) put(v int)     { s.bytes = append(s.bytes, byte(v)) }
 func (s *Stream) putWord(v int) { s.put(v >> 8); s.put(v) }
 
 // control is the control byte of a match, copy or repeat of n units: n, or
-// in the jump form 256 - 2n, minus its bytes.
+// in the jump form 256 - 2n, minus its moves.
 func (s *Stream) control(n int) int {
 	checkLength(n)
 	if !s.jump {
@@ -95,12 +96,20 @@ func (s *Stream) control(n int) int {
 }
 
 // offsetByte is the one-byte form of an offset of o units: 256 - o, or in
-// the jump form 256 - 2o, minus its bytes.
+// the jump form minus its bytes.
 func (s *Stream) offsetByte(o int) int {
 	if s.jump {
-		return 256 - 2*o
+		return 256 - s.unit*o
 	}
 	return 256 - o
+}
+
+// putUnit writes the unit at index at of the input.
+func (s *Stream) putUnit(at int) {
+	v := s.input[at]
+	for shift := (s.unit - 1) * 8; shift >= 0; shift -= 8 {
+		s.put(int(v >> uint(shift)))
+	}
 }
 
 // Write writes one token more and returns where it begins.
@@ -110,16 +119,21 @@ func (s *Stream) Write(t Token) int {
 	length := t.Length
 	switch t.Kind {
 	case Literals:
-		if length < 1 || length > RunMostAt(unit) {
+		most := RunMostAt(unit)
+		if s.jump {
+			most = s.codes.runMost()
+		}
+		if length < 1 || length > most {
 			panic(fmt.Sprintf("a literal run of %d", length))
 		}
 		switch {
 		case s.jump:
-			if length > JumpRunMost {
-				panic(fmt.Sprintf("a literal run of %d in the jump form", length))
+			if c := s.codes.odd(length, false); c > 0 {
+				s.put(c)
+			} else {
+				s.put(1)
+				s.put(256 - 2*length)
 			}
-			s.put(1)
-			s.put(256 - 2*length)
 		case unit == 1:
 			s.put(0x80 | (length - 1))
 		default:
@@ -127,28 +141,32 @@ func (s *Stream) Write(t Token) int {
 			s.put(length)
 		}
 		for i := t.Value; i < t.Value+length; i++ {
-			v := s.input[i]
-			for shift := (unit - 1) * 8; shift >= 0; shift -= 8 {
-				s.put(int(v >> uint(shift)))
-			}
+			s.putUnit(i)
 		}
 	case Repeat:
-		if s.jump {
+		switch {
+		case s.jump && s.codes.repeats > 0:
+			c := s.codes.odd(length, true)
+			if c == 0 {
+				panic(fmt.Sprintf("a repeat of %d in the jump form", length))
+			}
+			s.put(c)
+		case s.jump:
 			s.put(s.control(length))
 			s.put(1)
-			break
-		}
-		if unit != 1 || length < 1 || length > RunMost {
+		case s.jump || unit != 1 || length < 1 || length > RunMost:
 			panic(fmt.Sprintf("a repeat of %d", length))
+		default:
+			s.put(0xC0 | (length - 1))
 		}
-		s.put(0xC0 | (length - 1))
 	case LiteralMatch:
-		if !s.jump || length < 2 || length > JumpMost+1 || t.Value < 1 || t.Value > s.near {
+		if !s.jump || length < 2 || length > JumpMost+1 || t.Value < 1 || t.Value > s.near ||
+			t.Value*unit > 254 {
 			panic(fmt.Sprintf("a literal match of %d units %d back", length, t.Value))
 		}
 		s.put(2 * (length - 1))
 		s.put(s.offsetByte(t.Value))
-		s.putWord(int(s.input[t.Span]))
+		s.putUnit(t.Span)
 	case Match:
 		offset := t.Value
 		if offset < 1 || offset*unit > FarMost {

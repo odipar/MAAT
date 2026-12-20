@@ -12,11 +12,11 @@ in the issue and in the description of pull request
 
 | Path | What it is |
 |---|---|
-| `MAAT_fast.S` | The decoder, k = 2, for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, even, at most 256) |
+| `MAAT_fast.S` | The decoder, k = 1, 2 or 4, for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, a multiple of k, at most 256) |
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat`, or at version 4 with the column |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |
-| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring, a weight and a count of passes, inside the jump form or not, at version 3 or 4 |
+| `repack/` | Packs every live column of DTX4 and DTX5 tune files again, at a period, a ring, a k, a weight and a count of passes, inside the jump form or not, at version 3 or 4 |
 
 The Go packer in `go/maat` has the parse. `Options.Near`, `Longest` and
 `LongestRun` are the furthest one-byte offset, the longest match or copy
@@ -33,7 +33,7 @@ writes without them; the Java and C# packers do not have them yet.
 ## The ring
 
 The decoder reads a source with one byte add, through a ring of N bytes
-on a boundary of 256, at any even N up to 256. Where N is a multiple of
+on a boundary of 256, at any N up to 256 that is a multiple of k. Where N is a multiple of
 the refill, the ring ends where a refill ends, and the caller makes one
 call a refill: 120 or 240 bytes at 30 rows of k = 2. At 128 or 256 bytes
 the caller splits a refill at the ring's end, every 64/15 or 128/15
@@ -41,49 +41,79 @@ refills, and the parse prices a token cut there.
 
 ## Version 4
 
-Version 4 is version 3 at k = 2 in the jump form, the form the decoder
-reads, with two tokens more. The control byte of a token is minus its
-bytes, the distance of the jump into a ladder of moves, or a positive
-code, and a one-byte offset counts bytes:
+Version 4 is version 3 in the jump form, the form the decoder reads, with
+two tokens more, at k = 1, 2 or 4. The control byte of a token is minus
+twice its units, the distance of the jump into a ladder of moves of a
+unit, 2 bytes each, or a positive code, and a one-byte offset counts
+bytes:
 
 | Token | Version 3 | Version 4 |
 |---|---|---|
 | match or copy of n units | `n`, then `b` | `256 - 2n`, then `b` |
-| one-byte offset of o units | `b` = `256 - o` | `b` = `256 - 2o` |
-| literal run of n units | `$80`, then `n` | `$01`, then `256 - 2n` |
+| one-byte offset of o units | `b` = `256 - o` | `b` = `256 - ko` |
+| literal run of n units at k = 2 or 4 | `$80`, then `n` | `$01`, then `256 - 2n` |
+| literal run of n units at k = 1 | `$7F + n` | `2n + 95` |
 | call, loop token, end code | `$00` | `$00` |
 
 The long form, an offset byte of 0 and a word, and the words of a call
 and a copy are as in version 3. The two tokens more:
 
-- a repeat of n units, the unit before the write position n times:
-  `256 - 2n`, then `$01`.
+- a repeat of n units, the unit before the write position n times: at k
+  = 2 or 4 `256 - 2n`, then `$01`; at k = 1 `2n - 1`.
 - a literal match: one literal unit, then a match of n units o units back
-  from behind it: `2n`, then `256 - 2o`, then the unit.
+  from behind it: `2n`, then `256 - ko`, then the unit.
 
 A match, copy or repeat is 1 to 63 units, the match of a literal match 1
-to 63, a literal run 1 to 127 and a one-byte offset 1 to 127. A control
-byte or offset byte is even, but for the `$01` of a literal run and of a
-repeat; an odd one elsewhere is an error, and so is a control byte of
-`$80`. The third byte of the signature is 4, and bytes 18 and 19 are D,
-as at version 3. Version 4 is defined at k = 2, and a reader of version 3
+to 63, and a one-byte offset 1 to 254/k units. At k = 2 or 4 a literal
+run is 1 to 127 units. At k = 1 a repeat is 1 to 48 units, a literal run
+1 to 16, and a longer one is several. A control byte or offset byte is
+even, but for the odd control bytes of k = 1 and, at k = 2 or 4, the
+`$01` of a literal run and of a repeat; an odd one elsewhere is an error,
+and so is a control byte of `$80`. The third byte of the signature is 4,
+and bytes 18 and 19 are D, as at version 3. A reader of version 3
 rejects the file. doc/SPEC.md defines versions 1 to 3, and version 4 is
 this folder's.
 
-The decoder adds the control byte to the budget, which counts bytes, and
-jumps by it. `rig.py` reads a file of version 4 as written. It rewrites a
-file of version 3 in the jump form, where `-fast` in `repack` keeps the
-file inside the limits above: each token keeps its length, so calls and
-copies keep their offsets.
+At k = 2 or 4 every token is a whole number of words, and the decoder
+reads the word of a token in one move. A token of one byte would leave
+the next on an odd byte, so the odd control bytes are codes at k = 1
+alone, where the decoder reads a word a byte at a time. There the 64 odd
+control bytes `2j - 1` are 48 repeats and 16 literal runs, and `not.b`
+makes the control byte minus twice j. Of the splits from 40 to 56
+repeats, 48 writes the fewest bytes on the tunes below: 30,945 at a ring
+of 256 bytes and 30 rows. A `$01` head of a longer literal run, beside 15
+runs of one byte, writes 54 bytes fewer and costs a test on every odd
+control byte.
+
+The decoder adds the control byte to the budget, which counts 2 a unit,
+and jumps by it into a ladder of moves of a unit: `move.b` at k = 1,
+`move.w` at k = 2 and `move.l` at k = 4. `rig.py` reads a file of
+version 4 as written. At k = 2 it rewrites a file of version 3 in the
+jump form, where `-fast` in `repack` keeps the file inside the limits
+above: each token keeps its length, so calls and copies keep their
+offsets.
 
 A match adds its offset byte to the low byte of the write position, and
 a carry marks a source in the ring. The tests for the long form, an
-offset byte of 0, and the repeat, an offset byte of 1, are on the path
-without a carry, with a source behind the ring's first byte, so a match
-in the ring skips them. A repeat moves its unit from a register, in 8
-cycles a unit against 12 for a match. A literal match costs 148 cycles
-beside its unit moves, against 176 for a literal run of one unit and a
-match.
+offset byte of 0, and at k = 2 or 4 the repeat, an offset byte of 1, are
+on the path without a carry, with a source behind the ring's first byte,
+so a match in the ring skips them. A repeat moves its unit from a
+register. `constants.py` measures the cycles of each token at a ring of
+256 bytes:
+
+| Cycles | k = 1 | k = 2 | k = 4 |
+|---|---|---|---|
+| a unit of a match or literal run | 12 | 12 | 20 |
+| a unit of a repeat | 8 | 8 | 12 |
+| a match, beside its unit moves | 88 | 80 | 80 |
+| a literal run, beside its unit moves | 128 | 96 | 96 |
+| a repeat, beside the moves of a match | 138 | 154 | 158 |
+| a literal match, beside its unit moves | 138 | 148 | 148 |
+
+At k = 1 two branches on the path of a match are long, past ladders of
+32 moves, and a match is 8 cycles more. A literal match costs 138 cycles
+at k = 1 against 216 for a literal run of one unit and a match, and 148
+at k = 2 or 4 against 176.
 
 ## Reproducing the figures
 
@@ -109,7 +139,11 @@ of 256 bytes and 30 rows, decoded by MAAT_wrap.S and by MAAT_fast.S:
     python3 proto/constants.py
 
 For a ring of 120 bytes, run `repack` with `-n 120` and `rig.py` with
-`fast120`. The tunes are numbered in the order of their names, as in the
-issue. `rig.py` decodes the first pass and three passes of the loop
-section; `REPEATS` sets another count. Each run of `rig.py` is one
-process at a full core: run a few at a time.
+`fast120`. At k = 1, run `repack` with `-k 1`, and at k = 4 with `-k 4
+-p 32`, a period of a whole number of units; `rig.py` reads k from each
+file, and `constants.py -k 1` measures the cycles at k = 1. At k = 4
+`repack` skips the columns of tune 10, whose loop begins inside a unit.
+The tunes are numbered in the order of their names, as in the issue.
+`rig.py` decodes the first pass and three passes of the loop section;
+`REPEATS` sets another count. Each run of `rig.py` is one process at a
+full core: run a few at a time.

@@ -31,9 +31,10 @@ const (
 // leaves both out. A Weight of 0 parses for bytes alone, and the stream is
 // the same as without these fields.
 //
-// Version 4, at k = 2, writes a file of version 4: the jump form of
-// proto/README.md, with the repeat and the literal match. It caps Near at
-// 127 units, Longest at 63 and LongestRun at 127. A Version of 0 writes
+// Version 4 writes a file of version 4: the jump form of proto/README.md,
+// with the repeat and the literal match. It caps Near at 254 bytes,
+// JumpNearMost(Unit) units, Longest at 63 units and LongestRun at 127, or
+// 16 at k = 1, and a LongestRun of 0 is that cap. A Version of 0 writes
 // version 1 or 3, as D sets.
 //
 // Passes above 1 parses up to Passes times. Each pass after the first
@@ -88,15 +89,19 @@ func Pack(data []byte, o Options) (Result, error) {
 	if o.Near < 0 || o.Near > NearMost {
 		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, NearMost)
 	}
-	if o.Longest < 0 || o.Longest > MatchMost || o.LongestRun < 0 || o.LongestRun > RunMostAt(unit) {
+	runMost := RunMostAt(unit)
+	if o.Version == ProtoVersion {
+		runMost = max(runMost, JumpRunMost)
+	}
+	if o.Longest < 0 || o.Longest > MatchMost || o.LongestRun < 0 || o.LongestRun > runMost {
 		return Result{}, fmt.Errorf("a longest match of %d and run of %d units", o.Longest, o.LongestRun)
 	}
 	if o.Weight < 0 || o.Refill < 0 || o.Ring < 0 || (o.Weight > 0 && o.Refill == 0) {
 		return Result{}, fmt.Errorf("a weight of %d for refills of %d units through %d",
 			o.Weight, o.Refill, o.Ring)
 	}
-	if o.Version != 0 && (o.Version != ProtoVersion || unit != 2) {
-		return Result{}, fmt.Errorf("a version of %d at k = %d", o.Version, unit)
+	if o.Version != 0 && o.Version != ProtoVersion {
+		return Result{}, fmt.Errorf("a version of %d", o.Version)
 	}
 	if o.Passes < 0 {
 		return Result{}, fmt.Errorf("%d passes", o.Passes)
@@ -187,10 +192,13 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	}
 	if longestRun == 0 {
 		longestRun = RunMostAt(unit)
+		if o.Version == ProtoVersion {
+			longestRun = JumpRunMost
+		}
 	}
 	if o.Version == ProtoVersion {
-		near, longest = min(near, JumpNearMost), min(longest, JumpMost)
-		longestRun = min(longestRun, JumpRunMost)
+		near, longest = min(near, JumpNearMost(unit)), min(longest, JumpMost)
+		longestRun = min(longestRun, jumpAt(unit).runMost())
 	}
 	from, loop := -1, 0
 	if o.Loop >= 0 && n-o.Loop > o.Reach {
@@ -198,7 +206,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	}
 	r := newParser(units, parseOptions{unit, o.Reach, period, cap, o.Calls, o.Copies,
 		o.Depth, tries, near, longest, longestRun, o.Weight, o.Refill, o.Ring, from, loop,
-		o.Version == ProtoVersion})
+		o.Version == ProtoVersion, jumpCodes{}, tokenCycles{}})
 	r.edges, r.record = edges, record
 	if record {
 		r.found = map[int][]edge{}

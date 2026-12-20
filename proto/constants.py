@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The cycle constants of the parse, measured on the rig: small streams
 that differ by one token, decoded in refills of 16 units through a ring
-of 256 bytes, or of N for fastN, on a boundary of 256, at k = 2. Each
-constant is a difference of cycles over the same refills, so the unit
-moves and the entry and return of a refill cancel. go/maat/parser.go
-records the column of fast256.
+of 256 bytes, or of N for fastN, on a boundary of 256, at k = 2, or at
+the k of -k. Each constant is a difference of cycles over the same
+refills, so the unit moves and the entry and return of a refill cancel.
+go/maat/parser.go records the column of fast256 at each k.
 
-    python3 proto/constants.py [wrap] [fastN] ...
+    python3 proto/constants.py [-k 1|2|4] [wrap] [fastN] ...
 """
 
 import sys
@@ -26,10 +26,12 @@ def build(kind):
         return ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
     return BUILDS[kind]
 BUDGET = 16
+K = 2
+REPEATS = 48            # the repeats of one byte at k = 1
 
 
 class Stream:
-    """Tokens as bytes: version 3 for wrap, and the jump form of
+    """Tokens as bytes at k = K: version 3 for wrap, and the jump form of
     proto/MAAT_fast.S for the others."""
 
     def __init__(self, v3):
@@ -41,18 +43,25 @@ class Stream:
         return n if self.v3 else 256 - 2 * n
 
     def lit(self, n):
-        self.b += bytes([0x80, n] if self.v3 else [0x01, 256 - 2 * n])
+        if self.v3:
+            head = [0x80 | (n - 1)] if K == 1 else [0x80, n]
+        elif K == 1:
+            assert n <= 64 - REPEATS
+            head = [2 * (REPEATS + n) - 1]
+        else:
+            head = [0x01, 256 - 2 * n]
+        self.b += bytes(head)
         if self.data is None:
             self.data = len(self.b)
-        self.b += bytes(range(2 * n))
+        self.b += bytes(i & 0xFF for i in range(K * n))
         return self
 
     def mat(self, n, off):
-        self.b += bytes([self.control(n), 256 - (off if self.v3 else 2 * off)])
+        self.b += bytes([self.control(n), 256 - (off if self.v3 else K * off)])
         return self
 
     def far(self, n, off):
-        self.b += bytes([self.control(n), 0]) + (0x10000 - 2 * off).to_bytes(2, "big")
+        self.b += bytes([self.control(n), 0]) + (0x10000 - K * off).to_bytes(2, "big")
         return self
 
     def copy(self, n):
@@ -61,12 +70,12 @@ class Stream:
         return self
 
     def repeat(self, n):
-        self.b += bytes([256 - 2 * n, 1])
+        self.b += bytes([2 * n - 1] if K == 1 else [256 - 2 * n, 1])
         return self
 
     def literal_match(self, n, off):
         """A literal match: one unit, then a match of n units off units back."""
-        self.b += bytes([2 * n, 256 - 2 * off, 0x12, 0x34])
+        self.b += bytes([2 * n, 256 - K * off]) + bytes([0x12, 0x34, 0x56, 0x78][:K])
         return self
 
     def mark(self):
@@ -84,8 +93,9 @@ class Stream:
 
 def cycles(kind, stream, refills):
     source, symbols = build(kind)
-    code, labels = m.assemble(str(source), 2, MAAT_DEPTH=6, **symbols)
+    code, labels = m.assemble(str(source), K, MAAT_DEPTH=6, **symbols)
     ring = symbols.get("MAAT_ALIGNED") or 256
+    assert refills * BUDGET * K <= ring, "%d refills pass the end of a ring of %d bytes" % (refills, ring)
     machine = m.Machine(code, labels, stream)
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     out = []
@@ -159,10 +169,12 @@ def measure(build):
     if build == "wrap":
         return t
 
-    # The tokens of version 4. A repeat moves a unit in 8 cycles, 4 fewer
-    # than a match, and its row is the cycles beside 12 a unit.
+    # The tokens of version 4. A repeat moves a unit 4 cycles faster than
+    # a match, 8 at k = 4, and its row is the cycles beside the moves of a
+    # match.
+    save = 8 if K == 4 else 4
     t["repeat"] = t["match"] + refill2(
-        build, lambda s: s.mat(4, 8).repeat(4).mat(4, 8).mat(4, 8), 2) - base + 4 * 4
+        build, lambda s: s.mat(4, 8).repeat(4).mat(4, 8).mat(4, 8), 2) - base + save * 4
     t["literal match"] = t["match"] + refill2(
         build, lambda s: s.mat(4, 8).literal_match(3, 8).mat(4, 8).mat(4, 8), 2) - base
     cut = refill2(build, lambda s: s.mat(8, 8).repeat(16).mat(8, 8))
@@ -175,7 +187,11 @@ def measure(build):
 
 
 def main():
-    builds = sys.argv[1:] or ["wrap", "fast120", "fast256"]
+    global K
+    args = sys.argv[1:]
+    if args[:1] == ["-k"]:
+        K, args = int(args[1]), args[2:]
+    builds = args or ["wrap", "fast120", "fast256"]
     rows = {b: measure(b) for b in builds}
     names = []
     for b in builds:

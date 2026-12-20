@@ -48,7 +48,7 @@ func phrases(rnd *rand.Rand) []byte {
 // TestTheVersionFollowsD writes a file of D = 3 as version 3 with D at
 // bytes 18 and 19, a file of D = 1, or of a Depth of 0, as version 1 with
 // zero there, and a file of version 3 and D = 1 with 1 there; version 2
-// reads, and version 4 at k = 1 is an error.
+// reads, and version 5 is an error.
 func TestTheVersionFollowsD(t *testing.T) {
 	stream := []byte{0, 0, 0, 0}
 	deep := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Depth: 3, Stream: stream})
@@ -91,7 +91,7 @@ func TestTheVersionFollowsD(t *testing.T) {
 	flatWithD := Write(File{Unit: 1, Size: 4, Rewind: NoRewind, Reach: 100, Stream: stream})
 	flatWithD[19] = 2
 	wrong := bytes.Clone(deep)
-	wrong[2] = 4
+	wrong[2] = 5
 	for _, b := range [][]byte{none, flatWithD, wrong} {
 		if _, err := Read(b); err == nil {
 			t.Fatalf("the header % X reads", b[:HeaderSize])
@@ -443,4 +443,104 @@ func TestPassesKeepTheCheapest(t *testing.T) {
 	if fewer == 0 {
 		t.Fatal("four passes never wrote fewer bytes than one")
 	}
+}
+
+// TestVersion4AtEveryUnit packs every input at version 4 at k = 1, 2 and
+// 4, through a ring of 256 bytes, at weights of 0 and 32, in one pass and
+// in four, and decodes it. Every token is inside the jump form of its k.
+// Across the inputs, each k writes a repeat, a literal match and a literal
+// run.
+func TestVersion4AtEveryUnit(t *testing.T) {
+	for _, unit := range []int{1, 2, 4} {
+		var kinds [3]int
+		for _, input := range inputs() {
+			n := (len(input) + unit - 1) / unit
+			for _, loop := range []int{-1, 0, n / 2} {
+				for _, weight := range []int{0, 32} {
+					for _, passes := range []int{1, 4} {
+						o := DefaultOptions(unit)
+						o.Reach, o.Loop, o.Version, o.Passes = 256/unit, loop, ProtoVersion, passes
+						o.Weight, o.Refill, o.Ring = weight, 16, 256/unit
+						r, err := Pack(input, o)
+						if err != nil {
+							t.Fatalf("k=%d w=%d r=%d p=%d: %v", unit, weight, loop, passes, err)
+						}
+						f, err := Read(r.File)
+						if err != nil {
+							t.Fatal(err)
+						}
+						out, err := Decode(f, 1)
+						if err != nil || !bytes.Equal(out[:len(input)], input) {
+							t.Fatalf("k=%d w=%d r=%d p=%d: the output differs (%v)",
+								unit, weight, loop, passes, err)
+						}
+						got, ok := jumpKinds(r.File[HeaderSize:], unit)
+						if !ok {
+							t.Fatalf("k=%d w=%d r=%d p=%d: a token outside the jump form",
+								unit, weight, loop, passes)
+						}
+						for i := range kinds {
+							kinds[i] += got[i]
+						}
+					}
+				}
+			}
+		}
+		if kinds[0] == 0 || kinds[1] == 0 || kinds[2] == 0 {
+			t.Fatalf("k=%d: %d repeats, %d literal matches and %d literal runs",
+				unit, kinds[0], kinds[1], kinds[2])
+		}
+	}
+}
+
+// jumpKinds reports the repeats, literal matches and literal runs of a
+// stream of version 4 at unit size unit, and whether every token is inside
+// the jump form of that unit size: a control byte of a match, copy or
+// repeat 256 - 2n, a one-byte offset a multiple of unit bytes, and at k = 1
+// a repeat and a literal run of one byte.
+func jumpKinds(stream []byte, unit int) (kinds [3]int, ok bool) {
+	codes := jumpAt(unit)
+	for p := 0; p < len(stream); {
+		c := int(stream[p])
+		switch {
+		case c == 0:
+			p += 4
+		case c%2 != 0 && c < 0x80 && codes.repeats > 0:
+			if j := (c + 1) / 2; j <= codes.repeats {
+				kinds[0]++
+				p++
+			} else {
+				kinds[2]++
+				p += 1 + (j-codes.repeats)*unit
+			}
+		case c == 1:
+			b := int(stream[p+1])
+			if b == 0 || b%2 != 0 {
+				return kinds, false
+			}
+			kinds[2]++
+			p += 2 + (256-b)/2*unit
+		case c%2 != 0 || c == 0x80:
+			return kinds, false
+		case c < 0x80:
+			if b := int(stream[p+1]); b < 2 || (256-b)%unit != 0 {
+				return kinds, false
+			}
+			kinds[1]++
+			p += 2 + unit
+		default:
+			switch b := int(stream[p+1]); {
+			case b == 0:
+				p += 4
+			case b == 1 && codes.repeats == 0:
+				kinds[0]++
+				p += 2
+			case b == 1 || (256-b)%unit != 0:
+				return kinds, false
+			default:
+				p += 2
+			}
+		}
+	}
+	return kinds, true
 }

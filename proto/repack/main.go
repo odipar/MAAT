@@ -2,14 +2,15 @@
 // as a MAAT file whose header records the period of the table in units,
 // for the rig of proto/. Usage:
 //
-//	repack [-p rows] [-n bytes] [-fast] [-v4] [-w weight] [-passes n] out-dir tune.ymxr...
+//	repack [-p rows] [-n bytes] [-k unit] [-fast] [-v4] [-w weight] [-passes n] out-dir tune.ymxr...
 //
 // -p is the period in rows and -n the ring in bytes, both the writer's
-// where they are 0; the reach is the ring. -fast keeps every token inside
-// the jump form of proto/MAAT_fast.S: one-byte offsets of at most 127
-// units, matches and copies of at most 63 and literal runs of at most 127.
-// -v4 writes version 4 of proto/README.md: the jump form, inside the
-// limits of -fast, with the repeat and the literal match. -w is the weight
+// where they are 0; the reach is the ring. -k packs at that unit size, the
+// tune's where it is 0. -fast keeps every token inside the jump form of
+// proto/MAAT_fast.S: one-byte offsets of at most 254 bytes, matches and
+// copies of at most 63 units and literal runs of at most 127. -v4 writes
+// version 4 of proto/README.md: the jump form, inside the limits of -fast,
+// with the repeat and the literal match. -w is the weight
 // of the parse in cycles a byte, 0 for bytes alone. -passes parses up to n
 // times, each pass after the first planned with the calls of the pass
 // before, and keeps the cheapest. Each column is written to out-dir as
@@ -36,9 +37,10 @@ func main() {
 	v4 := flag.Bool("v4", false, "write version 4: the jump form, with the repeat and the literal match")
 	passes := flag.Int("passes", 0, "parse up to this many times, each pass after the first planned with the calls of the pass before")
 	weight := flag.Int("w", 0, "the weight of the parse in cycles a byte, 0 for bytes alone")
+	k := flag.Int("k", 0, "the unit size, 0 for the tune's")
 	flag.Parse()
 	if flag.NArg() < 2 {
-		fmt.Fprintln(os.Stderr, "usage: repack [-p rows] [-n bytes] [-fast] [-v4] [-w weight] [-passes n] out-dir tune.ymxr...")
+		fmt.Fprintln(os.Stderr, "usage: repack [-p rows] [-n bytes] [-k unit] [-fast] [-v4] [-w weight] [-passes n] out-dir tune.ymxr...")
 		os.Exit(2)
 	}
 	out := flag.Arg(0)
@@ -52,34 +54,50 @@ func main() {
 		p, err := dtx.ReadPayload4(f.Packed, h)
 		check(err)
 		t := f.Table
-		loop, err := dtx.Loop(t, p.Unit)
-		check(err)
-		replayed := loop >= 0 && t.Rows()*t.Width()/p.Unit-loop > p.Ring/p.Unit
-		period, err := dtx.PeriodOf(t.Rows(), t.Repeat(), t.Columns(), t.Width(),
-			p.Ring, p.Unit, replayed, p.Multiple)
-		check(err)
-		ring := p.Ring
-		if *rows > 0 {
-			period = *rows
+		unit := p.Unit
+		if *k > 0 {
+			unit = *k
 		}
+		loop, err := dtx.Loop(t, unit)
+		if err != nil && *k > 0 {
+			fmt.Fprintf(os.Stderr, "%s: skipped at k = %d: %v\n", name, unit, err)
+			continue
+		}
+		check(err)
+		replayed := loop >= 0 && t.Rows()*t.Width()/unit-loop > p.Ring/unit
+		period := *rows
+		if period == 0 {
+			period, err = dtx.PeriodOf(t.Rows(), t.Repeat(), t.Columns(), t.Width(),
+				p.Ring, unit, replayed, p.Multiple)
+			check(err)
+		}
+		ring := p.Ring
 		if *ringBytes > 0 {
 			ring = *ringBytes
 		}
-		budget := period * t.Width() / p.Unit
+		if period*t.Width()%unit != 0 {
+			check(fmt.Errorf("%s: a period of %d rows is not a whole number of units at k = %d",
+				name, period, unit))
+		}
+		budget := period * t.Width() / unit
 		base := strings.TrimSuffix(filepath.Base(name), ".ymxr")
 		for c := 0; c < t.Columns(); c++ {
 			if !p.IsLive(c) {
 				continue
 			}
-			o := maat.DefaultOptions(p.Unit)
-			o.Reach = ring / p.Unit
+			o := maat.DefaultOptions(unit)
+			o.Reach = ring / unit
 			o.Loop = loop
 			o.Period, o.Cap = budget, 65535
-			if *fast {
-				o.Near, o.Longest, o.LongestRun = 127, 63, 127
+			if *fast || *v4 {
+				o.Near, o.Longest = maat.JumpNearMost(unit), maat.JumpMost
+				o.LongestRun = min(maat.JumpRunMost, maat.RunMostAt(unit))
+				if *v4 {
+					o.LongestRun = maat.JumpRunMost
+				}
 			}
 			if *weight > 0 {
-				o.Weight, o.Refill, o.Ring = *weight, budget, ring/p.Unit
+				o.Weight, o.Refill, o.Ring = *weight, budget, ring/unit
 			}
 			if *v4 {
 				o.Version = maat.ProtoVersion
@@ -94,7 +112,7 @@ func main() {
 			}
 		}
 		fmt.Printf("%s: rows %d, columns %d, k %d, ring %d bytes, period %d rows, %d units\n",
-			base, t.Rows(), t.Columns(), p.Unit, ring, period, budget)
+			base, t.Rows(), t.Columns(), unit, ring, period, budget)
 	}
 }
 
