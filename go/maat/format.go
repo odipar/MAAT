@@ -14,7 +14,7 @@ const (
 	Version      = 3          // the third byte of the signature of a file whose spans contain calls
 	NestVersion  = 2          // a file whose spans contain calls, a frame a call
 	FlatVersion  = 1          // the version of a file whose spans do not contain a call
-	ProtoVersion = 4          // version 3 with the repeat and the literal match of proto/README.md, at k = 2
+	ProtoVersion = 4          // the jump form of proto/README.md at k = 2, with a repeat and a literal match
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
 	MatchMost    = 127        // the longest match, copy or call of one token, in units
@@ -29,9 +29,14 @@ const (
 	offsetDepth  = 18
 )
 
-// LiteralMatchMost is the longest match of a literal match of version 4, in
-// units.
-const LiteralMatchMost = 63
+// The limits of the jump form of version 4, in units: a match, copy or
+// repeat, and the match of a literal match; a literal run; and the offset
+// of the one-byte form.
+const (
+	JumpMost     = 63
+	JumpRunMost  = 127
+	JumpNearMost = 127
+)
 
 // Signature is magic, version and k in one long, of a file of D = depth.
 func Signature(unit, depth int) uint32 {

@@ -59,7 +59,8 @@ func costNear(kind Kind, length, offset, unit, near int) int {
 type Stream struct {
 	input []uint32
 	unit  int
-	near  int // the furthest offset of the one-byte form, in units
+	near  int  // the furthest offset of the one-byte form, in units
+	jump  bool // version 4: the jump form of proto/README.md
 	bytes []byte
 }
 
@@ -80,6 +81,28 @@ func (s *Stream) Bytes() []byte { return append([]byte(nil), s.bytes...) }
 func (s *Stream) put(v int)     { s.bytes = append(s.bytes, byte(v)) }
 func (s *Stream) putWord(v int) { s.put(v >> 8); s.put(v) }
 
+// control is the control byte of a match, copy or repeat of n units: n, or
+// in the jump form 256 - 2n, minus its bytes.
+func (s *Stream) control(n int) int {
+	checkLength(n)
+	if !s.jump {
+		return n
+	}
+	if n > JumpMost {
+		panic(fmt.Sprintf("a match, copy or repeat of %d in the jump form", n))
+	}
+	return 256 - 2*n
+}
+
+// offsetByte is the one-byte form of an offset of o units: 256 - o, or in
+// the jump form 256 - 2o, minus its bytes.
+func (s *Stream) offsetByte(o int) int {
+	if s.jump {
+		return 256 - 2*o
+	}
+	return 256 - o
+}
+
 // Write writes one token more and returns where it begins.
 func (s *Stream) Write(t Token) int {
 	start := len(s.bytes)
@@ -90,9 +113,16 @@ func (s *Stream) Write(t Token) int {
 		if length < 1 || length > RunMostAt(unit) {
 			panic(fmt.Sprintf("a literal run of %d", length))
 		}
-		if unit == 1 {
+		switch {
+		case s.jump:
+			if length > JumpRunMost {
+				panic(fmt.Sprintf("a literal run of %d in the jump form", length))
+			}
+			s.put(1)
+			s.put(256 - 2*length)
+		case unit == 1:
 			s.put(0x80 | (length - 1))
-		} else {
+		default:
 			s.put(0x80)
 			s.put(length)
 		}
@@ -103,9 +133,8 @@ func (s *Stream) Write(t Token) int {
 			}
 		}
 	case Repeat:
-		if unit == 2 { // version 4
-			checkLength(length)
-			s.put(length)
+		if s.jump {
+			s.put(s.control(length))
 			s.put(1)
 			break
 		}
@@ -114,32 +143,30 @@ func (s *Stream) Write(t Token) int {
 		}
 		s.put(0xC0 | (length - 1))
 	case LiteralMatch:
-		if unit != 2 || length < 2 || length > LiteralMatchMost+1 || t.Value < 1 || t.Value > s.near {
+		if !s.jump || length < 2 || length > JumpMost+1 || t.Value < 1 || t.Value > s.near {
 			panic(fmt.Sprintf("a literal match of %d units %d back", length, t.Value))
 		}
-		s.put(0xC0 + length - 1)
-		s.put(256 - t.Value)
+		s.put(2 * (length - 1))
+		s.put(s.offsetByte(t.Value))
 		s.putWord(int(s.input[t.Span]))
 	case Match:
-		checkLength(length)
 		offset := t.Value
 		if offset < 1 || offset*unit > FarMost {
 			panic(fmt.Sprintf("a match %d units back", offset))
 		}
-		s.put(length)
+		s.put(s.control(length))
 		if offset <= s.near {
-			s.put(256 - offset)
+			s.put(s.offsetByte(offset))
 		} else {
 			s.put(0)
 			s.putWord(65536 - offset*unit)
 		}
 	case Copy:
-		checkLength(length)
 		back := start + 4 - t.Value
 		if back > BackMost || t.Value < 0 || t.Value+length*unit > start {
 			panic(fmt.Sprintf("a copy %d bytes back", back))
 		}
-		s.put(length)
+		s.put(s.control(length))
 		s.put(0)
 		s.putWord(back)
 	case Call:

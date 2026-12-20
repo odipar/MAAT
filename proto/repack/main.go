@@ -8,9 +8,9 @@
 // where they are 0; the reach is the ring. -fast keeps every token inside
 // the jump form of proto/MAAT_fast.S: one-byte offsets of at most 127
 // units, matches and copies of at most 63 and literal runs of at most 127.
-// -v4 writes version 4, with the repeat and the literal match of
-// proto/README.md. -w is the weight of the parse in cycles a byte, 0 for
-// bytes alone. Each column is written to out-dir as tune-cNN.maat, at -v4
+// -v4 writes version 4 of proto/README.md: the jump form, inside the
+// limits of -fast, with the repeat and the literal match. -w is the weight
+// of the parse in cycles a byte, 0 for bytes alone. Each column is written to out-dir as tune-cNN.maat, at -v4
 // with the column beside it as tune-cNN.col, and a line a tune is printed.
 package main
 
@@ -30,7 +30,7 @@ func main() {
 	rows := flag.Int("p", 0, "the period in rows, 0 for the writer's")
 	ringBytes := flag.Int("n", 0, "the ring in bytes, 0 for the writer's")
 	fast := flag.Bool("fast", false, "keep every token inside the jump form of proto/MAAT_fast.S")
-	v4 := flag.Bool("v4", false, "write version 4, with the repeat and the literal match")
+	v4 := flag.Bool("v4", false, "write version 4: the jump form, with the repeat and the literal match")
 	weight := flag.Int("w", 0, "the weight of the parse in cycles a byte, 0 for bytes alone")
 	flag.Parse()
 	if flag.NArg() < 2 {

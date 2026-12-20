@@ -69,7 +69,8 @@ type parseOptions struct {
 	// units (-1 and 0 without a rewind).
 	near, longest, longestRun        int
 	weight, refill, ring, from, loop int
-	// proto writes the repeat and the literal match of version 4 at k = 2.
+	// proto writes version 4 at k = 2: the jump form, with the repeat and
+	// the literal match.
 	proto bool
 }
 
@@ -233,6 +234,7 @@ type parser struct {
 func newParser(input []uint32, o parseOptions) *parser {
 	stream := NewStream(input, o.unit)
 	stream.near = o.near
+	stream.jump = o.proto
 	return &parser{input: input, o: o, stream: stream,
 		callIndex: map[uint64][]int{}, copyIndex: map[uint64][]int{}, deepest: 1}
 }
@@ -280,7 +282,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		}
 		literalMatch, literalOffset := 0, 0
 		if r.o.proto && q0+1 < size && m.nearOffset[q0+1] <= r.o.near {
-			literalMatch = min(m.nearLength[q0+1], r.o.longest, LiteralMatchMost)
+			literalMatch = min(m.nearLength[q0+1], r.o.longest)
 			literalOffset = m.nearOffset[q0+1]
 		}
 		near, nearOffset := m.nearLength[q0], m.nearOffset[q0]

@@ -31,9 +31,10 @@ const (
 // leaves both out. A Weight of 0 parses for bytes alone, and the stream is
 // the same as without these fields.
 //
-// Version 4, at k = 2, writes a file of version 4: the repeat and the
-// literal match of proto/README.md, and one-byte offsets of at most 254
-// units. A Version of 0 writes version 1 or 3, as D sets.
+// Version 4, at k = 2, writes a file of version 4: the jump form of
+// proto/README.md, with the repeat and the literal match. It caps Near at
+// 127 units, Longest at 63 and LongestRun at 127. A Version of 0 writes
+// version 1 or 3, as D sets.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool
@@ -132,14 +133,15 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	if near == 0 {
 		near = NearMost
 	}
-	if o.Version == ProtoVersion {
-		near = min(near, NearMost-1) // an offset byte of 1 is a repeat
-	}
 	if longest == 0 {
 		longest = MatchMost
 	}
 	if longestRun == 0 {
 		longestRun = RunMostAt(unit)
+	}
+	if o.Version == ProtoVersion {
+		near, longest = min(near, JumpNearMost), min(longest, JumpMost)
+		longestRun = min(longestRun, JumpRunMost)
 	}
 	from, loop := -1, 0
 	if o.Loop >= 0 && n-o.Loop > o.Reach {
@@ -200,7 +202,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	// such a call, it is packed again without calls inside calls.
 	version, depth := FlatVersion, 1
 	if r.deepest > 1 {
-		frames, furthest := folds(stream, unit)
+		frames, furthest := folds(stream, unit, o.Version == ProtoVersion)
 		if furthest > BackMost {
 			o.Depth = 1
 			return parse(data, units, o, capped)

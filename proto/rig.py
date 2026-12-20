@@ -8,7 +8,8 @@ file.col beside it, which repack writes.
 
 wrap is 68k/MAAT_wrap.S on each file as written. fastN is
 proto/MAAT_fast.S for a ring of N bytes on a boundary of 256, fast256 or
-fast120 say, on each file rewritten in the jump form. Each column is
+fast120 say, on a file of version 4 as written, and on one of version 3
+rewritten in the jump form. Each column is
 decoded in calls of P units, the period its header records, through a
 ring of M*2 bytes: a call is split where the output reaches R or O, or
 where it would write past the ring's last byte, and a1 is set back to the
@@ -58,11 +59,11 @@ def settle(self, next_pc):
 m68k_cycles.Cycles._settle = settle
 
 
-def in_jump(stream, version):
-    """The stream in the jump form of proto/MAAT_fast.S: the control byte of
-    a match, copy or repeat of n units 256 - 2n, each one-byte offset of o
-    units 256 - 2o, a literal run of n units $01 and 256 - 2n, and at
-    version 4 a literal match of n units 2n."""
+def in_jump(stream):
+    """A stream of version 3 in the jump form of proto/MAAT_fast.S: the
+    control byte of a match or copy of n units 256 - 2n, each one-byte
+    offset of o units 256 - 2o, and a literal run of n units $01 and 256 -
+    2n."""
     s = bytearray(stream)
     p = 0
     while p < len(s):
@@ -72,24 +73,17 @@ def in_jump(stream, version):
             assert n <= 127, "a literal run of %d units" % n
             s[p], s[p + 1] = 0x01, 256 - 2 * n
             p += 2 + 2 * n
-        elif c > 0xC0 and version == 4:
-            back = 256 - s[p + 1]
-            assert back <= 127, "a one-byte offset of %d units" % back
-            s[p], s[p + 1] = 2 * (c - 0xC0), 256 - 2 * back
-            p += 4
         elif c == 0:
             p += 4
         else:
             assert c <= 63, "a match or copy of %d units" % c
             s[p] = 256 - 2 * c
-            b = s[p + 1]
-            if b == 0:
+            if s[p + 1] == 0:
                 p += 4
                 continue
-            if b != 1 or version != 4:
-                back = 256 - b
-                assert back <= 127, "a one-byte offset of %d units" % back
-                s[p + 1] = 256 - 2 * back
+            back = 256 - s[p + 1]
+            assert back <= 127, "a one-byte offset of %d units" % back
+            s[p + 1] = 256 - 2 * back
             p += 2
     assert p == len(s)
     return bytes(s)
@@ -121,7 +115,7 @@ def run(kind, path, code, labels, aligned):
     rewind = None if rewind == 0xFFFFFFFF else rewind // 2
     reach = int.from_bytes(raw[12:14], "big")
     period = int.from_bytes(raw[14:16], "big")
-    stream = raw[20:] if kind == "wrap" else in_jump(raw[20:], raw[2])
+    stream = raw[20:] if kind == "wrap" or raw[2] == 4 else in_jump(raw[20:])
     scale = 1 if kind == "wrap" else 2      # MAAT_fast.S counts bytes
     ring = reach * 2
     assert aligned in (0, ring), "%s has a ring of %d bytes" % (path, ring)

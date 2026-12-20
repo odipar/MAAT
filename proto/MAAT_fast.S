@@ -14,12 +14,12 @@
 ;       MAAT_ALIGNED    equ     120     ; a ring of 120 bytes on a boundary
 ;               include "MAAT_fast.S"
 ;
-; It reads the jump form of a stream of version 3, or of the version 4 of
-; proto/README.md, which proto/rig.py writes from a file whose matches and
-; copies are at most 63 units, whose literal runs are at most 127 units and
-; whose one-byte offsets are at most 127 units. A control byte is minus the
-; bytes of the token, the distance of the jump into a ladder of moves, or a
-; positive code:
+; It reads a stream of the version 4 of proto/README.md as written, and
+; one of version 3 that proto/rig.py rewrites in the same form, from a
+; file whose matches and copies are at most 63 units, whose literal runs
+; are at most 127 units and whose one-byte offsets are at most 127 units.
+; A control byte is minus the bytes of the token, the distance of the jump
+; into a ladder of moves, or a positive code:
 ;
 ;   match or copy   256 - 2n for n units, then 256 - 2o for o units back,
 ;                   or 0 and the word of the long form

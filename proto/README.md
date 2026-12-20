@@ -39,42 +39,40 @@ refills, and the parse prices a token cut there.
 
 ## Version 4
 
-Version 4 is version 3 at k = 2 with two tokens more:
+Version 4 is version 3 at k = 2 in the jump form, the form the decoder
+reads, with two tokens more. The control byte of a token is minus its
+bytes, the distance of the jump into a ladder of moves, or a positive
+code, and a one-byte offset counts bytes:
 
-- a repeat of n units, the unit before the write position n times, 1 to
-  127: `n`, then `$01`. In version 3 an offset byte of 1 is a match 255
-  units back, and version 4 reaches at most 254 units in the one-byte
-  form.
-- a literal match: one literal unit, then a match of n units o units back
-  from behind it, n from 1 to 63: `$C0` + n, then `256 - o`, then the
-  unit. In version 3 a control byte of `$81` to `$FF` at k = 2 is an
-  error.
-
-The third byte of the signature is 4, and bytes 18 and 19 are D, as at
-version 3. A reader of version 3 rejects the file. doc/SPEC.md defines
-versions 1 to 3, and version 4 is this folder's.
-
-## The jump form
-
-The decoder reads the jump form of a stream of version 3 or 4 at k = 2.
-Its control byte is minus the bytes of the token, the distance of the
-jump into a ladder of moves, or a positive code, and its one-byte offset
-counts bytes:
-
-| Token | Version 3 or 4 | The jump form |
+| Token | Version 3 | Version 4 |
 |---|---|---|
 | match or copy of n units | `n`, then `b` | `256 - 2n`, then `b` |
 | one-byte offset of o units | `b` = `256 - o` | `b` = `256 - 2o` |
-| repeat of n units, version 4 | `n`, then `$01` | `256 - 2n`, then `$01` |
 | literal run of n units | `$80`, then `n` | `$01`, then `256 - 2n` |
-| literal match of n units, version 4 | `$C0` + n, then `b`, then the unit | `2n`, then `b`, then the unit |
 | call, loop token, end code | `$00` | `$00` |
 
+The long form, an offset byte of 0 and a word, and the words of a call
+and a copy are as in version 3. The two tokens more:
+
+- a repeat of n units, the unit before the write position n times:
+  `256 - 2n`, then `$01`.
+- a literal match: one literal unit, then a match of n units o units back
+  from behind it: `2n`, then `256 - 2o`, then the unit.
+
+A match, copy or repeat is 1 to 63 units, the match of a literal match 1
+to 63, a literal run 1 to 127 and a one-byte offset 1 to 127. A control
+byte or offset byte is even, but for the `$01` of a literal run and of a
+repeat; an odd one elsewhere is an error, and so is a control byte of
+`$80`. The third byte of the signature is 4, and bytes 18 and 19 are D,
+as at version 3. Version 4 is defined at k = 2, and a reader of version 3
+rejects the file. doc/SPEC.md defines versions 1 to 3, and version 4 is
+this folder's.
+
 The decoder adds the control byte to the budget, which counts bytes, and
-jumps by it. A match or copy is at most 63 units, a literal run at most
-127 and a one-byte offset at most 127, which `-fast` sets in `repack`.
-`rig.py` rewrites such a file in place: each token keeps its length, so
-calls and copies keep their offsets.
+jumps by it. `rig.py` reads a file of version 4 as written. It rewrites a
+file of version 3 in the jump form, where `-fast` in `repack` keeps the
+file inside the limits above: each token keeps its length, so calls and
+copies keep their offsets.
 
 A match adds its offset byte to the low byte of the write position, and
 a carry marks a source in the ring. The tests for the long form, an
