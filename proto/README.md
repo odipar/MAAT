@@ -11,7 +11,7 @@ figures themselves are in the issue.
 
 | Path | What it is |
 |---|---|
-| `MAAT_fast.S` | The decoder, k = 2, in two builds: any ring, and a ring of 256 bytes on a boundary of 256 (`MAAT_ALIGNED` 1) |
+| `MAAT_fast.S` | The decoder, k = 2: a build for any ring, and one for a ring of N bytes on a boundary of 256 (`MAAT_ALIGNED` N, even, at most 256) |
 | `rig.py` | Cycles a refill and an output byte of a decoder on MAAT files, every output byte compared with `bin/dmaat` |
 | `constants.py` | The cycles of each kind of token and cut on each decoder, which the weighted parse uses |
 | `bottom.py` | Bytes and cycles of runs against a first run, in all and as the mean of the tunes |
@@ -19,9 +19,20 @@ figures themselves are in the issue.
 
 The Go packer in `go/maat` has the parse: `Options.Near` is the furthest
 offset of the one-byte form, and `Options.Weight`, `Refill` and `Ring`
-weigh the cycles of `MAAT_fast.S` with the bytes. With the four at 0 the
-packer writes the streams it writes without them; the Java and C#
-packers do not have them yet.
+weigh the cycles of `MAAT_fast.S` with the bytes: each token, a cut at a
+refill's end, a match whose source is behind the ring's first byte, and
+a cut at the ring's end where the ring is not a multiple of the refill.
+With the four at 0 the packer writes the streams it writes without them;
+the Java and C# packers do not have them yet.
+
+## The ring
+
+The build for a ring of N bytes on a boundary of 256 reads a source with
+one byte add, at any even N up to 256. Where N is a multiple of the
+refill, the ring ends where a refill ends, and the caller makes one call
+a refill: 120 or 240 bytes at 30 rows of k = 2. At 128 or 256 bytes the
+caller splits a refill at the ring's end, every 64/15 or 128/15 refills,
+and the parse prices a token cut there.
 
 ## The stream the decoder reads
 
@@ -56,6 +67,8 @@ decoded by MAAT_wrap.S and by the aligned build:
     python3 proto/bottom.py /tmp/today.txt /tmp/w32.txt
     python3 proto/constants.py
 
-The tunes are numbered in the order of their names, as in the issue.
-`rig.py` decodes the first pass and three passes of the loop section;
-`REPEATS` sets another count.
+For a ring of 120 bytes, run `repack` with `-n 120` and `rig.py` with
+`fast120`. The tunes are numbered in the order of their names, as in the
+issue. `rig.py` decodes the first pass and three passes of the loop
+section; `REPEATS` sets another count. Each run of `rig.py` is one
+process at a full core: run a few at a time.

@@ -3,11 +3,12 @@
 REPEATS passes of the loop section (3 where it is not set), against the
 output of dmaat -r.
 
-    python3 proto/rig.py wrap|fast|fast256 file.maat ...
+    python3 proto/rig.py wrap|fast|fastN file.maat ...
 
 wrap is 68k/MAAT_wrap.S on each file as written. fast is proto/MAAT_fast.S
 on each file with every one-byte match offset rewritten in bytes, and
-fast256 its build for a ring of 256 bytes on a boundary of 256. Each
+fastN its build for a ring of N bytes on a boundary of 256, fast256 or
+fast120 say. Each
 column is decoded in calls of P units, the period its header records,
 through a ring of M*2 bytes: a call is split where the output reaches R
 or O, or where it would write past the ring's last byte, and a1 is set back
@@ -32,8 +33,15 @@ import maat68k as m  # noqa: E402
 import m68k_cycles  # noqa: E402
 
 BUILDS = {"wrap": (ROOT / "68k" / "MAAT_wrap.S", {}),
-          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0}),
-          "fast256": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 1})}
+          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0})}
+
+
+def build(kind):
+    """The source and symbols of a build: fastN is the aligned build for a
+    ring of N bytes."""
+    if kind.startswith("fast") and kind[4:].isdigit():
+        return ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
+    return BUILDS[kind]
 REPEATS = int(os.environ.get("REPEATS", "3"))
 
 BY_PC = collections.Counter()
@@ -76,7 +84,7 @@ def expected(raw, passes):
                           input=raw, capture_output=True, check=True).stdout
 
 
-def run(kind, path, code, labels):
+def run(kind, path, code, labels, aligned):
     raw = open(path, "rb").read()
     assert raw[3] == 2, "%s is not of k = 2" % path
     size = int.from_bytes(raw[4:8], "big") // 2
@@ -86,6 +94,7 @@ def run(kind, path, code, labels):
     period = int.from_bytes(raw[14:16], "big")
     stream = raw[20:] if kind == "wrap" else in_bytes(raw[20:])
     ring = reach * 2
+    assert aligned in (0, ring), "%s has a ring of %d bytes" % (path, ring)
     want = expected(raw, 1 + REPEATS)
     machine = m.Machine(code, labels, stream)
     machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
@@ -128,12 +137,12 @@ def run(kind, path, code, labels):
 
 def main():
     kind = sys.argv[1]
-    source, symbols = BUILDS[kind]
+    source, symbols = build(kind)
     code, labels = m.assemble(str(source), 2, MAAT_DEPTH=6, **symbols)
     first, loop = [], []
     stream_bytes = 0
     for path in sys.argv[2:]:
-        f, l, b = run(kind, path, code, labels)
+        f, l, b = run(kind, path, code, labels, symbols.get("MAAT_ALIGNED", 0))
         first += f
         loop += l
         stream_bytes += b

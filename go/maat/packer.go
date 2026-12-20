@@ -22,9 +22,11 @@ const (
 // where it is 0: 127 keeps every such offset inside a byte at k = 2 once
 // it counts bytes, as proto/README.md defines. Weight above 0 parses for
 // the cycles of the decoder in proto/ as well as the bytes, at Weight
-// cycles a byte, for refills of Refill units through a ring of Ring units
-// (0 where the ring is a multiple of the refill). A Weight of 0 parses for
-// bytes alone, and the stream is the same as without these fields.
+// cycles a byte, for refills of Refill units through a ring of Ring units:
+// a match whose source is behind the ring's first byte, and where the ring
+// is not a multiple of the refill, a cut at the ring's end. A Ring of 0
+// leaves both out. A Weight of 0 parses for bytes alone, and the stream is
+// the same as without these fields.
 type Options struct {
 	Unit, Reach, Period, Cap, Loop int
 	Calls, Copies                  bool

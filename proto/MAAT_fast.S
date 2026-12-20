@@ -12,7 +12,7 @@
 ;
 ;       MAAT_UNIT       equ     2
 ;       MAAT_DEPTH      equ     6
-;       MAAT_ALIGNED    equ     1       ; a ring of 256 bytes on a boundary
+;       MAAT_ALIGNED    equ     256     ; a ring of 256 bytes on a boundary
 ;               include "MAAT_fast.S"
 ;
 ; The calls, the registers and the caller's part are those of MAAT_wrap.S,
@@ -33,10 +33,13 @@
 ; and goes on from its first. Copies, and matches in the long form, go
 ; through the segment loop of MAAT_wrap.S.
 ;
-; Where MAAT_ALIGNED is 1, the ring is 256 bytes on a boundary of 256: the
-; source is a1 with d2 added to its low byte, and the carry marks a source
-; behind the ring's first byte. A match 256 bytes back at the ring's first
-; byte goes to the segment loop.
+; Where MAAT_ALIGNED is N above 0, the ring is N bytes on a boundary of
+; 256, N even and at most 256: the source is a1 with d2 added to its low
+; byte, and the carry marks a source behind the ring's first byte, which
+; is then 256 - N bytes before the sum. At N = 256 a match 256 bytes back
+; at the ring's first byte goes to the segment loop. A ring that is a
+; multiple of the refill ends where a refill ends, so the caller makes one
+; call a refill.
 ; -----------------------------------------------------------------------------
 
         .if MAAT_UNIT<>2
@@ -48,6 +51,12 @@
         .if ^^defined MAAT_ALIGNED
         .else
 MAAT_ALIGNED    equ     0
+        .endif
+        .if MAAT_ALIGNED>256
+        .error "MAAT_ALIGNED is a ring of at most 256 bytes"
+        .endif
+        .if MAAT_ALIGNED&1
+        .error "MAAT_ALIGNED is an even count of bytes"
         .endif
 
 ; The units from a source behind the ring's first byte to its last byte.
@@ -169,7 +178,11 @@ maat_mwrap:
         .if MAAT_ALIGNED
         moveq   #0,d4
         sub.b   d5,d4                   ; bytes to the ring's end
+        .if MAAT_ALIGNED=256
         beq.s   maat_mring              ; 256 bytes back, at the ring's start
+        .else
+        lea     MAAT_ALIGNED-256(a3),a3 ; the source in the ring
+        .endif
         .else
         lea     (a1,d2.w),a3
         swap    d0
@@ -193,7 +206,7 @@ maat_wladder:
         .endr
 maat_wend:
         bra.w   maat_match
-        .if MAAT_ALIGNED
+        .if MAAT_ALIGNED=256
 maat_mring:
         move.w  d3,d4
         bra.w   maat_segment

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The cycle constants of the parse, measured on the rig: small streams
 that differ by one token, decoded in refills of 16 units through a ring
-of 256 bytes on a boundary of 256, at k = 2. Each constant is a
-difference of cycles over the same refills, so the unit moves and the
-entry and return of a refill cancel. go/maat/parser.go records the
-column of fast256.
+of 256 bytes, or of N for fastN, on a boundary of 256, at k = 2. Each
+constant is a difference of cycles over the same refills, so the unit
+moves and the entry and return of a refill cancel. go/maat/parser.go
+records the column of fast256.
 
-    python3 proto/constants.py [wrap] [fast] [fast256]
+    python3 proto/constants.py [wrap] [fast] [fastN] ...
 """
 
 import sys
@@ -17,10 +17,16 @@ sys.path.insert(0, str(ROOT / "68k" / "test" / "emu"))
 import maat68k as m  # noqa: E402
 
 BUILDS = {"wrap": (ROOT / "68k" / "MAAT_wrap.S", {}),
-          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0}),
-          "fast256": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 1})}
+          "fast": (ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": 0})}
+
+
+def build(kind):
+    """The source and symbols of a build: fastN is the aligned build for a
+    ring of N bytes."""
+    if kind.startswith("fast") and kind[4:].isdigit():
+        return ROOT / "proto" / "MAAT_fast.S", {"MAAT_ALIGNED": int(kind[4:])}
+    return BUILDS[kind]
 BUDGET = 16
-RING = 256
 
 
 class Stream:
@@ -64,15 +70,16 @@ class Stream:
         return bytes(self.b)
 
 
-def cycles(build, stream, refills):
-    source, symbols = BUILDS[build]
+def cycles(kind, stream, refills):
+    source, symbols = build(kind)
     code, labels = m.assemble(str(source), 2, MAAT_DEPTH=6, **symbols)
+    ring = symbols.get("MAAT_ALIGNED") or 256
     machine = m.Machine(code, labels, stream)
-    machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=RING, a5=m.CALLS_TOP)
+    machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=ring, a5=m.CALLS_TOP)
     out = []
     for _ in range(refills):
         out.append(machine.call("MAAT_resume", d3=BUDGET))
-        if machine.get(m.A[1]) == m.RING + RING:
+        if machine.get(m.A[1]) == m.RING + ring:
             machine.set(m.A[1], m.RING)
     return out
 
@@ -140,7 +147,7 @@ def measure(build):
 
 
 def main():
-    builds = sys.argv[1:] or list(BUILDS)
+    builds = sys.argv[1:] or ["wrap", "fast", "fast256"]
     rows = {b: measure(b) for b in builds}
     names = list(next(iter(rows.values())))
     print("%-18s" % "cycles" + "".join("%8s" % b for b in builds))

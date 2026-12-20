@@ -69,10 +69,7 @@ func main() {
 			o.Period, o.Cap = budget, 65535
 			o.Near = *near
 			if *weight > 0 {
-				o.Weight, o.Refill = *weight, budget
-				if (ring/p.Unit)%budget != 0 {
-					o.Ring = ring / p.Unit
-				}
+				o.Weight, o.Refill, o.Ring = *weight, budget, ring/p.Unit
 			}
 			r, err := maat.Pack(t.Column(c), o)
 			check(err)

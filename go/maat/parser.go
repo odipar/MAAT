@@ -69,8 +69,9 @@ type parseOptions struct {
 	near, weight, refill, ring, from, loop int
 }
 
-// The cycles of a token on proto/MAAT_fast.S at MAAT_ALIGNED 1, beside its
-// unit moves, and of a cut inside it, as proto/constants.py measures them.
+// The cycles of a token on proto/MAAT_fast.S at a MAAT_ALIGNED above 0,
+// beside its unit moves, and of a cut inside it, as proto/constants.py
+// measures them.
 const (
 	cycLiterals = 96
 	cycNear     = 142
@@ -81,6 +82,11 @@ const (
 	cutNear     = 78
 	cutFar      = 80
 	cutCopy     = 150
+	// A match in the one-byte form whose source is behind the ring's first
+	// byte: the source ends before the ring's last byte, or goes on from
+	// its first byte.
+	wrapEnds = 40
+	wrapOn   = 114
 )
 
 // crossings is the expected count of refill ends inside a token of n units
@@ -98,17 +104,39 @@ func (o parseOptions) crossings(at, n int) int {
 }
 
 // ends is the expected count of the multiples of period inside a token,
-// times 1024. Where the stream reads the token once it is the count. A
-// rewind replays a token at or behind the rewind point L units further on
-// every pass, so over the passes a unit that is a multiple of g =
-// gcd(L, period) is an end in g/period of them, and any other unit in none.
+// times 1024.
 func (o parseOptions) ends(at, n, period int) int {
+	return o.between(at, at+n-1, at, period)
+}
+
+// between is the expected count of the multiples of period in (lo, hi],
+// times 1024, for a token at unit at. Where the stream reads the token once
+// it is the count. A rewind replays a token at or behind the rewind point L
+// units further on every pass, so over the passes a unit that is a
+// multiple of g = gcd(L, period) is an end in g/period of them, and any
+// other unit in none.
+func (o parseOptions) between(lo, hi, at, period int) int {
 	g, scale := period, 1024
 	if o.from >= 0 && at >= o.from {
 		g = gcd(o.loop, period)
 		scale = 1024 * g / period
 	}
-	return scale * ((at+n-1)/g - at/g)
+	return scale * (hi/g - lo/g)
+}
+
+// wraps is the expected cycles of a match in the one-byte form of n units
+// at unit at, offset units back, whose source is behind the ring's first
+// byte. A ring's end between the source and unit at puts the source
+// behind the ring's first byte, and one inside the source makes it go on
+// from that byte.
+func (o parseOptions) wraps(at, n, offset int) int {
+	if o.weight == 0 || o.ring == 0 {
+		return 0
+	}
+	source := at - offset
+	split := min(at, source+n-1)
+	return (wrapOn*o.between(source, split, at, o.ring) +
+		wrapEnds*o.between(split, at, at, o.ring)) / 1024
 }
 
 func gcd(a, b int) int {
@@ -138,7 +166,7 @@ func (o parseOptions) replayed(t Token, at int) int {
 		cycles, cut = cycCopy, cutCopy
 	case Match:
 		if t.Value <= o.near {
-			cycles, cut = cycNear, cutNear
+			cycles, cut = cycNear+o.wraps(at, t.Length, t.Value), cutNear
 		}
 	}
 	return cycles + cut*o.crossings(at, t.Length)/1024
@@ -222,7 +250,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		if unit == 1 {
 			repeat = min(m.run[q0], RunMost)
 		}
-		near := m.nearLength[q0]
+		near, nearOffset := m.nearLength[q0], m.nearOffset[q0]
 		far := m.farLength[q0]
 		farCost := costNear(Match, 1, m.farOffset[q0], unit, r.o.near)
 		literals := min(runMost, size-q0)
@@ -256,7 +284,8 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 			}
 			for n := 1; n <= near; n++ {
 				q := q0 + n
-				if v := r.o.price(2, cycNear, cutNear, at, n) + cost[level(q)][q]; v < best {
+				if v := r.o.price(2, cycNear, cutNear, at, n) + r.o.wraps(at, n, nearOffset) +
+					cost[level(q)][q]; v < best {
 					best, pick = v, n<<3|chooseNear
 				}
 			}
