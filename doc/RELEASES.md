@@ -29,10 +29,46 @@ environment, a file in and the same bytes back.
 A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
-format's: the format is 3, and 1 for a file whose spans do not contain a
-call ([SPEC.md](SPEC.md) 8), and a module is versioned from v0.
+format's: the tools write version 3, and 1 for a file whose spans do not
+contain a call, and under `-f` version 4 ([SPEC.md](SPEC.md) 8). A module
+is versioned from v0.
 
 ## Published
+
+### go/v0.4.0, 2026-12-21
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.4.0>, built from the
+commit tagged `go/v0.4.0`.
+
+- **Format version 4, the jump form** (SPEC.md 3.9): version 3 in which
+  the control byte of a match, copy or repeat is minus twice its units,
+  the distance a 68000 decoder jumps into its ladder of moves, and a
+  one-byte offset counts bytes. Two tokens use codes the jump form leaves
+  unused: the repeat of the unit before the write position at every k,
+  and the literal match, one literal unit and then a match. The readers
+  of `go/v0.3.0` reject a file of version 4; the readers of this release,
+  in the Go, Java and C# trees and `dmaat`, read versions 1 to 4.
+- **68k/MAAT_fast.S decodes version 4** at k = 1, 2 and 4 through a ring
+  of at most 256 bytes on a boundary of 256, in calls of at most 32 units
+  at k = 1 and 16 at k = 2 and 4 (decoders.md). At k = 2, a ring of 256
+  bytes and 30 rows a refill, the 177 live columns of the eleven tunes of
+  issue #7 decode at 12.57 cycles an output byte, 36.7% fewer than
+  version 3 under MAAT_wrap.S, from 5.8% fewer stream bytes.
+- **`maat -fF` writes version 4** for MAAT_fast.S, refilled F units a
+  call through a ring of the reach, at most 256 bytes: a parse that
+  prices each token at 128 times its bytes plus its cycles on the
+  decoder, in four passes, each planned with the calls the pass before
+  found. The three trees write the same bytes. In the API,
+  `maat.JumpOptions(unit, ring, refill)` in Go, `MaatPacker.Options.jump`
+  in Java and `MaatPacker.Options.Jump` in C# return these options;
+  `Version`, `Weight`, `Refill`, `Ring`, `Passes`, `Near`, `Longest` and
+  `LongestRun` set them one at a time, and with all eight at 0 the packer
+  writes the bytes of `go/v0.3.0`.
+- **The defaults are k = 2 and a ring of 256 bytes.** Without `-k` and
+  `-m`, `maat` in the three trees packs at k = 2 and a reach of 256/K
+  units, where it packed at k = 1 and a reach of 32768/K. MAAT.S,
+  MAAT_wrap.S and MAAT_ring.S build at a `MAAT_UNIT` of 2 where it is not
+  set, and MAAT_fast.S at k = 2 and a ring of 256 bytes.
 
 ### go/v0.3.0, 2026-12-07
 

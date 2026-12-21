@@ -17,16 +17,75 @@ public static class MaatPacker
     /// <summary>The latest tokens a call is tried at, where D is 1.</summary>
     public const int FlatTries = 16;
 
+    /// <summary>The weight of Options.Jump: the sum of the changes of bytes
+    /// and cycles a tune is the least from a weight of 128 to 256.</summary>
+    public const int JumpWeight = 128;
+
+    /// <summary>The passes of Options.Jump: four passes write the bytes of
+    /// nine.</summary>
+    public const int JumpPasses = 4;
+
+    /// <summary>The most units a call of 68k/MAAT_fast.S writes at unit size
+    /// unit: the moves of its ladders, MAAT_RUNG.</summary>
+    public static int JumpBudgetMost(int unit) => unit == 1 ? 32 : 16;
+
     /// <summary>
     /// How a stream is packed: the unit size, the reach in units, the
     /// period and the cap (both 0 for none), the loop point in units or -1,
     /// whether copies and calls are written, and Depth, the most calls open
     /// at once. D of the file is the most frames open at once, Depth at
     /// most.
+    ///
+    /// Near is the furthest offset of the one-byte form in units, NearMost
+    /// where it is 0. Longest is the longest match or copy in units,
+    /// MatchMost where it is 0, and LongestRun the longest literal run in
+    /// units, that of the unit size where it is 0. A Weight above 0 parses
+    /// for the cycles of 68k/MAAT_fast.S as well as the bytes, at Weight
+    /// cycles a byte, for refills of Refill units through a ring of Ring
+    /// units: a match whose source is behind the ring's first byte, and
+    /// where the ring is not a multiple of the refill, a cut at the ring's
+    /// end. A Ring of 0 leaves both out. A Weight of 0 parses for bytes
+    /// alone.
+    ///
+    /// A Version of 4 writes a file of version 4: the jump form of
+    /// doc/SPEC.md 3.9, with the repeat and the literal match. It caps Near
+    /// at 254 bytes, Longest at 63 units and LongestRun at 127, or 16 at k =
+    /// 1, and a LongestRun of 0 is that cap. A Version of 0 writes version 1
+    /// or 3, as D sets.
+    ///
+    /// Passes above 1 parses up to Passes times. Each pass after the first
+    /// plans with the calls the pass before found at each unit, and Pack
+    /// keeps the pass whose tokens cost the least. A parse under the cap, or
+    /// without calls, is one pass, and so is a Passes of 0 or 1.
     /// </summary>
     public sealed record Options(int Unit, int Reach, int Period, int Cap, int Loop,
             bool Calls, bool Copies, int Depth)
     {
+        /// <summary>The furthest offset of the one-byte form, in units, or
+        /// 0.</summary>
+        public int Near { get; init; }
+
+        /// <summary>The longest match or copy, in units, or 0.</summary>
+        public int Longest { get; init; }
+
+        /// <summary>The longest literal run, in units, or 0.</summary>
+        public int LongestRun { get; init; }
+
+        /// <summary>The cycles a byte weighs, or 0.</summary>
+        public int Weight { get; init; }
+
+        /// <summary>The units of a refill, where Weight is above 0.</summary>
+        public int Refill { get; init; }
+
+        /// <summary>The units of the ring, or 0.</summary>
+        public int Ring { get; init; }
+
+        /// <summary>The version written: 4, or 0 for 1 or 3.</summary>
+        public int Version { get; init; }
+
+        /// <summary>The most passes of the parse.</summary>
+        public int Passes { get; init; }
+
         /// <summary>Options of D = 1.</summary>
         public Options(int unit, int reach, int period, int cap, int loop, bool calls,
                 bool copies)
@@ -55,6 +114,41 @@ public static class MaatPacker
 
         /// <summary>These options without copies and calls.</summary>
         public Options Plain() => this with { Calls = false, Copies = false };
+
+        /// <summary>The options of version 4 for 68k/MAAT_fast.S at unit size
+        /// unit, through a ring of ring bytes, refilled refill units at a
+        /// time: a reach of the ring, the parse weighed at JumpWeight cycles
+        /// a byte in JumpPasses passes, D = 6, without a cap or a
+        /// loop.</summary>
+        /// <exception cref="ArgumentException">where the ring is not a
+        /// multiple of the unit size up to 256 bytes, or the refill is not 1
+        /// to JumpBudgetMost</exception>
+        public static Options Jump(int unit, int ring, int refill)
+        {
+            if (MaatFormat.CheckUnit(unit) is string problem)
+            {
+                throw new ArgumentException(problem);
+            }
+            if (ring < unit || ring > 256 || ring % unit != 0)
+            {
+                throw new ArgumentException(
+                        $"a ring of {ring} bytes is not a multiple of {unit} up to 256");
+            }
+            int budget = JumpBudgetMost(unit);
+            if (refill < 1 || refill > budget)
+            {
+                throw new ArgumentException($"a refill of {refill} units is not 1..{budget}");
+            }
+            return Of(unit) with
+            {
+                Reach = ring / unit,
+                Version = MaatFormat.JumpVersion,
+                Passes = JumpPasses,
+                Weight = JumpWeight,
+                Refill = refill,
+                Ring = ring / unit,
+            };
+        }
     }
 
     /// <summary>
@@ -94,6 +188,35 @@ public static class MaatPacker
         {
             throw new ArgumentException($"a D of {o.Depth} is not 1..{MaatFormat.DepthMost}");
         }
+        if (o.Near < 0 || o.Near > MaatFormat.NearMost)
+        {
+            throw new ArgumentException($"a one-byte reach of {o.Near} is not"
+                    + $" 0..{MaatFormat.NearMost}");
+        }
+        int runMost = MaatFormat.RunMostAt(unit);
+        if (o.Version == MaatFormat.JumpVersion)
+        {
+            runMost = Math.Max(runMost, MaatFormat.JumpRunMost);
+        }
+        if (o.Longest < 0 || o.Longest > MaatFormat.MatchMost || o.LongestRun < 0
+                || o.LongestRun > runMost)
+        {
+            throw new ArgumentException($"a longest match of {o.Longest} and run of"
+                    + $" {o.LongestRun} units");
+        }
+        if (o.Weight < 0 || o.Refill < 0 || o.Ring < 0 || (o.Weight > 0 && o.Refill == 0))
+        {
+            throw new ArgumentException($"a weight of {o.Weight} for refills of {o.Refill}"
+                    + $" units through {o.Ring}");
+        }
+        if (o.Version != 0 && o.Version != MaatFormat.JumpVersion)
+        {
+            throw new ArgumentException($"a version of {o.Version}");
+        }
+        if (o.Passes < 0)
+        {
+            throw new ArgumentException($"{o.Passes} passes");
+        }
         uint[] units = MaatFormat.Split(data, unit);
         int n = units.Length;
         if (o.Loop >= n)
@@ -122,12 +245,78 @@ public static class MaatPacker
     /// <paramref name="o"/> either way.</summary>
     private static Result Parse(byte[] data, uint[] units, Options o, bool capped)
     {
+        int passes = Math.Max(o.Passes, 1);
+        if ((capped && o.Cap > 0) || !o.Calls)
+        {
+            passes = 1;
+        }
+        Result? kept = null;
+        Dictionary<int, List<Edge>> edges = [];
+        int least = 0;
+        for (int pass = 0; pass < passes; pass++)
+        {
+            var (result, total, found) = ParseOnce(data, units, o, capped, edges,
+                    pass + 1 < passes);
+            if (result is null)
+            {
+                if (pass == 0)
+                {
+                    // Where the stream would go on more than BackMost bytes past
+                    // the span of a call that is the last token of a span, it is
+                    // packed again without calls inside calls.
+                    return Parse(data, units, o.WithDepth(1), capped);
+                }
+                edges = found;
+                continue;
+            }
+            if (kept is null || total < least)
+            {
+                kept = result;
+                least = total;
+            }
+            edges = found;
+        }
+        // the first pass returns above or keeps its result
+        return kept!;
+    }
+
+    /// <summary>One pass of Parse, planned with edges, the calls the pass
+    /// before found at each unit: its result, or null where the stream goes
+    /// on more than BackMost bytes past the span of a call that is the last
+    /// token of a span; the price of its tokens; and where record is set,
+    /// the calls it found at each unit.</summary>
+    private static (Result? Result, int Total, Dictionary<int, List<Edge>> Found) ParseOnce(
+            byte[] data, uint[] units, Options o, bool capped, Dictionary<int, List<Edge>> edges,
+            bool record)
+    {
         int unit = o.Unit;
         int n = units.Length;
         int period = capped ? o.Period : 0;
         int cap = capped ? o.Cap : 0;
+        bool jump = o.Version == MaatFormat.JumpVersion;
+        int near = o.Near == 0 ? MaatFormat.NearMost : o.Near;
+        int longest = o.Longest == 0 ? MaatFormat.MatchMost : o.Longest;
+        int longestRun = o.LongestRun;
+        if (longestRun == 0)
+        {
+            longestRun = jump ? MaatFormat.JumpRunMost : MaatFormat.RunMostAt(unit);
+        }
+        if (jump)
+        {
+            near = Math.Min(near, MaatFormat.JumpNearMost(unit));
+            longest = Math.Min(longest, MaatFormat.JumpMost);
+            longestRun = Math.Min(longestRun, MaatFormat.JumpAt(unit).RunMost);
+        }
+        int from = -1, loopLength = 0;
+        if (o.Loop >= 0 && n - o.Loop > o.Reach)
+        {
+            from = o.Loop;
+            loopLength = n - o.Loop;
+        }
         MaatParser r = new(units, new ParseOptions(unit, o.Reach, period, cap, o.Calls,
-                o.Copies, o.Depth, o.Depth > 1 ? Tries : FlatTries));
+                o.Copies, o.Depth, o.Depth > 1 ? Tries : FlatTries, near, longest, longestRun,
+                o.Weight, o.Refill, o.Ring, from, loopLength, jump));
+        r.Plans(edges, record);
         int levels = cap > 0 ? cap + 1 : 1;
         int loopUnits = 0, rewind = -1;
         if (o.Loop < 0)
@@ -168,18 +357,20 @@ public static class MaatPacker
         int rewindBytes = rewind >= 0 ? rewind * unit : MaatFormat.NoRewind;
         // A stream whose spans contain calls is of version 3, and D is the most
         // frames open at once.
-        // Where the stream would go on more than BackMost bytes past the span
-        // of such a call, it is packed again without calls inside calls.
         int version = MaatFormat.FlatVersion, depth = 1;
         if (r.Deepest > 1)
         {
-            var (frames, furthest) = MaatDecoder.Folds(stream, unit);
+            var (frames, furthest) = MaatDecoder.Folds(stream, unit, jump);
             if (furthest > MaatFormat.BackMost)
             {
-                return Parse(data, units, o.WithDepth(1), capped);
+                return (null, 0, r.Found);
             }
             version = MaatFormat.Version;
             depth = Math.Max(1, frames);
+        }
+        if (jump)
+        {
+            version = MaatFormat.JumpVersion;
         }
         MaatFormat.File f = new(unit, n * unit, rewindBytes, o.Reach, o.Period, o.Cap,
                 depth, version, stream);
@@ -191,8 +382,8 @@ public static class MaatPacker
             throw new InvalidOperationException($"a refill read {most} tokens under a cap"
                     + $" of {o.Cap}");
         }
-        return new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
-                r.Copies, r.Calls, depth, loopUnits, rewind, most);
+        return (new Result(MaatFormat.Write(f), unit, n * unit, stream.Length, r.Tokens.Count,
+                r.Copies, r.Calls, depth, loopUnits, rewind, most), r.Total, r.Found);
     }
 
     /// <summary>A file read back: three passes against the input, and the

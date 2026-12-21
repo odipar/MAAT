@@ -2,6 +2,8 @@ package org.maat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -40,15 +42,19 @@ final class GoParityTest {
 
     /**
      * Flags that reach every branch of the parse: the units, reaches, caps,
-     * loops, the plain parse, and D of 1 and 2 beside the default of 6.
+     * loops, the plain parse, D of 1 and 2 beside the default of 6, the
+     * defaults, k = 2 and a ring of 256 bytes, and version 4 at each unit,
+     * through rings of 256 and 120 bytes, by loop token and by rewind.
      */
-    static final List<List<String>> FLAGS = List.of(
-            List.of("-k1"), List.of("-k2"), List.of("-k4"),
+    static final List<List<String>> FLAGS = List.of(List.of(),
+            List.of("-k1", "-m32768"), List.of("-k2", "-m16384"), List.of("-k4", "-m8192"),
             List.of("-k1", "-m256", "-p16", "-t3"), List.of("-k2", "-m128", "-p16", "-t3"),
             List.of("-k4", "-m64", "-p8", "-t2"), List.of("-k1", "-plain", "-m512"),
             List.of("-k1", "-m64", "-r10"), List.of("-k2", "-m4096", "-r0"),
             List.of("-k4", "-m32", "-p16", "-t3", "-r3"),
-            List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"));
+            List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"),
+            List.of("-f16"), List.of("-k1", "-f32", "-r10"), List.of("-k4", "-m30", "-f8"),
+            List.of("-k2", "-m60", "-f15", "-d1", "-r0"), List.of("-k2", "-f16", "-plain"));
 
     @BeforeAll
     static void buildTheGoTools() throws IOException, InterruptedException {
@@ -92,6 +98,13 @@ final class GoParityTest {
         return caught.toByteArray();
     }
 
+    /** The unit size of a set of flags: its -k, or the default. */
+    static int unit(List<String> flags) {
+        return flags.stream().filter(flag -> flag.startsWith("-k"))
+                .mapToInt(flag -> Integer.parseInt(flag.substring(2))).findFirst()
+                .orElse(Maat.UNIT);
+    }
+
     private static String[] argv(List<String> flags) {
         List<String> all = new ArrayList<>();
         all.add("-silent");
@@ -103,7 +116,7 @@ final class GoParityTest {
     void everyInputPacksAndUnpacksTheSameInBothTrees() throws Exception {
         for (byte[] input : inputs()) {
             for (List<String> flags : FLAGS) {
-                int unit = Integer.parseInt(flags.get(0).substring(2));
+                int unit = unit(flags);
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;
                 if (loops && units <= 10) {
@@ -118,6 +131,53 @@ final class GoParityTest {
                         go("dmaat", mine, play),
                         input.length + " bytes " + flags + ": the two trees unpack the same");
             }
+        }
+    }
+
+    /** The exit status of {@code tool} on {@code input}. */
+    private static int status(String tool, byte[] input) throws IOException, InterruptedException {
+        Process ran = new ProcessBuilder(List.of(built.resolve(tool).toString(), "-silent")).start();
+        ran.getOutputStream().write(input);
+        ran.getOutputStream().close();
+        ran.getInputStream().readAllBytes();
+        ran.getErrorStream().readAllBytes();
+        return ran.waitFor();
+    }
+
+    /** Each file of version 4 of the Go packer, packed again in this tree to the same bytes. */
+    @Test
+    void everyFileOfVersion4PacksTheSameInBothTrees() throws Exception {
+        for (JumpFiles.Jump jump : JumpFiles.files()) {
+            assertArrayEquals(jump.file(),
+                    MaatPacker.pack(jump.input(), JumpFiles.options(jump.flags())).file(),
+                    jump.name() + ": the two trees pack the same");
+        }
+    }
+
+    /**
+     * Files of version 4 from the Go packer: both
+     * trees unpack each to the input and the repeats of its loop section,
+     * and reject each stream that breaks a rule of doc/SPEC.md 3.9.
+     */
+    @Test
+    void everyFileOfVersion4UnpacksTheSameInBothTrees() throws Exception {
+        for (JumpFiles.Jump jump : JumpFiles.files()) {
+            List<String> play = List.of("-r" + jump.passes());
+            byte[] mine = java(() -> Dmaat.main(argv(play)), jump.file());
+            assertArrayEquals(jump.output(), mine, jump.name() + ": this tree unpacks the input");
+            assertArrayEquals(mine, go("dmaat", jump.file(), play),
+                    jump.name() + ": the two trees unpack the same");
+        }
+        for (byte[] file : JumpFiles.wellFormed()) {
+            assertEquals(file[3] + 128, MaatDecoder.decode(MaatFormat.read(file), 1).length);
+            assertEquals(0, status("dmaat", file), "the Go tree reads a well-formed stream");
+        }
+        for (byte[] file : JumpFiles.broken()) {
+            String token = String.format("$%02X $%02X at k = %d", file[20 + (file[3] == 1 ? 136 : 130)],
+                    file[21 + (file[3] == 1 ? 136 : 130)], file[3]);
+            assertThrows(IllegalStateException.class,
+                    () -> MaatDecoder.decode(MaatFormat.read(file), 1), token);
+            assertNotEquals(0, status("dmaat", file), "the Go tree rejects " + token);
         }
     }
 }

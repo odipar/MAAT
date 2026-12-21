@@ -101,7 +101,8 @@ def main():
                                 name, unit, depth, ring, build)
                         deepest = max(deepest, stacked)
                         count += 1
-                file = m.pack(data, "-k%d" % unit, "-d%d" % depth)
+                file = m.pack(data, "-k%d" % unit, "-m%d" % (32768 // unit),
+                              "-d%d" % depth)
                 assert buffer_decode(file, rnd) == expected, "%s k=%d -d%d: MAAT.S differs" % (
                     name, unit, depth)
                 count += 1

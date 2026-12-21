@@ -14,6 +14,7 @@ const (
 	Version      = 3          // the third byte of the signature of a file whose spans contain calls
 	NestVersion  = 2          // a file whose spans contain calls, a frame a call
 	FlatVersion  = 1          // the version of a file whose spans do not contain a call
+	JumpVersion  = 4          // the jump form of doc/SPEC.md 3.9, with a repeat and a literal match
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
 	MatchMost    = 127        // the longest match, copy or call of one token, in units
@@ -27,6 +28,60 @@ const (
 	offsetRewind = 8
 	offsetDepth  = 18
 )
+
+// The limits of the jump form of version 4, in units: a match, copy or
+// repeat, and the match of a literal match; and a literal run at k = 2 or
+// 4. At k = 1 jumpAt sets a repeat and a literal run.
+const (
+	JumpMost    = 63
+	JumpRunMost = 127
+)
+
+// JumpNearMost is the furthest offset of the one-byte form of version 4 at
+// unit size unit, in units: 254 bytes.
+func JumpNearMost(unit int) int { return 254 / unit }
+
+// jumpCodes is the codes of version 4 at a unit size beside those of every
+// unit size. Where repeats is above 0, an odd control byte 2j - 1, j from 1
+// to 64, is a repeat of j units for j up to repeats and a literal run of j
+// - repeats units above it, and a longer literal run is several. Where it
+// is 0, a control byte of 1 heads a literal run, and an offset byte of 1 is
+// a repeat.
+type jumpCodes struct{ repeats int }
+
+// odd is the control byte of a literal run of n units, or of a repeat, as
+// a token of one byte, and 0 where the token does not fit in one byte.
+func (c jumpCodes) odd(n int, repeat bool) int {
+	switch {
+	case c.repeats == 0 || n < 1:
+	case repeat && n <= c.repeats:
+		return 2*n - 1
+	case !repeat && n <= 64-c.repeats:
+		return 2*(c.repeats+n) - 1
+	}
+	return 0
+}
+
+// runMost is the longest literal run of one token.
+func (c jumpCodes) runMost() int {
+	if c.repeats > 0 {
+		return 64 - c.repeats
+	}
+	return JumpRunMost
+}
+
+// jumpAt is the codes of version 4 at unit size unit. A token of one byte
+// at k = 2 or 4 leaves the next on an odd byte, so the odd control bytes
+// are codes at k = 1 alone; and at k = 1 the add of an offset byte of 1
+// sets the carry where the low byte of the write position is $FF. At k = 1
+// the 64 odd control bytes are 48 repeats and 16 literal runs, the split
+// of the fewest bytes in proto/README.md.
+func jumpAt(unit int) jumpCodes {
+	if unit == 1 {
+		return jumpCodes{repeats: 48}
+	}
+	return jumpCodes{}
+}
 
 // Signature is magic, version and k in one long, of a file of D = depth.
 func Signature(unit, depth int) uint32 {
@@ -120,7 +175,7 @@ func Write(f File) []byte {
 }
 
 // Read reads a file and checks the header, with the reason where the bytes
-// are not a MAAT file of version 1, 2 or 3.
+// are not a MAAT file of version 1, 2, 3 or 4.
 func Read(b []byte) (File, error) {
 	if len(b) < HeaderSize {
 		return File{}, fmt.Errorf("too short to be a MAAT file")
@@ -130,11 +185,12 @@ func Read(b []byte) (File, error) {
 		return File{}, fmt.Errorf("not a MAAT file")
 	}
 	version := int(signature >> 8 & 0xFF)
-	if version != FlatVersion && version != NestVersion && version != Version {
-		return File{}, fmt.Errorf("MAAT format version %d, not %d, %d or %d", version,
-			FlatVersion, NestVersion, Version)
-	}
 	unit := int(signature & 0xFF)
+	if version != FlatVersion && version != NestVersion && version != Version &&
+		version != JumpVersion {
+		return File{}, fmt.Errorf("MAAT format version %d, not %d, %d, %d or %d", version,
+			FlatVersion, NestVersion, Version, JumpVersion)
+	}
 	if problem := CheckUnit(unit); problem != "" {
 		return File{}, fmt.Errorf("%s", problem)
 	}

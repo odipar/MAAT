@@ -12,7 +12,8 @@ import org.jspecify.annotations.Nullable;
  * ended, as MAAT_wrap.S does, so the tokens a refill reads are the tokens
  * that begin in its units, and the calls among them. A call opens with its
  * span and the position behind it, and closes where the stream reaches the
- * end of its span; at most D calls are open at once.
+ * end of its span; at most D calls are open at once. At version 4 the
+ * tokens are in the jump form of doc/SPEC.md 3.9.
  *
  * <p>Every rule of doc/SPEC.md a stream can break is checked, and a broken
  * one is an {@link IllegalStateException} with the reason.
@@ -20,11 +21,13 @@ import org.jspecify.annotations.Nullable;
 public final class MaatDecoder {
 
     /**
-     * The registers of the decoder but the write pointer, and the open
-     * calls, outermost first: a rewind saves these.
+     * The registers of the decoder but the write pointer, and the open calls,
+     * outermost first: a rewind saves these. At version 4 {@code pending} is
+     * the units of the match of a literal match, and {@code pendingAt} its
+     * offset in bytes.
      */
-    public record Saved(int at, int left, boolean ring, int source, int offset,
-                        int[] spanEnds, int[] backs, boolean ended) {}
+    public record Saved(int at, int left, int pending, int pendingAt, boolean ring, int source,
+                        int offset, int[] spanEnds, int[] backs, boolean ended) {}
 
     private final byte[] stream;
     private final int unit;
@@ -33,6 +36,8 @@ public final class MaatDecoder {
     private long written;           // bytes written since the first
     private int at;                 // the next byte of the stream
     private int left;               // units left of the token in hand
+    private int pending;            // version 4: the units of the match of a literal match
+    private int pendingAt;          // and its offset in bytes
     private boolean fromRing;       // the source is the ring, at offset
     private int source;             // or the stream, from this byte on
     private int offset;             // bytes back from the write pointer
@@ -41,6 +46,8 @@ public final class MaatDecoder {
     private int open;               // the frames, the innermost last
     private int deepest;            // the most frames open at once so far
     private final boolean fold;     // version 3: a span's last call shares a frame
+    private final boolean jump;     // version 4: the jump form
+    private final int repeats;      // version 4: the repeats of one control byte
     private boolean ended;
     private int reads;              // tokens the last refill read
 
@@ -62,13 +69,16 @@ public final class MaatDecoder {
      * A decoder of a stream of format version {@code version} at unit size
      * {@code unit} through a ring of {@code ringSize} bytes, with at most
      * {@code depth} frames open. At version 3 a call that is the last token
-     * of a span goes on in the frame of the call around it.
+     * of a span goes on in the frame of the call around it. Version 4 is
+     * version 3 in the jump form of doc/SPEC.md 3.9.
      */
     public MaatDecoder(byte[] stream, int unit, int ringSize, int depth, int version) {
-        if (version < MaatFormat.FLAT_VERSION || version > MaatFormat.VERSION) {
+        if (version < MaatFormat.FLAT_VERSION || version > MaatFormat.JUMP_VERSION) {
             throw new IllegalArgumentException("a version of " + version);
         }
-        this.fold = version == MaatFormat.VERSION;
+        this.fold = version >= MaatFormat.VERSION;
+        this.jump = version == MaatFormat.JUMP_VERSION;
+        this.repeats = jump ? MaatFormat.jumpAt(unit).repeats() : 0;
         if (ringSize < unit || ringSize % unit != 0) {
             throw new IllegalArgumentException("a ring of " + ringSize + " bytes at k = " + unit);
         }
@@ -99,7 +109,7 @@ public final class MaatDecoder {
 
     /** The registers a rewind saves. */
     public Saved save() {
-        return new Saved(at, left, fromRing, source, offset,
+        return new Saved(at, left, pending, pendingAt, fromRing, source, offset,
                 Arrays.copyOf(spanEnds, open), Arrays.copyOf(backs, open), ended);
     }
 
@@ -107,6 +117,8 @@ public final class MaatDecoder {
     public void restore(Saved saved) {
         at = saved.at();
         left = saved.left();
+        pending = saved.pending();
+        pendingAt = saved.pendingAt();
         fromRing = saved.ring();
         source = saved.source();
         offset = saved.offset();
@@ -166,6 +178,12 @@ public final class MaatDecoder {
 
     /** Reads tokens up to one with units; false at the end code. */
     private boolean token() {
+        if (pending > 0) {
+            left = pending;
+            pending = 0;
+            ring(pendingAt);
+            return true;
+        }
         while (true) {
             while (open > 0 && at == spanEnds[open - 1]) {
                 open--;
@@ -228,29 +246,16 @@ public final class MaatDecoder {
                 deepest = Math.max(deepest, open);
                 continue;
             }
-            if (control < 0x80) {
+            if (jump) {
+                jumpForm(start, control);
+            } else if (control < 0x80) {
                 left = control;
                 need(at, 1);
                 int b = u8(at++);
                 if (b != 0) {
                     ring((256 - b) * unit);
                 } else {
-                    need(at, 2);
-                    int word = u16(at);
-                    at += 2;
-                    if (word == 0) {
-                        throw bad("a reserved token at " + start);
-                    }
-                    if (word >= 0x8000) {
-                        ring(65536 - word);
-                    } else {
-                        fromRing = false;
-                        source = at - word;
-                        if (source < 0 || (unit > 1 && source % 2 != 0)) {
-                            throw bad("a copy from the byte " + source + ", at " + start);
-                        }
-                        need(source, left * unit);
-                    }
+                    longForm(start);
                 }
             } else if (unit > 1) {
                 if (control != 0x80) {
@@ -281,6 +286,94 @@ public final class MaatDecoder {
             reads++;
             return true;
         }
+    }
+
+    /** Reads the word of a match or a copy in the long form. */
+    private void longForm(int start) {
+        need(at, 2);
+        int word = u16(at);
+        at += 2;
+        if (word == 0) {
+            throw bad("a reserved token at " + start);
+        }
+        if (word >= 0x8000) {
+            ring(65536 - word);
+            return;
+        }
+        fromRing = false;
+        source = at - word;
+        if (source < 0 || (unit > 1 && source % 2 != 0)) {
+            throw bad("a copy from the byte " + source + ", at " + start);
+        }
+        need(source, left * unit);
+    }
+
+    /**
+     * Reads a token of version 4 whose control byte is not 0: a literal
+     * run, $01 and minus its moves, or 2j - 1 for a literal run or a repeat
+     * where the unit size has codes of one byte; a literal match, twice the
+     * units of its match, then minus the bytes of the offset, then the
+     * unit; and a match, copy or repeat, minus its moves, then minus the
+     * bytes of the offset, 0 and the word of the long form, or 1 for a
+     * repeat. A move is two bytes of code, one a unit.
+     */
+    private void jumpForm(int start, int control) {
+        if (repeats > 0 && control < 0x80 && control % 2 != 0) {
+            int j = (control + 1) / 2;
+            if (j <= repeats) {
+                left = j;
+                ring(unit);
+            } else {
+                literals(j - repeats);
+            }
+            return;
+        }
+        if (control > 1 && control < 0x80 && control % 2 != 0) {
+            throw bad("the control byte " + control + ", at " + start);
+        }
+        need(at, 1);
+        int b = u8(at++);
+        if (control == 1) {
+            if (b == 0 || b % 2 != 0) {
+                throw bad("a literal run of " + (256 - b) + " moves, at " + start);
+            }
+            literals((256 - b) / 2);
+        } else if (control < 0x80) {
+            if (b < 2 || (256 - b) % unit != 0) {
+                throw bad("the control byte " + control + " and offset byte " + b
+                        + ", at " + start);
+            }
+            need(at, unit);
+            fromRing = false;
+            source = at;
+            at += unit;
+            left = 1;
+            pending = control / 2;
+            pendingAt = 256 - b;
+        } else {
+            if (control % 2 != 0 || control == 0x80) {
+                throw bad("the control byte " + control + ", at " + start);
+            }
+            left = (256 - control) / 2;
+            if (b == 0) {
+                longForm(start);
+            } else if (b == 1 && repeats == 0) {
+                ring(unit);
+            } else if (b == 1 || (256 - b) % unit != 0) {
+                throw bad("an offset byte of " + b + ", at " + start);
+            } else {
+                ring(256 - b);
+            }
+        }
+    }
+
+    /** Reads a literal run of {@code n} units. */
+    private void literals(int n) {
+        left = n;
+        fromRing = false;
+        source = at;
+        at += n * unit;
+        need(source, n * unit);
     }
 
     private void ring(int bytes) {
@@ -384,14 +477,15 @@ public final class MaatDecoder {
      * it.
      */
     public static int frames(byte[] stream, int unit) {
-        return folds(stream, unit)[0];
+        return folds(stream, unit, false)[0];
     }
 
     /**
      * {@link #frames}, and the furthest the stream goes on past the span of
      * a call that is the last token of a span.
      */
-    static int[] folds(byte[] stream, int unit) {
+    static int[] folds(byte[] stream, int unit, boolean jump) {
+        int repeats = jump ? MaatFormat.jumpAt(unit).repeats() : 0;
         java.util.ArrayDeque<int[]> open = new java.util.ArrayDeque<>();
         int deepest = 0;
         int furthest = 0;
@@ -416,6 +510,17 @@ public final class MaatDecoder {
                     deepest = Math.max(deepest, open.size());
                 }
                 at -= word;
+            } else if (jump && control < 0x80 && control % 2 != 0 && repeats > 0) {
+                int j = (control + 1) / 2;
+                if (j > repeats) {
+                    at += (j - repeats) * unit;
+                }
+            } else if (jump && control == 1) {
+                at += 1 + (256 - (stream[at] & 0xFF)) / 2 * unit;
+            } else if (jump && control < 0x80) {
+                at += 1 + unit;
+            } else if (jump) {
+                at += stream[at] == 0 ? 3 : 1;
             } else if (control < 0x80) {
                 at += stream[at] == 0 ? 3 : 1;
             } else if (unit > 1) {

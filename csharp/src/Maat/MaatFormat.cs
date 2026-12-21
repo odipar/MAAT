@@ -25,6 +25,10 @@ public static class MaatFormat
     /// call.</summary>
     public const int FlatVersion = 1;
 
+    /// <summary>Version 3 in the jump form of doc/SPEC.md 3.9, with a
+    /// repeat and a literal match.</summary>
+    public const int JumpVersion = 4;
+
     /// <summary>The bytes before the stream.</summary>
     public const int HeaderSize = 20;
 
@@ -54,6 +58,30 @@ public static class MaatFormat
 
     /// <summary>The largest D, the most frames open at once.</summary>
     public const int DepthMost = 255;
+
+    /// <summary>The longest match, copy or repeat of the jump form of
+    /// version 4, and the match of a literal match, in units.</summary>
+    public const int JumpMost = 63;
+
+    /// <summary>The longest literal run of one token of version 4 at k = 2
+    /// or 4, in units.</summary>
+    public const int JumpRunMost = 127;
+
+    /// <summary>The repeats of one control byte of version 4 at k = 1: 2j -
+    /// 1 for j units.</summary>
+    public const int JumpRepeats = 48;
+
+    /// <summary>The furthest offset of the one-byte form of version 4 at
+    /// unit size unit: 254 bytes.</summary>
+    public static int JumpNearMost(int unit) => 254 / unit;
+
+    /// <summary>The codes of version 4 at unit size unit. A token of one
+    /// byte at k = 2 or 4 leaves the next on an odd byte, so the odd control
+    /// bytes are codes at k = 1 alone; and at k = 1 the add of an offset byte
+    /// of 1 sets the carry where the low byte of the write position is $FF.
+    /// At k = 1 the 64 odd control bytes are 48 repeats and 16 literal
+    /// runs.</summary>
+    public static JumpCodes JumpAt(int unit) => new(unit == 1 ? JumpRepeats : 0);
 
     private const int OffsetRewind = 8;
 
@@ -128,7 +156,7 @@ public static class MaatFormat
 
     /// <summary>A file, its header checked.</summary>
     /// <exception cref="InvalidDataException">with the reason where the
-    /// bytes are not a MAAT file of version 1 or 2</exception>
+    /// bytes are not a MAAT file of version 1, 2, 3 or 4</exception>
     public static File Read(byte[] b)
     {
         if (b.Length < HeaderSize)
@@ -141,10 +169,11 @@ public static class MaatFormat
             throw new InvalidDataException("not a MAAT file");
         }
         int version = (int)(signature >> 8 & 0xFF);
-        if (version != FlatVersion && version != NestVersion && version != Version)
+        if (version != FlatVersion && version != NestVersion && version != Version
+                && version != JumpVersion)
         {
             throw new InvalidDataException($"MAAT format version {version},"
-                    + $" not {FlatVersion}, {NestVersion} or {Version}");
+                    + $" not {FlatVersion}, {NestVersion}, {Version} or {JumpVersion}");
         }
         int unit = (int)(signature & 0xFF);
         if (CheckUnit(unit) is string problem)
@@ -211,4 +240,32 @@ public static class MaatFormat
 
     /// <summary>The padded length in bytes: the output of a decoder.</summary>
     public static int PaddedLength(int length, int unit) => (length + unit - 1) / unit * unit;
+}
+
+/// <summary>The codes of version 4 at a unit size beside those of every unit
+/// size. Where Repeats is above 0, an odd control byte 2j - 1, j from 1 to
+/// 64, is a repeat of j units for j up to Repeats and a literal run of j -
+/// Repeats units above it, and a longer literal run is several. Where it is
+/// 0, a control byte of 1 heads a literal run, and an offset byte of 1 is a
+/// repeat.</summary>
+public readonly record struct JumpCodes(int Repeats)
+{
+    /// <summary>The control byte of a literal run of n units, or of a
+    /// repeat, as a token of one byte, and 0 where the token does not fit in
+    /// one byte.</summary>
+    public int Odd(int n, bool repeat)
+    {
+        if (Repeats == 0 || n < 1)
+        {
+            return 0;
+        }
+        if (repeat)
+        {
+            return n <= Repeats ? 2 * n - 1 : 0;
+        }
+        return n <= 64 - Repeats ? 2 * (Repeats + n) - 1 : 0;
+    }
+
+    /// <summary>The longest literal run of one token.</summary>
+    public int RunMost => Repeats > 0 ? 64 - Repeats : MaatFormat.JumpRunMost;
 }

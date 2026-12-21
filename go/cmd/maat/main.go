@@ -12,14 +12,18 @@ import (
 	"github.com/odipar/maat/go/maat"
 )
 
-const usage = `Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
-  -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
+const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+  -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
   -mN     Reach: a match goes back at most N units, and a ring
-          of N*K bytes decodes the stream (default 32768/K)
+          of N*K bytes decodes the stream (default 256/K, a
+          ring of 256 bytes)
   -pP     Period: a caller refills P units at a time
   -tC     Cap: at most C tokens begin in one period (with -p)
+  -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
+          units a call, 1 to 32 at K = 1 and to 16 at K = 2
+          or 4; the ring of -m is at most 256 bytes
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
   -dD     Depth: at most D calls open at once; a span may
@@ -47,9 +51,13 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
+// The unit size without -k, and the ring without -m, in bytes: a reach of
+// ring/K units.
+const unitSize, ring = 2, 256
+
 func main() {
-	unit, reach, period, capped, loop := 1, -1, 0, 0, -1
-	depth := maat.Depth
+	unit, reach, period, capped, loop := unitSize, -1, 0, 0, -1
+	depth, refill := maat.Depth, 0
 	plain, silent := false, false
 	args := os.Args[1:]
 	i := 0
@@ -72,6 +80,8 @@ func main() {
 			loop = number(arg[2:], 0)
 		case strings.HasPrefix(arg, "-d"):
 			depth = number(arg[2:], 1)
+		case strings.HasPrefix(arg, "-f"):
+			refill = number(arg[2:], 1)
 		default:
 			fail("Invalid parameter " + arg)
 		}
@@ -83,21 +93,35 @@ func main() {
 	if (period == 0) != (capped == 0) {
 		fail("-p and -t go together")
 	}
+	if refill > 0 && period > 0 {
+		fail("-f goes without -p and -t")
+	}
 	if problem := maat.CheckUnit(unit); problem != "" {
 		fail(problem)
 	}
 	if reach < 0 {
-		reach = maat.ReachMost(unit)
+		reach = ring / unit
 	}
 	if !silent {
-		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n", maat.Version)
+		version := maat.Version
+		if refill > 0 {
+			version = maat.JumpVersion
+		}
+		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n", version)
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fail("Cannot read standard input")
 	}
-	result, err := maat.Pack(input, maat.Options{Unit: unit, Reach: reach, Period: period,
-		Cap: capped, Loop: loop, Calls: !plain, Copies: !plain, Depth: depth})
+	o := maat.Options{Unit: unit, Reach: reach, Period: period, Cap: capped, Loop: loop,
+		Calls: !plain, Copies: !plain, Depth: depth}
+	if refill > 0 {
+		if o, err = maat.JumpOptions(unit, reach*unit, refill); err != nil {
+			fail(err.Error())
+		}
+		o.Loop, o.Depth, o.Calls, o.Copies = loop, depth, !plain, !plain
+	}
+	result, err := maat.Pack(input, o)
 	if err != nil {
 		fail(err.Error())
 	}

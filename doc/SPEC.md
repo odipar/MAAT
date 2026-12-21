@@ -1,10 +1,11 @@
-# MAAT format, version 3
+# MAAT format, versions 3 and 4
 
 MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
 stream of tokens. Every token is a whole number of bytes, and a decoder
 reads one byte to learn the kind and the length of a token. This document
 defines the file, the tokens, and the decoding of a stream, in terms an
-implementer can check.
+implementer can check. Version 4 writes the tokens of version 3 in other
+bytes, the jump form of 3.9, with two tokens more.
 
 ## 1. Terms
 
@@ -31,7 +32,7 @@ big-endian.
 
 | offset | bytes | field |
 |---:|---:|---|
-| 0 | 4 | the signature: `M`, `A`, the version 3, and k |
+| 0 | 4 | the signature: `M`, `A`, the version (section 8), and k |
 | 4 | 4 | O, the output in bytes |
 | 8 | 4 | the rewind point in bytes, or `$FFFFFFFF` where the stream does not rewind |
 | 12 | 2 | M, the reach in units, 1 to 32768/k |
@@ -51,6 +52,8 @@ for them from D.
 
 A token begins with its control byte, `c`. At k = 2 and k = 4 every token
 is an even number of bytes and begins at an even byte of the stream.
+Sections 3.1 to 3.8 define the bytes of versions 1 to 3, and 3.9 those of
+version 4.
 
 ### 3.1 Literal run
 
@@ -148,12 +151,59 @@ an end.
 
 ### 3.8 The control byte, in one table
 
+At versions 1 to 3:
+
 | `c` | k = 1 | k = 2 or 4 |
 |---|---|---|
 | `$00` | call, loop token or end code (3.5 to 3.7) | the same |
 | `$01` to `$7F` | match or copy of n = `c` units (3.3, 3.4) | the same |
 | `$80` to `$BF` | literal run of `c` - `$7F` bytes (3.1) | `$80`: literal run of n units (3.1) |
 | `$C0` to `$FF` | repeat of `c` - `$BF` bytes (3.2) | an error |
+
+### 3.9 Version 4, the jump form
+
+Version 4 writes the literal run, the match, the copy and the repeat in
+the bytes below, adds a repeat at k = 2 and 4 and the literal match, and
+writes the call, the loop token and the end code as 3.5 to 3.7 define
+them. An offset of o units in one byte is `256 - k·o`, with o from 1 to
+254/k: 254 at k = 1, 127 at k = 2 and 63 at k = 4.
+
+| Token | Bytes | n |
+|---|---|---|
+| match of n units at an offset of o units | `256 - 2n`, then `256 - k·o` | 1 to 63 |
+| match or copy of n units in the long form | `256 - 2n`, then 0 and the word `w` of 3.3 and 3.4 | 1 to 63 |
+| repeat of n units at k = 2 or 4 | `256 - 2n`, then `$01` | 1 to 63 |
+| repeat of n bytes at k = 1 | `2n - 1` | 1 to 48 |
+| literal run of n units at k = 2 or 4 | `$01`, then `256 - 2n`, then the n·k bytes | 1 to 127 |
+| literal run of n bytes at k = 1 | `2n + 95`, then the n bytes | 1 to 16 |
+| literal match | `2n`, then `256 - k·o`, then the k bytes of a unit | 1 to 63 |
+
+A repeat writes, n times, the unit before the write position: the match
+of 3.3 at an offset of one unit. A literal match writes its unit, and
+then n units as the match of 3.3 at an offset of o units from the write
+position behind that unit. The next token begins behind the unit. A
+literal match is one token: section 6 counts it once, and to section 4
+its units are the unit, from the stream, and then the n units of the
+match, from the ring.
+
+The control byte at version 4:
+
+| `c` | k = 1 | k = 2 or 4 |
+|---|---|---|
+| `$00` | call, loop token or end code (3.5 to 3.7) | the same |
+| `$01` | repeat of 1 byte | literal run |
+| odd, `$03` to `$5F` | repeat of (`c` + 1)/2 bytes | an error |
+| odd, `$61` to `$7F` | literal run of (`c` + 1)/2 - 48 bytes | an error |
+| even, `$02` to `$7E` | literal match of `c`/2 units | the same |
+| `$80` | an error | the same |
+| even, `$82` to `$FE` | match or copy of (256 - `c`)/2 units | match, copy or repeat of (256 - `c`)/2 units |
+| odd, `$81` to `$FF` | an error | the same |
+
+The byte behind a control byte of `$82` to `$FE` is 0 for the long form,
+`$01` for a repeat at k = 2 or 4, or an offset in one byte; at k = 1 a
+byte of `$01` is an error. The byte behind a control byte of `$01` at k =
+2 or 4 is even and above 0. The byte behind a control byte of `$02` to
+`$7E` is an offset in one byte.
 
 ## 4. Decoding
 
@@ -191,8 +241,8 @@ soon as the token in hand ends; the output is the same.
 
 A stream is an error where a decoder of section 4 would:
 
-1. read a control byte the unit does not define (3.8), a `w` of 0 in a
-   match, or a `w` of 1 to `$7FFF` with `m` = 0;
+1. read a control byte the unit and the version do not define (3.8,
+   3.9), a `w` of 0 in a match, or a `w` of 1 to `$7FFF` with `m` = 0;
 2. read a token at an odd byte of the stream, or copy from an odd byte, at
    k = 2 or 4;
 3. read a byte past the end of the stream;
@@ -204,9 +254,11 @@ A stream is an error where a decoder of section 4 would:
 6. read the end code, or a loop token, before the output has O bytes, or
    read a token other than the end code or a loop token at O bytes;
 7. read a loop token in a stream with a rewind point;
-8. reach R with a call open, in a file of version 2 or 3;
+8. reach R with a call open, in a file of version 2, 3 or 4;
 9. read a call that changes a frame to go on more than 32,767 bytes past
-   the end of its span.
+   the end of its span;
+10. at version 4, read a byte behind a control byte that 3.9 does not
+    define for it.
 
 A literal run of no units is an error. A packer writes each match at an
 offset of at most M units.
@@ -241,7 +293,7 @@ output reaches the end of a pass, all but the write position. Every match
 of a token that begins at or after R reaches back to R at the furthest,
 and the tokens before R end at R, so every pass decodes the same units.
 
-At versions 2 and 3 no call is open where the output reaches R: the token
+At versions 2 to 4 no call is open where the output reaches R: the token
 that ends at R is outside every span, so the state a caller saves is the
 registers of the decoder, and a decoder that keeps its frames in
 memory leaves that memory as it is. A decoder that reads the next token as
@@ -251,7 +303,7 @@ be open at R, and the caller saves it with the registers.
 
 ## 8. Versions
 
-The version is the third byte of the signature, 1, 2 or 3. Version 2 adds
+The version is the third byte of the signature, 1 to 4. Version 2 adds
 calls in a span and D, at bytes 18 and 19, and every call opens a frame.
 Version 3 is version 2 with a call that is the last token of a span in the
 frame of the innermost open call (3.5). A file of version 1 has zero at
@@ -264,5 +316,12 @@ decoder of version 3 reads files of the three versions, and reads a file
 of version 2 as version 2 or as version 3, to the same output; as version
 3, error 9 applies to it. A decoder of version 2 reads versions 1 and 2,
 and a decoder of version 1 reads version 1 only.
-A writer writes version 1 where a span does not contain a call, and
-version 3 otherwise. A file of another version is an error.
+For a decoder of version 3, a writer writes version 1 where a span does
+not contain a call, and version 3 otherwise.
+
+Version 4 is version 3 in the jump form of 3.9, with the repeat at k = 2
+and 4 and the literal match. Bytes 18 and 19 are D, 1 to 255, as at
+version 3, and a call that is the last token of a span is in the frame
+of the innermost open call. A decoder of versions 1 to 3 reads a file of
+version 4 as an error, and a writer writes version 4 for a decoder of
+version 4. A file of another version is an error.

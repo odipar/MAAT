@@ -9,7 +9,8 @@
 ; literal runs, matches, repeats, copies of the stream and calls of spans of
 ; it. Lengths and offsets count units. doc/SPEC.md is the format. Set the
 ; unit size before including, and MAAT_DEPTH, the most frames open at once,
-; for a file whose spans contain calls; MAAT_DEPTH is 1 where it is not set:
+; for a file whose spans contain calls; MAAT_UNIT is 2 and MAAT_DEPTH 1
+; where they are not set:
 ;
 ;       MAAT_UNIT   equ     4
 ;       MAAT_DEPTH  equ     6
@@ -101,6 +102,10 @@
 ;      a MAAT_DEPTH of 1 the a5 of MAAT_init is even
 ; -----------------------------------------------------------------------------
 
+        .if ^^defined MAAT_UNIT
+        .else
+MAAT_UNIT       equ     2
+        .endif
         .if ^^defined MAAT_DEPTH
         .else
 MAAT_DEPTH      equ     1

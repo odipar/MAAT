@@ -5,14 +5,18 @@ using System.Globalization;
 using Maat;
 
 const string usage = """
-Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > output.maat
-  -kK     Unit size: 1, 2 or 4 bytes (default 1). Lengths and
+Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+  -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
   -mN     Reach: a match goes back at most N units, and a ring
-          of N*K bytes decodes the stream (default 32768/K)
+          of N*K bytes decodes the stream (default 256/K, a
+          ring of 256 bytes)
   -pP     Period: a caller refills P units at a time
   -tC     Cap: at most C tokens begin in one period (with -p)
+  -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
+          units a call, 1 to 32 at K = 1 and to 16 at K = 2
+          or 4; the ring of -m is at most 256 bytes
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
   -dD     Depth: at most D calls open at once; a span may
@@ -21,7 +25,12 @@ Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] < input > outpu
   -silent Leave the report off standard error
 """;
 
-int unit = 1, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
+// The unit size without -k, and the ring without -m, in bytes: a reach of
+// Ring/K units.
+const int UnitSize = 2, Ring = 256;
+
+int unit = UnitSize, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
+int refill = 0;
 bool plain = false, silent = false;
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
@@ -59,6 +68,10 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     {
         depth = Number(arg[2..], 1);
     }
+    else if (arg.StartsWith("-f", StringComparison.Ordinal))
+    {
+        refill = Number(arg[2..], 1);
+    }
     else
     {
         return Fail("Invalid parameter " + arg);
@@ -73,17 +86,22 @@ if ((period == 0) != (capped == 0))
 {
     return Fail("-p and -t go together");
 }
+if (refill > 0 && period > 0)
+{
+    return Fail("-f goes without -p and -t");
+}
 if (MaatFormat.CheckUnit(unit) is string problem)
 {
     return Fail(problem);
 }
 if (reach < 0)
 {
-    reach = MaatFormat.ReachMost(unit);
+    reach = Ring / unit;
 }
 if (!silent)
 {
-    Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {MaatFormat.Version}, by Robbert van Dalen");
+    int version = refill > 0 ? MaatFormat.JumpVersion : MaatFormat.Version;
+    Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {version}, by Robbert van Dalen");
 }
 using MemoryStream read = new();
 Console.OpenStandardInput().CopyTo(read);
@@ -91,8 +109,10 @@ byte[] input = read.ToArray();
 MaatPacker.Result result;
 try
 {
-    result = MaatPacker.Pack(input, new MaatPacker.Options(unit, reach, period, capped, loop,
-            !plain, !plain, depth));
+    MaatPacker.Options options = refill > 0
+            ? MaatPacker.Options.Jump(unit, reach * unit, refill) with { Loop = loop, Depth = depth }
+            : new MaatPacker.Options(unit, reach, period, capped, loop, true, true, depth);
+    result = MaatPacker.Pack(input, plain ? options.Plain() : options);
 }
 catch (Exception e) when (e is ArgumentException or InvalidOperationException
         or InvalidDataException)

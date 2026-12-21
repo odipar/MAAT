@@ -36,6 +36,12 @@ public final class MaatFormat {
     /** The version of a file whose spans do not contain a call. */
     public static final int FLAT_VERSION = 1;
 
+    /**
+     * Version 3 in the jump form of doc/SPEC.md 3.9, with a repeat and a
+     * literal match.
+     */
+    public static final int JUMP_VERSION = 4;
+
     public static final int OFFSET_SIGNATURE = 0;
     public static final int OFFSET_SIZE = 4;
     public static final int OFFSET_REWIND = 8;
@@ -71,6 +77,65 @@ public final class MaatFormat {
 
     /** The largest D, the most frames open at once. */
     public static final int DEPTH_MOST = 255;
+
+    /**
+     * The longest match, copy or repeat of the jump form of version 4, and
+     * the match of a literal match, in units.
+     */
+    public static final int JUMP_MOST = 63;
+
+    /** The longest literal run of one token of version 4 at k = 2 or 4, in units. */
+    public static final int JUMP_RUN_MOST = 127;
+
+    /** The repeats of one control byte of version 4 at k = 1: 2j - 1 for j units. */
+    public static final int JUMP_REPEATS = 48;
+
+    /** The furthest offset of the one-byte form of version 4 at unit size {@code unit}: 254 bytes. */
+    public static int jumpNearMost(int unit) {
+        return 254 / unit;
+    }
+
+    /**
+     * The codes of version 4 at a unit size beside those of every unit size.
+     * Where {@code repeats} is above 0, an odd control byte 2j - 1, j from 1
+     * to 64, is a repeat of j units for j up to {@code repeats} and a literal
+     * run of j - {@code repeats} units above it, and a longer literal run is
+     * several. Where it is 0, a control byte of 1 heads a literal run, and an
+     * offset byte of 1 is a repeat.
+     */
+    public record JumpCodes(int repeats) {
+
+        /**
+         * The control byte of a literal run of {@code n} units, or of a
+         * repeat, as a token of one byte, and 0 where the token does not fit
+         * in one byte.
+         */
+        public int odd(int n, boolean repeat) {
+            if (repeats == 0 || n < 1) {
+                return 0;
+            }
+            if (repeat) {
+                return n <= repeats ? 2 * n - 1 : 0;
+            }
+            return n <= 64 - repeats ? 2 * (repeats + n) - 1 : 0;
+        }
+
+        /** The longest literal run of one token. */
+        public int runMost() {
+            return repeats > 0 ? 64 - repeats : JUMP_RUN_MOST;
+        }
+    }
+
+    /**
+     * The codes of version 4 at unit size {@code unit}. A token of one byte
+     * at k = 2 or 4 leaves the next on an odd byte, so the odd control bytes
+     * are codes at k = 1 alone; and at k = 1 the add of an offset byte of 1
+     * sets the carry where the low byte of the write position is $FF. At k =
+     * 1 the 64 odd control bytes are 48 repeats and 16 literal runs.
+     */
+    public static JumpCodes jumpAt(int unit) {
+        return new JumpCodes(unit == 1 ? JUMP_REPEATS : 0);
+    }
 
     private MaatFormat() {}
 
@@ -155,7 +220,7 @@ public final class MaatFormat {
      * Reads a file, checking the header.
      *
      * @throws IllegalArgumentException with a printable reason where the
-     *     bytes are not a MAAT file of version 1, 2 or 3
+     *     bytes are not a MAAT file of version 1, 2, 3 or 4
      */
     public static File read(byte[] bytes) {
         if (bytes.length < HEADER_SIZE) {
@@ -166,9 +231,10 @@ public final class MaatFormat {
             throw new IllegalArgumentException("not a MAAT file");
         }
         int version = (signature >> 8) & 0xFF;
-        if (version != FLAT_VERSION && version != NEST_VERSION && version != VERSION) {
-            throw new IllegalArgumentException("MAAT format version " + version
-                    + ", not " + FLAT_VERSION + ", " + NEST_VERSION + " or " + VERSION);
+        if (version != FLAT_VERSION && version != NEST_VERSION && version != VERSION
+                && version != JUMP_VERSION) {
+            throw new IllegalArgumentException("MAAT format version " + version + ", not "
+                    + FLAT_VERSION + ", " + NEST_VERSION + ", " + VERSION + " or " + JUMP_VERSION);
         }
         int unit = signature & 0xFF;
         String problem = checkUnit(unit);

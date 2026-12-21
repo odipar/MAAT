@@ -1,0 +1,6 @@
+github.com/odipar/dtx/go v0.17.0 h1:8iHI+abZMD9v2yoTe3kdqbAp7OC09OAH9kCFo5904/Y=
+github.com/odipar/dtx/go v0.17.0/go.mod h1:A/UW7bWERr30F7klUQWcUxBgGb1E3uvlzCn5kGQHmbI=
+github.com/odipar/st4/go v0.1.11 h1:9qClv/Q0+R3O1eFINqpUzxByEhgJ/TU4vAXmge2GeS0=
+github.com/odipar/st4/go v0.1.11/go.mod h1:xD8FllM+rAb/78hl9IFd7L3AIz+IQuNT++L7fuBSiNM=
+github.com/odipar/ymxs/go v0.14.0 h1:8ecOPW6IZ8wwOK1HWIeIwVcb8Vs0pzFOPNFz4rTsbU4=
+github.com/odipar/ymxs/go v0.14.0/go.mod h1:1dGec133U1iy9VAgt8HOY1zIHVPpiRLaAeYYgqUpXFs=
