@@ -19,8 +19,12 @@ import org.jspecify.annotations.Nullable;
  */
 final class JumpFiles {
 
-    /** A file, the passes a reader plays, and the output of those passes. */
-    record Jump(String name, byte[] file, int passes, byte[] output) {}
+    /**
+     * A file, the input and the switches of pack4 it was packed from, the
+     * passes a reader plays, and the output of those passes.
+     */
+    record Jump(String name, byte[] input, List<String> flags, byte[] file, int passes,
+                byte[] output) {}
 
     /**
      * The switches of pack4: each unit through a ring of 256 bytes, by
@@ -68,6 +72,33 @@ final class JumpFiles {
         return out;
     }
 
+    /**
+     * The options pack4 packs with under {@code flags}: version 4 at the
+     * limits of the jump form, D = 6 and one pass, and where -w is above 0,
+     * weighed for refills of -f units through a ring of the reach.
+     */
+    static MaatPacker.Options options(List<String> flags) {
+        int unit = GoParityTest.unit(flags);
+        MaatPacker.Options o = MaatPacker.Options.of(unit)
+                .withVersion(MaatFormat.JUMP_VERSION)
+                .withLimits(MaatFormat.jumpNearMost(unit), MaatFormat.JUMP_MOST,
+                        MaatFormat.JUMP_RUN_MOST);
+        int refill = 0;
+        int weight = 0;
+        for (String flag : flags) {
+            int value = Integer.parseInt(flag.substring(2));
+            switch (flag.substring(0, 2)) {
+                case "-m" -> o = o.withReach(value);
+                case "-r" -> o = o.withLoop(value);
+                case "-d" -> o = o.withDepth(value);
+                case "-f" -> refill = value;
+                case "-w" -> weight = value;
+                default -> { }
+            }
+        }
+        return weight > 0 ? o.withWeight(weight, refill, o.reach()) : o;
+    }
+
     /** Every input of GoParityTest at every set of FLAGS, made once. */
     static synchronized List<Jump> files() throws IOException, InterruptedException {
         if (files == null) {
@@ -88,8 +119,8 @@ final class JumpFiles {
                     for (int pass = 1; pass < passes; pass++) {
                         output.write(padded, loop * unit, padded.length - loop * unit);
                     }
-                    out.add(new Jump(input.length + " bytes " + flags, pack(input, flags), passes,
-                            output.toByteArray()));
+                    out.add(new Jump(input.length + " bytes " + flags, input, flags,
+                            pack(input, flags), passes, output.toByteArray()));
                 }
             }
             files = out;

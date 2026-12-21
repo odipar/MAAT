@@ -18,10 +18,6 @@ public sealed class MaatDecoder
     public record struct Saved(int At, int Left, int Pending, int PendingAt, bool FromRing,
             int Source, int Offset, int[] SpanEnds, int[] Backs, bool Ended);
 
-    /// <summary>The repeats of one control byte at version 4 and k = 1:
-    /// 2j - 1 for j units.</summary>
-    public const int JumpRepeats = 48;
-
     /// <summary>The registers of the decoder but the write pointer and the
     /// frames.</summary>
     private struct Registers
@@ -70,7 +66,7 @@ public sealed class MaatDecoder
         }
         fold = version >= MaatFormat.Version;
         jump = version == MaatFormat.JumpVersion;
-        repeats = jump && unit == 1 ? JumpRepeats : 0;
+        repeats = jump ? MaatFormat.JumpAt(unit).Repeats : 0;
         if (ringSize < unit || ringSize % unit != 0)
         {
             throw new ArgumentException($"a ring of {ringSize} bytes at k = {unit}");
@@ -550,12 +546,13 @@ public sealed class MaatDecoder
     /// token to its end code or loop token, where a call that is the last
     /// token of a span goes on in the frame of the call around it.
     /// </summary>
-    public static int Frames(byte[] stream, int unit) => Folds(stream, unit).Frames;
+    public static int Frames(byte[] stream, int unit) => Folds(stream, unit, false).Frames;
 
     /// <summary>Frames, and the furthest the stream goes on past the span of
     /// a call that is the last token of a span.</summary>
-    internal static (int Frames, int Furthest) Folds(byte[] stream, int unit)
+    internal static (int Frames, int Furthest) Folds(byte[] stream, int unit, bool jump)
     {
+        int repeats = jump ? MaatFormat.JumpAt(unit).Repeats : 0;
         var backs = new List<int>();
         var ends = new List<int>();
         int deepest = 0, at = 0, furthest = 0;
@@ -590,7 +587,23 @@ public sealed class MaatDecoder
                 }
                 at -= word;
             }
-            else if (control < 0x80)
+            else if (jump && control < 0x80 && control % 2 != 0 && repeats > 0)
+            {
+                int j = (control + 1) / 2;
+                if (j > repeats)
+                {
+                    at += (j - repeats) * unit;
+                }
+            }
+            else if (jump && control == 1)
+            {
+                at += 1 + (256 - stream[at]) / 2 * unit;
+            }
+            else if (jump && control < 0x80)
+            {
+                at += 1 + unit;
+            }
+            else if (jump || control < 0x80)
             {
                 at += stream[at] == 0 ? 3 : 1;
             }

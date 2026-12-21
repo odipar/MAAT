@@ -8,7 +8,7 @@ package org.maat;
  *   <li>{@code LITERALS}: {@code length} units of the input from unit
  *       {@code value} on, which follow the token in the stream.
  *   <li>{@code REPEAT}: the unit before the write pointer, {@code length}
- *       times; k = 1 only.
+ *       times; at k = 1, and at version 4 at every k.
  *   <li>{@code MATCH}: {@code length} units from {@code value} units back.
  *   <li>{@code COPY}: {@code length} units of the stream from byte
  *       {@code value} on.
@@ -16,12 +16,15 @@ package org.maat;
  *       on, replayed as tokens; they write {@code length} units.
  *   <li>{@code LOOP}: an endless match {@code value} units back.
  *   <li>{@code END}: the end code.
+ *   <li>{@code LITERAL_MATCH}: at version 4, the unit {@code span} of the
+ *       input, then a match of {@code length} - 1 units from {@code value}
+ *       units back.
  * </ul>
  */
 public record Token(Kind kind, int length, int value, int span) {
 
     /** The kinds of token. */
-    public enum Kind { LITERALS, REPEAT, MATCH, COPY, CALL, LOOP, END }
+    public enum Kind { LITERALS, REPEAT, MATCH, COPY, CALL, LOOP, END, LITERAL_MATCH }
 
     public static Token literals(int length, int start) {
         return new Token(Kind.LITERALS, length, start, 0);
@@ -43,6 +46,11 @@ public record Token(Kind kind, int length, int value, int span) {
         return new Token(Kind.CALL, length, start, span);
     }
 
+    /** The unit at {@code literal}, then a match of {@code length} - 1 units {@code offset} back. */
+    public static Token literalMatch(int length, int offset, int literal) {
+        return new Token(Kind.LITERAL_MATCH, length, offset, literal);
+    }
+
     public static Token loop(int offset) {
         return new Token(Kind.LOOP, 0, offset, 0);
     }
@@ -57,10 +65,15 @@ public record Token(Kind kind, int length, int value, int span) {
      * code are four.
      */
     public static int cost(Kind kind, int length, int offset, int unit) {
+        return cost(kind, length, offset, unit, MaatFormat.NEAR_MOST);
+    }
+
+    /** {@link #cost} where the one-byte form reaches {@code near} units. */
+    static int cost(Kind kind, int length, int offset, int unit, int near) {
         return switch (kind) {
             case LITERALS -> MaatFormat.runHead(unit) + length * unit;
-            case REPEAT -> 1;
-            case MATCH -> offset <= MaatFormat.NEAR_MOST ? 2 : 4;
+            case REPEAT -> unit == 1 ? 1 : 2;
+            case MATCH -> offset <= near ? 2 : 4;
             default -> 4;
         };
     }

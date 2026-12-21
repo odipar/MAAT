@@ -1,6 +1,10 @@
 package org.maat;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The packer: the input as units, parsed in one or two sections, written as
@@ -30,14 +34,63 @@ public final class MaatPacker {
     public static final int FLAT_TRIES = 16;
 
     /**
+     * The weight of {@link Options#jump}: the sum of the changes of bytes and
+     * cycles a tune is the least from a weight of 128 to 256.
+     */
+    public static final int JUMP_WEIGHT = 128;
+
+    /** The passes of {@link Options#jump}: four passes write the bytes of nine. */
+    public static final int JUMP_PASSES = 4;
+
+    /**
+     * The most units a call of 68k/MAAT_fast.S writes at unit size
+     * {@code unit}: the moves of its ladders, MAAT_RUNG.
+     */
+    public static int jumpBudgetMost(int unit) {
+        return unit == 1 ? 32 : 16;
+    }
+
+    /**
      * How a stream is packed: the unit size, the reach in units, the
      * period and the cap (both 0 for none), the loop point in units or -1,
      * whether copies and calls are written, and {@code depth}, the most
      * calls open at once. D of the file is the most frames open at once,
      * {@code depth} at most.
+     *
+     * <p>{@code near} is the furthest offset of the one-byte form in units,
+     * {@link MaatFormat#NEAR_MOST} where it is 0. {@code longest} is the
+     * longest match or copy in units, {@link MaatFormat#MATCH_MOST} where it
+     * is 0, and {@code longestRun} the longest literal run in units, that of
+     * the unit size where it is 0. A {@code weight} above 0 parses for the
+     * cycles of 68k/MAAT_fast.S as well as the bytes, at {@code weight}
+     * cycles a byte, for refills of {@code refill} units through a ring of
+     * {@code ring} units: a match whose source is behind the ring's first
+     * byte, and where the ring is not a multiple of the refill, a cut at the
+     * ring's end. A {@code ring} of 0 leaves both out. A weight of 0 parses
+     * for bytes alone.
+     *
+     * <p>A {@code version} of 4 writes a file of version 4: the jump form of
+     * doc/SPEC.md 3.9, with the repeat and the literal match. It caps
+     * {@code near} at 254 bytes, {@code longest} at 63 units and
+     * {@code longestRun} at 127, or 16 at k = 1, and a {@code longestRun}
+     * of 0 is that cap. A version of 0 writes version 1 or 3, as D sets.
+     *
+     * <p>{@code passes} above 1 parses up to that many times. Each pass after
+     * the first plans with the calls the pass before found at each unit, and
+     * the packer keeps the pass whose tokens cost the least. A parse under
+     * the cap, or without calls, is one pass, and so is a {@code passes} of
+     * 0 or 1.
      */
     public record Options(int unit, int reach, int period, int cap, int loop,
-                          boolean calls, boolean copies, int depth) {
+                          boolean calls, boolean copies, int depth, int near, int longest,
+                          int longestRun, int weight, int refill, int ring, int version,
+                          int passes) {
+
+        /** The options of version 1 or 3, parsed for bytes alone in one pass. */
+        public Options(int unit, int reach, int period, int cap, int loop,
+                       boolean calls, boolean copies, int depth) {
+            this(unit, reach, period, cap, loop, calls, copies, depth, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
 
         /** Options of D = 1. */
         public Options(int unit, int reach, int period, int cap, int loop,
@@ -50,24 +103,81 @@ public final class MaatPacker {
             return new Options(unit, MaatFormat.reachMost(unit), 0, 0, -1, true, true, DEPTH);
         }
 
+        /**
+         * The options of version 4 for 68k/MAAT_fast.S at unit size
+         * {@code unit}, through a ring of {@code ring} bytes, refilled
+         * {@code refill} units at a time: a reach of the ring, the parse
+         * weighed at {@link #JUMP_WEIGHT} cycles a byte in
+         * {@link #JUMP_PASSES} passes, D = 6, without a cap or a loop.
+         *
+         * @throws IllegalArgumentException where the ring is not a multiple
+         *     of the unit size up to 256 bytes, or the refill is not 1 to
+         *     {@link #jumpBudgetMost}
+         */
+        public static Options jump(int unit, int ring, int refill) {
+            String problem = MaatFormat.checkUnit(unit);
+            if (!problem.isEmpty()) {
+                throw new IllegalArgumentException(problem);
+            }
+            if (ring < unit || ring > 256 || ring % unit != 0) {
+                throw new IllegalArgumentException("a ring of " + ring
+                        + " bytes is not a multiple of " + unit + " up to 256");
+            }
+            int budget = jumpBudgetMost(unit);
+            if (refill < 1 || refill > budget) {
+                throw new IllegalArgumentException("a refill of " + refill + " units is not 1.."
+                        + budget);
+            }
+            return of(unit).withReach(ring / unit).withVersion(MaatFormat.JUMP_VERSION)
+                    .withPasses(JUMP_PASSES).withWeight(JUMP_WEIGHT, refill, ring / unit);
+        }
+
         public Options withReach(int value) {
-            return new Options(unit, value, period, cap, loop, calls, copies, depth);
+            return new Options(unit, value, period, cap, loop, calls, copies, depth, near,
+                    longest, longestRun, weight, refill, ring, version, passes);
         }
 
         public Options withCap(int periodUnits, int most) {
-            return new Options(unit, reach, periodUnits, most, loop, calls, copies, depth);
+            return new Options(unit, reach, periodUnits, most, loop, calls, copies, depth, near,
+                    longest, longestRun, weight, refill, ring, version, passes);
         }
 
         public Options withLoop(int value) {
-            return new Options(unit, reach, period, cap, value, calls, copies, depth);
+            return new Options(unit, reach, period, cap, value, calls, copies, depth, near,
+                    longest, longestRun, weight, refill, ring, version, passes);
         }
 
         public Options withDepth(int value) {
-            return new Options(unit, reach, period, cap, loop, calls, copies, value);
+            return new Options(unit, reach, period, cap, loop, calls, copies, value, near,
+                    longest, longestRun, weight, refill, ring, version, passes);
         }
 
         public Options plain() {
-            return new Options(unit, reach, period, cap, loop, false, false, depth);
+            return new Options(unit, reach, period, cap, loop, false, false, depth, near,
+                    longest, longestRun, weight, refill, ring, version, passes);
+        }
+
+        /** The furthest offset of the one-byte form, the longest match or copy, and the longest run. */
+        public Options withLimits(int nearUnits, int longestUnits, int longestRunUnits) {
+            return new Options(unit, reach, period, cap, loop, calls, copies, depth, nearUnits,
+                    longestUnits, longestRunUnits, weight, refill, ring, version, passes);
+        }
+
+        /** The weight of a byte in cycles, for refills of {@code refillUnits} through {@code ringUnits}. */
+        public Options withWeight(int value, int refillUnits, int ringUnits) {
+            return new Options(unit, reach, period, cap, loop, calls, copies, depth, near,
+                    longest, longestRun, value, refillUnits, ringUnits, version, passes);
+        }
+
+        /** The version written: 4, or 0 for 1 or 3. */
+        public Options withVersion(int value) {
+            return new Options(unit, reach, period, cap, loop, calls, copies, depth, near,
+                    longest, longestRun, weight, refill, ring, value, passes);
+        }
+
+        public Options withPasses(int value) {
+            return new Options(unit, reach, period, cap, loop, calls, copies, depth, near,
+                    longest, longestRun, weight, refill, ring, version, value);
         }
     }
 
@@ -110,6 +220,30 @@ public final class MaatPacker {
             throw new IllegalArgumentException("a D of " + options.depth() + " is not 1.."
                     + MaatFormat.DEPTH_MOST);
         }
+        if (options.near() < 0 || options.near() > MaatFormat.NEAR_MOST) {
+            throw new IllegalArgumentException("a one-byte reach of " + options.near()
+                    + " is not 0.." + MaatFormat.NEAR_MOST);
+        }
+        int runMost = MaatFormat.runMost(unit);
+        if (options.version() == MaatFormat.JUMP_VERSION) {
+            runMost = Math.max(runMost, MaatFormat.JUMP_RUN_MOST);
+        }
+        if (options.longest() < 0 || options.longest() > MaatFormat.MATCH_MOST
+                || options.longestRun() < 0 || options.longestRun() > runMost) {
+            throw new IllegalArgumentException("a longest match of " + options.longest()
+                    + " and run of " + options.longestRun() + " units");
+        }
+        if (options.weight() < 0 || options.refill() < 0 || options.ring() < 0
+                || (options.weight() > 0 && options.refill() == 0)) {
+            throw new IllegalArgumentException("a weight of " + options.weight()
+                    + " for refills of " + options.refill() + " units through " + options.ring());
+        }
+        if (options.version() != 0 && options.version() != MaatFormat.JUMP_VERSION) {
+            throw new IllegalArgumentException("a version of " + options.version());
+        }
+        if (options.passes() < 0) {
+            throw new IllegalArgumentException(options.passes() + " passes");
+        }
         int[] units = Units.split(data, unit);
         int n = units.length;
         if (options.loop() >= n) {
@@ -135,14 +269,79 @@ public final class MaatPacker {
      * file records the period and the cap of {@code options} either way.
      */
     private static Result parse(byte[] data, int[] units, Options options, boolean capped) {
+        int passes = Math.max(options.passes(), 1);
+        if ((capped && options.cap() > 0) || !options.calls()) {
+            passes = 1;
+        }
+        @Nullable Result kept = null;
+        Map<Integer, List<MaatParser.Edge>> edges = Map.of();
+        int least = 0;
+        for (int pass = 0; pass < passes; pass++) {
+            Once once = parseOnce(data, units, options, capped, edges, pass + 1 < passes);
+            if (once.result() == null) {
+                if (pass == 0) {
+                    // Where the stream would go on more than BACK_MOST bytes
+                    // past the span of a call that is the last token of a
+                    // span, it is packed again without calls inside calls.
+                    return parse(data, units, options.withDepth(1), capped);
+                }
+                edges = once.found();
+                continue;
+            }
+            if (kept == null || once.total() < least) {
+                kept = once.result();
+                least = once.total();
+            }
+            edges = once.found();
+        }
+        // the first pass returns above or keeps its result
+        return Objects.requireNonNull(kept);
+    }
+
+    /**
+     * One pass of {@link #parse}: its result, or null where the stream goes
+     * on more than {@link MaatFormat#BACK_MOST} bytes past the span of a
+     * call that is the last token of a span; the price of its tokens; and
+     * the calls it found at each unit.
+     */
+    private record Once(@Nullable Result result, int total,
+                        Map<Integer, List<MaatParser.Edge>> found) {}
+
+    /**
+     * One pass of {@link #parse}, planned with {@code edges}, the calls the
+     * pass before found at each unit, which keeps the calls it finds where
+     * {@code record} is set.
+     */
+    private static Once parseOnce(byte[] data, int[] units, Options options, boolean capped,
+                                  Map<Integer, List<MaatParser.Edge>> edges, boolean record) {
         int unit = options.unit();
         int n = units.length;
         int period = capped ? options.period() : 0;
         int cap = capped ? options.cap() : 0;
+        boolean jump = options.version() == MaatFormat.JUMP_VERSION;
+        int near = options.near() == 0 ? MaatFormat.NEAR_MOST : options.near();
+        int longest = options.longest() == 0 ? MaatFormat.MATCH_MOST : options.longest();
+        int longestRun = options.longestRun();
+        if (longestRun == 0) {
+            longestRun = jump ? MaatFormat.JUMP_RUN_MOST : MaatFormat.runMost(unit);
+        }
+        if (jump) {
+            near = Math.min(near, MaatFormat.jumpNearMost(unit));
+            longest = Math.min(longest, MaatFormat.JUMP_MOST);
+            longestRun = Math.min(longestRun, MaatFormat.jumpAt(unit).runMost());
+        }
+        int from = -1;
+        int loopLength = 0;
+        if (options.loop() >= 0 && n - options.loop() > options.reach()) {
+            from = options.loop();
+            loopLength = n - options.loop();
+        }
         MaatParser.Options how = new MaatParser.Options(unit, options.reach(),
                 period, cap, options.calls(), options.copies(), options.depth(),
-                options.depth() > 1 ? TRIES : FLAT_TRIES);
+                options.depth() > 1 ? TRIES : FLAT_TRIES, near, longest, longestRun,
+                options.weight(), options.refill(), options.ring(), from, loopLength, jump);
         MaatParser parser = new MaatParser(units, how);
+        parser.plans(edges, record);
         int levels = cap > 0 ? cap + 1 : 1;
         int loop = options.loop();
         int loopUnits = 0;
@@ -179,29 +378,29 @@ public final class MaatPacker {
         byte[] stream = parser.stream().toArray();
         // A stream whose spans contain calls is of version 3, and D is the most
         // frames open at once.
-        // Where the stream would go on more than BACK_MOST bytes past the span
-        // of such a call, it is packed again without calls inside calls.
         boolean nests = parser.deepest() > 1;
         int depth = 1;
         if (nests) {
-            int[] folds = MaatDecoder.folds(stream, unit);
+            int[] folds = MaatDecoder.folds(stream, unit, jump);
             if (folds[1] > MaatFormat.BACK_MOST) {
-                return parse(data, units, options.withDepth(1), capped);
+                return new Once(null, 0, parser.found());
             }
             depth = Math.max(1, folds[0]);
         }
+        int version = jump ? MaatFormat.JUMP_VERSION
+                : nests ? MaatFormat.VERSION : MaatFormat.FLAT_VERSION;
         MaatFormat.File file = new MaatFormat.File(unit, n * unit,
                 rewind < 0 ? MaatFormat.NO_REWIND : rewind * unit, options.reach(),
-                options.period(), options.cap(), depth,
-                nests ? MaatFormat.VERSION : MaatFormat.FLAT_VERSION, stream);
+                options.period(), options.cap(), depth, version, stream);
         byte[] bytes = MaatFormat.write(file);
         int mostReads = check(file, Arrays.copyOf(data, n * unit), loopUnits, rewind);
         if (capped && mostReads > options.cap()) {
             throw new IllegalStateException("a refill read " + mostReads
                     + " tokens under a cap of " + options.cap());
         }
-        return new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
-                parser.copies(), parser.calls(), depth, loopUnits, rewind, mostReads);
+        return new Once(new Result(bytes, unit, n * unit, stream.length, parser.tokens().size(),
+                parser.copies(), parser.calls(), depth, loopUnits, rewind, mostReads),
+                parser.total(), parser.found());
     }
 
     /**

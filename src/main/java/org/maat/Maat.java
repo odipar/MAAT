@@ -21,6 +21,7 @@ public final class Maat {
         int cap = 0;
         int loop = -1;
         int depth = MaatPacker.DEPTH;
+        int refill = 0;
         boolean plain = false;
         boolean silent = false;
         int i = 0;
@@ -42,13 +43,15 @@ public final class Maat {
                 loop = number(arg.substring(2), 0);
             } else if (arg.startsWith("-d")) {
                 depth = number(arg.substring(2), 1);
+            } else if (arg.startsWith("-f")) {
+                refill = number(arg.substring(2), 1);
             } else {
                 throw error("Invalid parameter " + arg);
             }
         }
         if (i != args.length) {
             usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC] [-rR] [-dD] [-plain] [-silent] \
+                    Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] \
 < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
@@ -58,6 +61,9 @@ public final class Maat {
                               ring of 256 bytes)
                       -pP     Period: a caller refills P units at a time
                       -tC     Cap: at most C tokens begin in one period (with -p)
+                      -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
+                              units a call, 1 to 32 at K = 1 and to 16 at K = 2
+                              or 4; the ring of -m is at most 256 bytes
                       -rR     Loop: after the last unit, the output continues
                               from unit R, forever
                       -dD     Depth: at most D calls open at once; a span may
@@ -69,6 +75,9 @@ public final class Maat {
         if ((period == 0) != (cap == 0)) {
             throw error("-p and -t go together");
         }
+        if (refill > 0 && period > 0) {
+            throw error("-f goes without -p and -t");
+        }
         String problem = MaatFormat.checkUnit(unit);
         if (!problem.isEmpty()) {
             throw error(problem);
@@ -77,7 +86,8 @@ public final class Maat {
             reach = RING / unit;
         }
         if (!silent) {
-            System.err.println("MAAT: a byte-coded LZ packer, format version " + MaatFormat.VERSION
+            System.err.println("MAAT: a byte-coded LZ packer, format version "
+                    + (refill > 0 ? MaatFormat.JUMP_VERSION : MaatFormat.VERSION)
                     + ", by Robbert van Dalen");
         }
         byte[] input;
@@ -86,11 +96,13 @@ public final class Maat {
         } catch (IOException e) {
             throw error("Cannot read standard input");
         }
-        MaatPacker.Options options = new MaatPacker.Options(unit, reach, period, cap, loop,
-                !plain, !plain, depth);
         MaatPacker.Result result;
         try {
-            result = MaatPacker.pack(input, options);
+            MaatPacker.Options options = refill > 0
+                    ? MaatPacker.Options.jump(unit, reach * unit, refill).withLoop(loop)
+                            .withDepth(depth)
+                    : new MaatPacker.Options(unit, reach, period, cap, loop, true, true, depth);
+            result = MaatPacker.pack(input, plain ? options.plain() : options);
         } catch (IllegalArgumentException e) {
             throw error(String.valueOf(e.getMessage()));
         }

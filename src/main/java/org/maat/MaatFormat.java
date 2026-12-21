@@ -38,7 +38,7 @@ public final class MaatFormat {
 
     /**
      * Version 3 in the jump form of doc/SPEC.md 3.9, with a repeat and a
-     * literal match: read, not written.
+     * literal match.
      */
     public static final int JUMP_VERSION = 4;
 
@@ -77,6 +77,65 @@ public final class MaatFormat {
 
     /** The largest D, the most frames open at once. */
     public static final int DEPTH_MOST = 255;
+
+    /**
+     * The longest match, copy or repeat of the jump form of version 4, and
+     * the match of a literal match, in units.
+     */
+    public static final int JUMP_MOST = 63;
+
+    /** The longest literal run of one token of version 4 at k = 2 or 4, in units. */
+    public static final int JUMP_RUN_MOST = 127;
+
+    /** The repeats of one control byte of version 4 at k = 1: 2j - 1 for j units. */
+    public static final int JUMP_REPEATS = 48;
+
+    /** The furthest offset of the one-byte form of version 4 at unit size {@code unit}: 254 bytes. */
+    public static int jumpNearMost(int unit) {
+        return 254 / unit;
+    }
+
+    /**
+     * The codes of version 4 at a unit size beside those of every unit size.
+     * Where {@code repeats} is above 0, an odd control byte 2j - 1, j from 1
+     * to 64, is a repeat of j units for j up to {@code repeats} and a literal
+     * run of j - {@code repeats} units above it, and a longer literal run is
+     * several. Where it is 0, a control byte of 1 heads a literal run, and an
+     * offset byte of 1 is a repeat.
+     */
+    public record JumpCodes(int repeats) {
+
+        /**
+         * The control byte of a literal run of {@code n} units, or of a
+         * repeat, as a token of one byte, and 0 where the token does not fit
+         * in one byte.
+         */
+        public int odd(int n, boolean repeat) {
+            if (repeats == 0 || n < 1) {
+                return 0;
+            }
+            if (repeat) {
+                return n <= repeats ? 2 * n - 1 : 0;
+            }
+            return n <= 64 - repeats ? 2 * (repeats + n) - 1 : 0;
+        }
+
+        /** The longest literal run of one token. */
+        public int runMost() {
+            return repeats > 0 ? 64 - repeats : JUMP_RUN_MOST;
+        }
+    }
+
+    /**
+     * The codes of version 4 at unit size {@code unit}. A token of one byte
+     * at k = 2 or 4 leaves the next on an odd byte, so the odd control bytes
+     * are codes at k = 1 alone; and at k = 1 the add of an offset byte of 1
+     * sets the carry where the low byte of the write position is $FF. At k =
+     * 1 the 64 odd control bytes are 48 repeats and 16 literal runs.
+     */
+    public static JumpCodes jumpAt(int unit) {
+        return new JumpCodes(unit == 1 ? JUMP_REPEATS : 0);
+    }
 
     private MaatFormat() {}
 

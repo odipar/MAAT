@@ -36,8 +36,8 @@ of the call around it. The header records D, the most frames open at
 once, and a decoder keeps a stack of D frames. A file whose spans do not
 contain a call is version 1 of the format, and any other file version 3.
 Version 4 is version 3 in the jump form, whose control byte is the jump
-into the ladder of moves of a 68000 decoder; the Go module writes it, and
-every tree reads it ([doc/SPEC.md](doc/SPEC.md) 3.9).
+into the ladder of moves of a 68000 decoder; `maat -fF` writes it
+([doc/SPEC.md](doc/SPEC.md) 3.9).
 
 ## Quick start
 

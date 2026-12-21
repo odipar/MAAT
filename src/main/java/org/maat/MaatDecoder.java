@@ -29,9 +29,6 @@ public final class MaatDecoder {
     public record Saved(int at, int left, int pending, int pendingAt, boolean ring, int source,
                         int offset, int[] spanEnds, int[] backs, boolean ended) {}
 
-    /** The repeats of one control byte at version 4 and k = 1: 2j - 1 for j units. */
-    static final int JUMP_REPEATS = 48;
-
     private final byte[] stream;
     private final int unit;
     private final byte[] ring;
@@ -81,7 +78,7 @@ public final class MaatDecoder {
         }
         this.fold = version >= MaatFormat.VERSION;
         this.jump = version == MaatFormat.JUMP_VERSION;
-        this.repeats = jump && unit == 1 ? JUMP_REPEATS : 0;
+        this.repeats = jump ? MaatFormat.jumpAt(unit).repeats() : 0;
         if (ringSize < unit || ringSize % unit != 0) {
             throw new IllegalArgumentException("a ring of " + ringSize + " bytes at k = " + unit);
         }
@@ -480,14 +477,15 @@ public final class MaatDecoder {
      * it.
      */
     public static int frames(byte[] stream, int unit) {
-        return folds(stream, unit)[0];
+        return folds(stream, unit, false)[0];
     }
 
     /**
      * {@link #frames}, and the furthest the stream goes on past the span of
      * a call that is the last token of a span.
      */
-    static int[] folds(byte[] stream, int unit) {
+    static int[] folds(byte[] stream, int unit, boolean jump) {
+        int repeats = jump ? MaatFormat.jumpAt(unit).repeats() : 0;
         java.util.ArrayDeque<int[]> open = new java.util.ArrayDeque<>();
         int deepest = 0;
         int furthest = 0;
@@ -512,6 +510,17 @@ public final class MaatDecoder {
                     deepest = Math.max(deepest, open.size());
                 }
                 at -= word;
+            } else if (jump && control < 0x80 && control % 2 != 0 && repeats > 0) {
+                int j = (control + 1) / 2;
+                if (j > repeats) {
+                    at += (j - repeats) * unit;
+                }
+            } else if (jump && control == 1) {
+                at += 1 + (256 - (stream[at] & 0xFF)) / 2 * unit;
+            } else if (jump && control < 0x80) {
+                at += 1 + unit;
+            } else if (jump) {
+                at += stream[at] == 0 ? 3 : 1;
             } else if (control < 0x80) {
                 at += stream[at] == 0 ? 3 : 1;
             } else if (unit > 1) {

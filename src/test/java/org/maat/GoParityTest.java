@@ -42,8 +42,9 @@ final class GoParityTest {
 
     /**
      * Flags that reach every branch of the parse: the units, reaches, caps,
-     * loops, the plain parse, D of 1 and 2 beside the default of 6, and the
-     * defaults, k = 2 and a ring of 256 bytes.
+     * loops, the plain parse, D of 1 and 2 beside the default of 6, the
+     * defaults, k = 2 and a ring of 256 bytes, and version 4 at each unit,
+     * through rings of 256 and 120 bytes, by loop token and by rewind.
      */
     static final List<List<String>> FLAGS = List.of(List.of(),
             List.of("-k1", "-m32768"), List.of("-k2", "-m16384"), List.of("-k4", "-m8192"),
@@ -51,7 +52,9 @@ final class GoParityTest {
             List.of("-k4", "-m64", "-p8", "-t2"), List.of("-k1", "-plain", "-m512"),
             List.of("-k1", "-m64", "-r10"), List.of("-k2", "-m4096", "-r0"),
             List.of("-k4", "-m32", "-p16", "-t3", "-r3"),
-            List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"));
+            List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"),
+            List.of("-f16"), List.of("-k1", "-f32", "-r10"), List.of("-k4", "-m30", "-f8"),
+            List.of("-k2", "-m60", "-f15", "-d1", "-r0"), List.of("-k2", "-f16", "-plain"));
 
     @BeforeAll
     static void buildTheGoTools() throws IOException, InterruptedException {
@@ -141,8 +144,18 @@ final class GoParityTest {
         return ran.waitFor();
     }
 
+    /** Each file of version 4 of the Go packer, packed again in this tree to the same bytes. */
+    @Test
+    void everyFileOfVersion4PacksTheSameInBothTrees() throws Exception {
+        for (JumpFiles.Jump jump : JumpFiles.files()) {
+            assertArrayEquals(jump.file(),
+                    MaatPacker.pack(jump.input(), JumpFiles.options(jump.flags())).file(),
+                    jump.name() + ": the two trees pack the same");
+        }
+    }
+
     /**
-     * Files of version 4 from the Go packer, which alone writes them: both
+     * Files of version 4 from the Go packer: both
      * trees unpack each to the input and the repeats of its loop section,
      * and reject each stream that breaks a rule of doc/SPEC.md 3.9.
      */

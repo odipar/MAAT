@@ -30,8 +30,8 @@ A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
 format's: the tools write version 3, and 1 for a file whose spans do not
-contain a call, and the Go module writes version 4 too ([SPEC.md](SPEC.md)
-8). A module is versioned from v0.
+contain a call, and under `-f` version 4 ([SPEC.md](SPEC.md) 8). A module
+is versioned from v0.
 
 ## Published
 
@@ -54,14 +54,16 @@ commit tagged `go/v0.4.0`.
   bytes and 30 rows a refill, the 177 live columns of the eleven tunes of
   issue #7 decode at 12.57 cycles an output byte, 36.7% fewer than
   version 3 under MAAT_wrap.S, from 5.8% fewer stream bytes.
-- **The Go packer writes version 4.** `maat.JumpOptions(unit, ring,
-  refill)` returns the options for MAAT_fast.S: a parse that prices each
-  token at 128 times its bytes plus its cycles on the decoder, in four
-  passes, each planned with the calls the pass before found.
-  `Options.Version`, `Weight`, `Refill`, `Ring`, `Passes`, `Near`,
-  `Longest` and `LongestRun` set these one at a time, and with all eight
-  at 0 the packer writes the bytes of `go/v0.3.0`. `maat` writes version 1
-  or 3, as before.
+- **`maat -fF` writes version 4** for MAAT_fast.S, refilled F units a
+  call through a ring of the reach, at most 256 bytes: a parse that
+  prices each token at 128 times its bytes plus its cycles on the
+  decoder, in four passes, each planned with the calls the pass before
+  found. The three trees write the same bytes. In the API,
+  `maat.JumpOptions(unit, ring, refill)` in Go, `MaatPacker.Options.jump`
+  in Java and `MaatPacker.Options.Jump` in C# return these options;
+  `Version`, `Weight`, `Refill`, `Ring`, `Passes`, `Near`, `Longest` and
+  `LongestRun` set them one at a time, and with all eight at 0 the packer
+  writes the bytes of `go/v0.3.0`.
 - **The defaults are k = 2 and a ring of 256 bytes.** Without `-k` and
   `-m`, `maat` in the three trees packs at k = 2 and a reach of 256/K
   units, where it packed at k = 1 and a reach of 32768/K. MAAT.S,

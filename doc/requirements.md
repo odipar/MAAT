@@ -86,10 +86,11 @@ bytes. GoParityTest, and the Go tests in `go/maat`.
 R4.2. The C# tree under `csharp` packs and unpacks every input to the
 same bytes. CSharpParityTest.
 
-R4.3. The Go tree alone writes version 4. The Java and C# trees unpack
-every file of version 4 the Go packer writes to the bytes the Go tree
-unpacks, and reject each stream that breaks a rule of SPEC.md 3.9.
-GoParityTest, CSharpParityTest.
+R4.3. The three trees write version 4 under `-f` to the same bytes, and
+the Java tree packs the files of pack4, the Go program of the rig of
+MAAT_fast.S, to its bytes at a weight of 0 and 128. Each tree unpacks
+every file of version 4 to the same bytes, and rejects each stream that
+breaks a rule of SPEC.md 3.9. GoParityTest, CSharpParityTest.
 
 ## R5. Releases
 
