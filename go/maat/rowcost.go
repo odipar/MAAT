@@ -47,11 +47,23 @@ func newRowCost(unit, refill, ring int) *rowCost {
 	return c
 }
 
+// turns is the cycles of so many whole refills of a match, from the one at
+// unit q on.
+func (c *rowCost) turns(off, q, whole int) int {
+	turns := c.ring / c.refill
+	i := q / c.refill % turns
+	sum := c.rounds[off]
+	return whole/turns*sum[turns] + sum[i+whole%turns] - sum[i]
+}
+
 // whole is a refill that a match in hand covers, whose first unit is at p in
 // the ring: maat_fill1, maat_fill2 and maat_match.
 func (c *rowCost) whole(off, p int) int {
 	size := c.refill * c.unit
 	switch {
+	case c.slow(off): // with a round of the ring or more in hand
+		v, _ := c.from(p, off, c.ring+c.refill, c.refill)
+		return 166 + v
 	case off*c.unit == 1:
 		return 228 + 3*size + when(p == 0, 10)
 	case off*c.unit == 2:
@@ -158,6 +170,11 @@ func (c *rowCost) add(q, off, n, g int, by int32) (cycles, left int) {
 func (c *rowCost) inHand(k rowKind, off, q, left int) (cycles, next, fresh int) {
 	r := c.refill
 	if k == rowMatch && c.slow(off) {
+		if whole := min((left-c.ring)/r, (c.last-q)/r); whole > 0 {
+			cycles = c.turns(off, q, whole)
+			q += whole * r
+			left -= whole * r
+		}
 		for left >= r && q < c.last {
 			v, rest := c.from(q, off, left, r)
 			cycles += 166 + v
@@ -174,10 +191,7 @@ func (c *rowCost) inHand(k rowKind, off, q, left int) (cycles, next, fresh int) 
 		case rowLiterals:
 			cycles += (188 + 12*r) * whole
 		default:
-			turns := c.ring / r
-			i := q / r % turns
-			sum := c.rounds[off]
-			cycles += whole/turns*sum[turns] + sum[i+whole%turns] - sum[i]
+			cycles += c.turns(off, q, whole)
 		}
 		q += whole * r
 		left -= whole * r
@@ -343,6 +357,31 @@ func (c *rowCost) unread() int { return 98 }
 
 // back is a go to, whose first token is read without a test of a span.
 func (c *rowCost) back() int { return 92 + when(c.bytes, 52) }
+
+// more is the cycles that a token one unit longer adds on the same path.
+func (c *rowCost) more(t *rowToken) int {
+	switch {
+	case t.kind == rowSkip, t.kind == rowLiteralMatch && t.off == 0:
+		return 0
+	case t.kind == rowAdded:
+		return 20
+	}
+	return 12
+}
+
+// path is the units a token that ends at unit at can add on the same path: up
+// to the end of the refill, and up to the unit whose source is the ring's
+// first. A token that ends with a refill is on a path of one length.
+func (c *rowCost) path(at, off int) int {
+	if at%c.refill == 0 {
+		return 0
+	}
+	units := c.refill - 1 - at%c.refill
+	if off > 0 {
+		units = min(units, (off+c.ring-at%c.ring)%c.ring)
+	}
+	return units
+}
 
 // size is the bytes of a token.
 func (c *rowCost) size(t *rowToken) int {
