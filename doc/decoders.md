@@ -212,8 +212,8 @@ build of another refill returns the same rows at other cycles.
 
 | reader | `MAAT_REFILL` | k = 1 | k = 2 | calls |
 |---|---:|---:|---:|---|
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1810 B | 1460 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2226 B | 1718 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1804 B | 1454 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2220 B | 1712 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
 
 A build is the same size at each `MAAT_WIDTH`.
 
@@ -224,8 +224,9 @@ A build is the same size at each `MAAT_WIDTH`.
 | `MAAT_rows_seek` | `d0.l` a row | starts each column again and steps to that row, and returns `a1` as `MAAT_rows_next` does |
 
 `a6` is the address of the state at each call. The value of column j is at
-`a1` + 256j until the next call. `d6`, `d7` and `a6` survive a call. The
-code is PC relative and is not written, so it may be in ROM.
+`a1` + 256j until the next call, and the long at `a6` + 8 is the address
+`a1` returned. `d6`, `d7` and `a6` survive a call. The code is PC relative
+and is not written, so it may be in ROM.
 
 ### The turns
 

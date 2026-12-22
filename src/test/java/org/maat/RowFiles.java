@@ -234,6 +234,8 @@ final class RowFiles {
         // 2: a place that is not in the streams
         broken(out, k, "a token that goes 60 bytes back, to byte 2", bytes(0, last, 0, 60));
         broken(out, k, "a token that goes 60 bytes back, to byte 4", bytes(0, 0, 0, 0, 0, 60));
+        broken(out, k, "a token that goes 2147483708 bytes back, to byte -2147483644",
+                bytes(0, 0, 0x80, 0, 0, 60));
         out.add(new Made("a stream that is cut off at k = " + k,
                 Arrays.copyOf(file(k, 256, 1, run(k)), HEAD + 30), "past the end of the file"));
         if (k == 2) {

@@ -18,6 +18,9 @@ FORMAT=$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).
 # The version maat -f writes, the jump form.
 JUMP=$(sed -n 's/^[[:space:]]*JumpVersion[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
     "$(dirname "$0")/../go/maat/format.go")
+# The version maat -c writes, the columns of a table.
+ROWS=$(sed -n 's/^[[:space:]]*RowVersion[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+    "$(dirname "$0")/../go/maat/rowfile.go")
 
 sha() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -31,8 +34,9 @@ sha() {
     echo "MAAT tools - release $VERSION"
     echo "source commit $COMMIT"
     echo "The format is $FORMAT, which the tools print, and 1 for a file whose"
-    echo "spans do not contain a call; under -f it is $JUMP, the jump form. This"
-    echo "version is the tools' and the Go module's. doc/SPEC.md is the format."
+    echo "spans do not contain a call; under -f it is $JUMP, the jump form, and"
+    echo "under -c $ROWS, the columns of a table. The version of the release is that"
+    echo "of the tools and of the Go module. doc/SPEC.md is the format."
     echo
     echo "the zips"
     echo "name  bytes  sha256  contents"

@@ -26,7 +26,8 @@
 ;                   fills the first refill of every ring
 ;   MAAT_rows_next  steps to the next row, row 0 at the first call: a1 is
 ;                   the address of the value of column 0, and the value of
-;                   column j is 256j bytes behind it
+;                   column j is 256j bytes behind it. The long at 8(a6) is
+;                   that address up to the next call
 ;   MAAT_rows_seek  d0.l a row: starts again, and steps up to that row
 ;
 ; A value is in its ring until the next call. No call checks the file.
@@ -41,12 +42,12 @@
 ; each on a boundary of 256.
 ;
 ; THE TURNS. A period is P rows, and each row has the turn of the next
-; column: one refill of its ring, P rows ahead of the row a caller reads.
-; Where C is below P the turns behind the last column are idle, and where it
-; is above P some rows have more than one turn. The first long of the state
-; of a column is the address of the path of its token in hand, so a turn is
-; one jump: a refill inside one token is a path without a loop or a test of
-; the kind of the token.
+; column: the refill of its ring for the next period. Where C is below P the
+; turns behind the last column are idle, the last of them in the first row
+; of the next period, and where it is above P some rows have more than one
+; turn. The first long of the state of a column is the address of the path
+; of its token in hand, so a turn is one jump: a refill inside one token is
+; a path without a loop or a test of the kind of the token.
 ;
 ; THE TOKENS, n and o in units of k bytes, are those of doc/SPEC.md 9.3:
 ;
@@ -120,8 +121,8 @@ MAAT_H_STARTS   equ     20              ; a long a column: where it begins
 
 ; The state, at a6.
 MAAT_TURN       equ     0               ; a long: the entry of the next turn
-MAAT_ROW        equ     4               ; a long: the row in the first ring
-MAAT_FILE       equ     8               ; a long: the file
+MAAT_FILE       equ     4               ; a long: the file
+MAAT_ROW        equ     8               ; a long: the row in the first ring
 MAAT_N          equ     12              ; a word: N
 MAAT_PHASE      equ     14              ; a byte: where a refill writes
 MAAT_LAST       equ     15              ; a byte: N less a refill
@@ -271,19 +272,21 @@ MAAT_rows_init:
         move.l  a5,(a3)+
 .idle:
         dbra    d1,.write
+        moveq   #MAAT_PERIOD-2,d1       ; the turns up to the last one
         lea     maat_last(pc),a5
         tst.b   MAAT_N+1(a6)
         bne.s   .behind
         lea     maat_last256(pc),a5
         bra.s   .behind
 .period:
+        moveq   #MAAT_PERIOD-1,d1
         lea     maat_period(pc),a5
         tst.b   MAAT_N+1(a6)
         bne.s   .behind
         lea     maat_period256(pc),a5
 .behind:
         move.l  a5,(a3)
-        move.w  #MAAT_PERIOD-1,-(sp)
+        move.w  d1,-(sp)
 .fill:
         bsr.s   MAAT_rows_next
         subq.w  #1,(sp)
@@ -316,21 +319,20 @@ MAAT_rows_next:                         ; 32
         movea.l (a3)+,a2                ; 12
         jmp     (a2)                    ; 8
 
-; The last turn of a period, an idle one: the phase steps by a refill.
+; The last idle turn, in the first row of the next period. The refills of
+; that period begin at the phase, and so does this row; the phase then steps
+; by a refill.
 maat_last256:                           ; 32 + 88
         addi.b  #MAAT_REFILL,MAAT_PHASE(a6) ; 20
         lea     MAAT_ENTRIES(a6),a3     ; 8
 maat_idle:                              ; 32 + 60
         MAAT_STEP
-maat_last:                              ; 32 + 132, 146 where the phase is 0
+maat_last:                              ; 32 + 118, 120 where the phase wraps
         lea     MAAT_ENTRIES(a6),a3     ; 8
         move.l  a3,(a6)                 ; 12
-        addq.b  #MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
-        movea.l MAAT_ROW(a6),a1         ; 16
         move.b  MAAT_PHASE(a6),d0       ; 12
-        bne.s   .on                     ; 10    the rows of the next period
-        move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; 16 begin at the ring's first byte
-.on:
+        move.b  d0,MAAT_ROW+3(a6)       ; 12
+        movea.l MAAT_ROW(a6),a1         ; 16
         addi.b  #MAAT_REFILL,d0         ; 8
         cmp.b   MAAT_N+1(a6),d0         ; 12
         bne.s   .in                     ; 10

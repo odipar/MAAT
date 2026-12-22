@@ -172,11 +172,11 @@ public sealed class RowDecoder
     }
 
     /// <summary>A place in the stream so many bytes before the read
-    /// position.</summary>
-    private int Target(int back)
+    /// position, up to the 4,294,967,295 of an unsigned long.</summary>
+    private int Target(long back)
     {
-        int to = at - back;
-        return back >= 0 && to >= RowFile.Header + 4 * file.Columns && to % unit == 0 ? to
+        long to = at - back;
+        return to >= RowFile.Header + 4 * file.Columns && to % unit == 0 ? (int)to
                 : throw Bad($"a token that goes {back} bytes back, to byte {to} of the file");
     }
 
@@ -268,8 +268,7 @@ public sealed class RowDecoder
         bool inside = frames.TryPeek(out Frame open);
         if (m == 0)
         {
-            int high = ReadWord();
-            int back = high << 16 | ReadWord();
+            long back = ((long)ReadWord() << 16) + ReadWord();
             if (back == 0)
             {
                 throw Bad($"the end token at byte {written} of the output");

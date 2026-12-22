@@ -35,6 +35,35 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.0, 2026-12-22
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.0>, built from the
+commit tagged `go/v0.5.0`.
+
+- **Format version 5, the columns of a table** (SPEC.md 9): a file of up to
+  256 columns of one length, a stream each, at k = 1 or 2, decoded through
+  a ring of 32 to 256 bytes a column in refills of 16 or 32 bytes. A stream
+  with a loop point ends in a go to, so a caller plays a loop without
+  saving registers. The readers of `go/v0.4.0` reject a file of version 5;
+  `dmaat` and the readers of the three trees read versions 1 to 5.
+- **68k/MAAT_rows.S reads version 5, a row a call** (decoders.md), in 1454
+  to 2220 bytes of code. A call returns the address of the row and refills
+  the ring of one column. A refill inside one token is a path without a
+  loop or a test of the kind of the token. On the twelve tunes of
+  [performance.md](https://github.com/odipar/DTX/blob/main/doc/performance.md)
+  in odipar/DTX, sixteen columns each, a row at k = 1 costs 256 cycles on
+  the mean through DTX7, which reads version 5, and 642 through DTX6, which
+  reads version 4, from 18.4% fewer bytes of file. The costliest row of a
+  tune is 1612 cycles against 1569, on the mean of the twelve.
+- **`maat -cC` writes version 5** from C columns, one after another. The
+  refill is 16 bytes, or `-fF`, and without `-m` the packer selects the
+  ring length. A token costs 160 times its bytes plus its cycles on
+  MAAT_rows.S, and k is 1 without `-k`. The three trees write the same
+  bytes. In the API, `maat.PackRows` in Go, `RowPacker.pack` in Java and
+  `RowPacker.Pack` in C# pack the columns of a table.
+- The other versions are written and read as by `go/v0.4.0`, to the same
+  bytes.
+
 ### go/v0.4.0, 2026-12-21
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.4.0>, built from the

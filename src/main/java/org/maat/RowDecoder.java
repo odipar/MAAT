@@ -168,14 +168,15 @@ public final class RowDecoder {
         return back;
     }
 
-    /** A place in the stream so many bytes before the read position. */
-    private int target(int back) {
-        int to = at - back;
-        if (back < 0 || to < RowFile.HEADER + 4 * file.columns() || to % unit != 0) {
+    /** A place in the stream so many bytes before the read position, up to
+     *  the 4,294,967,295 of an unsigned long. */
+    private int target(long back) {
+        long to = at - back;
+        if (to < RowFile.HEADER + 4 * file.columns() || to % unit != 0) {
             throw bad("a token that goes " + back + " bytes back, to byte " + to
                     + " of the file");
         }
-        return to;
+        return (int) to;
     }
 
     /** Reads tokens up to one that writes units, and puts it in hand. */
@@ -242,8 +243,7 @@ public final class RowDecoder {
         int m = read();
         Frame open = frames.peek();
         if (m == 0) {
-            int high = readWord();
-            int back = high << 16 | readWord();
+            long back = ((long) readWord() << 16) + readWord();
             if (back == 0) {
                 throw bad("the end token at byte " + written + " of the output");
             }
