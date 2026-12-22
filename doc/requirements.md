@@ -24,6 +24,10 @@ records D. A file of D = 1 is version 1 and reads in a decoder of either
 version; at version 2 no call is open at the rewind point, so a caller
 saves registers alone. RoundTripTest.
 
+R1.5. A file of version 5 is the columns of a table, for a reader that
+refills one column a row. Its loop is a token of each stream, so a caller
+does not save a state. RowPackerTest, test_maat_rows.py.
+
 ## R2. The packer
 
 R2.1. The parse without copies and calls is the fewest bytes of literal
@@ -52,6 +56,14 @@ tokens: the program without the cap is the fewest bytes of any parse, so
 its parse is also the fewest under the cap (R2.1). The program under the
 cap runs only where a refill reads more. RoundTripTest.
 
+R2.7. The parse of version 5 prices a token at its bytes times a weight,
+plus its cycles on MAAT_rows.S, and is within 0.1% of the least price of a
+search over every token, without calls. TestTheRowParseIsNearTheLeastPrice.
+The cycles are those of the emulated 68000. test_maat_rows.py.
+
+R2.8. A pack of version 5 without a ring length has the one of the least
+price without calls, from 64 to 256 bytes. RowPackerTest.
+
 ## R3. The decoders
 
 R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and
@@ -77,6 +89,11 @@ bytes, decodes every stream of version 4 the Go packer writes, byte for
 byte, in calls of a refill split at the ring's end, and for three passes
 of a loop. test_maat_fast.py, through RigsTest.
 
+R3.7. MAAT_rows.S, at k = 1 and 2, refills of 16 and 32 bytes and values
+of 1, 2 and 4 bytes, returns every row of the tables the Go packer writes,
+for three passes of a loop and behind a seek. It writes only the bytes of
+the state that decoders.md defines. test_maat_rows.py, through RigsTest.
+
 ## R4. The trees
 
 R4.1. The Java tree is the reference. The Go tree, the module
@@ -91,6 +108,10 @@ the Java tree packs the files of pack4, the Go program of the rig of
 MAAT_fast.S, to its bytes at a weight of 0 and 128. Each tree unpacks
 every file of version 4 to the same bytes, and rejects each stream that
 breaks a rule of SPEC.md 3.9. GoParityTest, CSharpParityTest.
+
+R4.4. The three trees write version 5 under `-c` to the same bytes, unpack
+it to the same bytes, and reject each file that breaks a rule of SPEC.md
+9.6. GoParityTest, CSharpParityTest.
 
 ## R5. Releases
 

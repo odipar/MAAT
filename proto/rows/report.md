@@ -5,9 +5,9 @@
 The prototype in this folder reads a row in 222 cycles in place of the 563
 of DTX6, from 18% fewer bytes. With units of one byte it needs 246 cycles,
 from 40% fewer bytes than DTX6 at k = 2. Both figures are with the first six
-findings below, and every row is equal to its table on the rig. The
-prototype is a candidate for a version 5 of MAAT, which is not specified
-yet.
+findings below, and every row is equal to its table on the rig. Version 5
+of MAAT ([SPEC.md](../../doc/SPEC.md) 9) was built from the prototype
+after this report.
 
 | Finding | What it saves | What it needs |
 |---|---|---|
