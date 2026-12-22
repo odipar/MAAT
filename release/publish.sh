@@ -60,7 +60,8 @@ release/manifest.sh "$VERSION" "$OUT/release"
 
 # The host's pair, run as a caller runs it: from a directory outside this
 # repository, with no other file beside it and an empty environment. A file
-# goes in on standard input and the same bytes come back out.
+# goes in on standard input and the same bytes come back out: as a stream,
+# in the jump form, and as a table of one column.
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) host=osx-arm64 ;;
     Darwin-x86_64) host=osx-x64 ;;
@@ -71,15 +72,17 @@ esac
 if [ -n "$host" ] && [ -d "$OUT/$host" ]; then
     try=$(mktemp -d)
     cp README.md "$try/in"
-    (cd "$try" && env -i "$OUT/$host/maat" -k1 -silent < in > packed \
-        && env -i "$OUT/$host/dmaat" -silent < packed > out)
-    if cmp -s "$try/in" "$try/out"; then
-        echo "run: README.md through both tools from $OUT/$host, outside the" \
-             "repository, $(wc -c < "$try/packed" | tr -d ' ') bytes packed and back"
-    else
-        echo "publish: the host's pair does not read back the input" >&2
-        exit 1
-    fi
+    for form in "" -f16 -c1; do
+        (cd "$try" && env -i "$OUT/$host/maat" -k1 $form -silent < in > packed \
+            && env -i "$OUT/$host/dmaat" -silent < packed > out)
+        if cmp -s "$try/in" "$try/out"; then
+            echo "run: README.md through maat -k1 $form and dmaat from $OUT/$host, outside" \
+                 "the repository, $(wc -c < "$try/packed" | tr -d ' ') bytes packed and back"
+        else
+            echo "publish: the host's pair does not read back the input of -k1 $form" >&2
+            exit 1
+        fi
+    done
     rm -rf "$try"
 fi
 
