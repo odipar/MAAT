@@ -68,6 +68,7 @@ through a ring in counted calls, as DTX does, and
 | `68k` | the four decoders |
 | `68k/test/emu` | the Unicorn rigs that decode every packed file on a 68000 |
 | `doc` | the format, the decoders, the tools, the requirements and the glossary |
+| `proto` | the prototypes: the tools that measured version 4 ([proto/README.md](proto/README.md)), and a candidate for a version 5 with its figures ([proto/rows](proto/rows/README.md)) |
 | `bin` | the tools and `bin/suite` |
 | `release` | the scripts that build a release ([doc/RELEASES.md](doc/RELEASES.md)) |
 
