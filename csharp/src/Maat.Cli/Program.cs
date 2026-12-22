@@ -5,7 +5,8 @@ using System.Globalization;
 using Maat;
 
 const string usage = """
-Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
+            < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -17,6 +18,11 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input >
   -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
           units a call, 1 to 32 at K = 1 and to 16 at K = 2
           or 4; the ring of -m is at most 256 bytes
+  -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
+          C columns of one length, one after another. K is 1 or
+          2 (default 1), a refill of -f is 16 or 32 bytes
+          (default 16), and without -m the ring is the best one
+          from 64 to 256 bytes
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
   -dD     Depth: at most D calls open at once; a span may
@@ -29,8 +35,8 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input >
 // Ring/K units.
 const int UnitSize = 2, Ring = 256;
 
-int unit = UnitSize, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
-int refill = 0;
+int unit = 0, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
+int refill = 0, columns = 0;
 bool plain = false, silent = false;
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
@@ -72,6 +78,10 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     {
         refill = Number(arg[2..], 1);
     }
+    else if (arg.StartsWith("-c", StringComparison.Ordinal))
+    {
+        columns = Number(arg[2..], 1);
+    }
     else
     {
         return Fail("Invalid parameter " + arg);
@@ -86,9 +96,17 @@ if ((period == 0) != (capped == 0))
 {
     return Fail("-p and -t go together");
 }
-if (refill > 0 && period > 0)
+if ((refill > 0 || columns > 0) && period > 0)
 {
-    return Fail("-f goes without -p and -t");
+    return Fail("-f and -c go without -p and -t");
+}
+if (columns > 0)
+{
+    return Rows();
+}
+if (unit == 0)
+{
+    unit = UnitSize;
 }
 if (MaatFormat.CheckUnit(unit) is string problem)
 {
@@ -145,6 +163,58 @@ if (result.Rewind >= 0)
             + $" restore them at unit {result.Size / unit}, every pass");
 }
 return 0;
+
+// Packs the columns of a table to a file of version 5. A unit, a reach and a
+// refill that are not set are 0, -1 and 0.
+int Rows()
+{
+    int k = unit > 0 ? unit : 1;
+    if (!RowFile.IsUnitSize(k))
+    {
+        return Fail($"unit size {k} is not 1 or 2");
+    }
+    RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? reach * k : 0,
+            Refill: refill > 0 ? refill * k : 16, Loop: loop >= 0 ? loop * k : -1, Depth: depth,
+            Plain: plain);
+    if (!silent)
+    {
+        Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {RowFile.Version}, by Robbert van Dalen");
+    }
+    using MemoryStream stdin = new();
+    Console.OpenStandardInput().CopyTo(stdin);
+    byte[] table = stdin.ToArray();
+    if (table.Length % columns != 0)
+    {
+        return Fail($"{table.Length} bytes are not {columns} columns of one length");
+    }
+    int size = table.Length / columns;
+    RowPacker.Result packed;
+    try
+    {
+        packed = RowPacker.Pack([.. Enumerable.Range(0, columns).Select(j =>
+                table[(j * size)..((j + 1) * size)])], o);
+    }
+    catch (ArgumentException e)
+    {
+        return Fail(e.Message);
+    }
+    using (Stream stdout = Console.OpenStandardOutput())
+    {
+        stdout.Write(packed.File);
+    }
+    if (!silent)
+    {
+        string pads = packed.Size != size ? $" padded to {packed.Size}" : "";
+        string share = (100.0 * packed.File.Length / table.Length)
+                .ToString("F1", CultureInfo.InvariantCulture);
+        string loops = loop >= 0 ? $", loops from unit {loop}" : "";
+        Console.Error.WriteLine($"Packed {Count(columns, "column", "columns")} of"
+                + $" {Count(size, "byte", "bytes")}{pads} into {packed.File.Length} ({share}%):"
+                + $" a ring of {packed.Ring} bytes, {Count(packed.Tokens, "token", "tokens")},"
+                + $" {packed.Calls} calls {packed.Depth} deep{loops}");
+    }
+    return 0;
+}
 
 static int Fail(string message)
 {

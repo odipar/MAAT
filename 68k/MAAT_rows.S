@@ -1,0 +1,895 @@
+; -----------------------------------------------------------------------------
+; MAAT_rows.S - the reader of version 5: the rows of a table whose columns
+; are packed streams, a refill of one column a row
+;
+; By Robbert van Dalen. Written by Claude (Anthropic's Claude Code) under
+; Robbert's direction. Use it freely, including commercially, as long as your
+; documentation says you used MAAT (see LICENSE).
+;
+; It reads files of version 5 (doc/SPEC.md 9), packed for a refill of
+; MAAT_REFILL bytes, a row being MAAT_WIDTH bytes of each column:
+;
+;       MAAT_UNIT       equ     1       ; k, 1 or 2
+;       MAAT_REFILL     equ     16      ; the bytes of a refill, 16 or 32
+;       MAAT_WIDTH      equ     1       ; the bytes of a value, 1, 2 or 4
+;               include "MAAT_rows.S"
+;
+; A symbol that is not set is the default: the three above. The ring length
+; N and the number of columns are fields of the file, so one build reads
+; files of any N and any number of columns. The code is PC relative and is
+; not written, so it may be in ROM.
+;
+; THE CALLS, a6 the state at each. d6, d7 and a6 survive, and d0-d5 and
+; a0-a5 do not:
+;
+;   MAAT_rows_init  a1 the file, on an even address: starts every column and
+;                   fills the first refill of every ring
+;   MAAT_rows_next  steps to the next row, row 0 at the first call: a1 is
+;                   the address of the value of column 0, and the value of
+;                   column j is 256j bytes behind it
+;   MAAT_rows_seek  d0.l a row: starts again, and steps up to that row
+;
+; A value is in its ring until the next call. No call checks the file.
+;
+; THE STATE is on an even address, of C the columns, D the depth of the file
+; and P = MAAT_REFILL / MAAT_WIDTH the rows of a refill, at most
+;
+;       16 + 26C + 4E + 8CD + 254 + 256(C - 1) + N bytes
+;
+; with E = P - C where C is below P, and C - P + 1 otherwise: 16 bytes, an
+; entry for each turn of a period, the frames of the columns, and the rings,
+; each on a boundary of 256.
+;
+; THE TURNS. A period is P rows, and each row has the turn of the next
+; column: one refill of its ring, P rows ahead of the row a caller reads.
+; Where C is below P the turns behind the last column are idle, and where it
+; is above P some rows have more than one turn. The first long of the state
+; of a column is the address of the path of its token in hand, so a turn is
+; one jump: a refill inside one token is a path without a loop or a test of
+; the kind of the token.
+;
+; THE TOKENS, n and o in units of k bytes, are those of doc/SPEC.md 9.3:
+;
+;   match         256-2n, 256-ko          n from o units back, n 1 to 63
+;   skip          256-2n, 0               n from N bytes back, which the
+;                                         ring has already
+;   long form     $80, the offset byte, then minus twice n in a word
+;   literal match 2n, the offset byte or 0, one unit: the unit, then n more
+;   literal run   k = 1: 2n+95, the units, n 1 to 16
+;                 k = 2: 2n-1, 0, the units, n 1 to 64
+;   repeat        k = 1: 2n-1, n 1 to 16
+;   added match   k = 1: 2n+29, 256-o, c: n from o units back, with the
+;                 signed byte c added to each, n 2 to 33
+;                 k = 2: 2n-1, 256-2o, w: the same with the word w, n 1 to 64
+;   call          0, m, w: the m bytes from w bytes before the token's end
+;   go to         0, 0, then the bytes back in a long, or 0 at the end
+;
+; The control byte of a match is minus twice its units, the distance of the
+; jump into a ladder of moves of 2 bytes each. The offset byte is added to
+; the low byte of the write address: a carry marks a source in the ring, and
+; without one the source is behind the ring's first byte, N bytes further on.
+;
+; The cycles beside the code are a 68000's with no wait state. The packer
+; weighs the sum of each path (go/maat/rowcost.go), and test_maat_rows.py
+; compares its count with the cycles of every file it plays.
+; -----------------------------------------------------------------------------
+
+        .if ^^defined MAAT_UNIT
+        .else
+MAAT_UNIT       equ     1
+        .endif
+        .if ^^defined MAAT_REFILL
+        .else
+MAAT_REFILL     equ     16
+        .endif
+        .if ^^defined MAAT_WIDTH
+        .else
+MAAT_WIDTH      equ     1
+        .endif
+
+        .if MAAT_UNIT<>1
+        .if MAAT_UNIT<>2
+        .error "MAAT_UNIT is 1 or 2"
+        .endif
+        .endif
+        .if MAAT_REFILL<>16
+        .if MAAT_REFILL<>32
+        .error "MAAT_REFILL is 16 or 32"
+        .endif
+        .endif
+        .if MAAT_WIDTH<>1
+        .if MAAT_WIDTH<>2
+        .if MAAT_WIDTH<>4
+        .error "MAAT_WIDTH is 1, 2 or 4"
+        .endif
+        .endif
+        .endif
+
+MAAT_ROWS_SIGNATURE equ $4D410500+MAAT_UNIT
+
+MAAT_BUDGET     equ     2*MAAT_REFILL/MAAT_UNIT ; twice the units of a refill
+MAAT_MOVES      equ     MAAT_REFILL/MAAT_UNIT   ; the moves of a ladder
+MAAT_PERIOD     equ     MAAT_REFILL/MAAT_WIDTH  ; the rows of a refill
+MAAT_REPEATS    equ     16              ; k = 1: the most units of a repeat
+
+; The fields of the header of a file.
+MAAT_H_RING     equ     12              ; a word: N
+MAAT_H_COLUMNS  equ     16              ; a word: C
+MAAT_H_DEPTH    equ     18              ; a word: D
+MAAT_H_STARTS   equ     20              ; a long a column: where it begins
+
+; The state, at a6.
+MAAT_TURN       equ     0               ; a long: the entry of the next turn
+MAAT_ROW        equ     4               ; a long: the row in the first ring
+MAAT_FILE       equ     8               ; a long: the file
+MAAT_N          equ     12              ; a word: N
+MAAT_PHASE      equ     14              ; a byte: where a refill writes
+MAAT_LAST       equ     15              ; a byte: N less a refill
+MAAT_ENTRIES    equ     16              ; the turns of a period
+
+; The state of a column, the entry of its turn.
+MAAT_C_PATH     equ     0               ; the address of the path of the token
+                                        ; in hand
+MAAT_C_LEFT     equ     4               ; minus twice its units left
+MAAT_C_OFFSET   equ     6               ; the offset byte, in the low byte
+MAAT_C_RING     equ     8               ; the ring's first byte
+MAAT_C_A0       equ     12              ; the stream
+MAAT_C_A4       equ     16              ; the end of the span, or 0
+MAAT_C_SP       equ     20              ; the frames, a stack of 8 bytes each
+MAAT_C_ADD      equ     24              ; the word a match in hand adds
+MAAT_C_SIZE     equ     26
+
+; The fields from a3, which is at MAAT_C_LEFT in a turn.
+MAAT_F_PATH     equ     MAAT_C_PATH-MAAT_C_LEFT
+MAAT_F_OFFSET   equ     MAAT_C_OFFSET-MAAT_C_LEFT+1
+MAAT_F_RING     equ     MAAT_C_RING-MAAT_C_LEFT
+MAAT_F_A0       equ     MAAT_C_A0-MAAT_C_LEFT
+MAAT_F_A4       equ     MAAT_C_A4-MAAT_C_LEFT
+MAAT_F_SP       equ     MAAT_C_SP-MAAT_C_LEFT
+MAAT_F_ADD      equ     MAAT_C_ADD-MAAT_C_LEFT
+MAAT_F_NEXT     equ     MAAT_C_SIZE-MAAT_C_LEFT
+
+        .macro  MAAT_COPIED             ; a unit from a2
+        .if MAAT_UNIT=2
+        move.w  (a2)+,(a1)+             ; 12
+        .else
+        move.b  (a2)+,(a1)+             ; 12
+        .endif
+        .endm
+        .macro  MAAT_LITERAL            ; a unit from the stream
+        .if MAAT_UNIT=2
+        move.w  (a0)+,(a1)+             ; 12
+        .else
+        move.b  (a0)+,(a1)+             ; 12
+        .endif
+        .endm
+        .macro  MAAT_SUM                ; a unit from a2, with a5 added
+        .if MAAT_UNIT=2
+        move.w  (a2)+,d0                ; 8
+        add.w   a5,d0                   ; 4
+        move.w  d0,(a1)+                ; 8
+        .else
+        move.b  (a2)+,d0                ; 8
+        add.w   a5,d0                   ; 4
+        move.b  d0,(a1)+                ; 8
+        .endif
+        .endm
+
+; The word of a token at any address into \into, whose high word is kept.
+        .macro  MAAT_WORD into
+        .if MAAT_UNIT=1
+        move.b  (a0)+,-(sp)             ; 12
+        move.w  (sp)+,\into             ; 8
+        move.b  (a0)+,\into             ; 8
+        .else
+        move.w  (a0)+,\into             ; 8
+        .endif
+        .endm
+
+; The end of a turn: a3 is the next entry, and the row steps by one.
+        .macro  MAAT_STEP               ; 60
+        move.l  a3,(a6)                 ; 12
+        addq.b  #MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
+        movea.l MAAT_ROW(a6),a1         ; 16
+        rts                             ; 16
+        .endm
+
+; The registers of a refill that reads a token: d3 the budget behind the
+; units of the token in hand, d5 where the refill begins, a0 the stream, a4
+; the end of the span, d1 with a high byte of $FF.
+        .macro  MAAT_LOAD               ; 64
+        move.w  (a3),d3                 ; 8
+        movem.l MAAT_F_RING(a3),d5/a0/a4 ; 40
+        move.b  MAAT_PHASE(a6),d5       ; 12
+        moveq   #-1,d1                  ; 4
+        .endm
+
+; -----------------------------------------------------------------------------
+MAAT_rows_init:
+        move.l  a1,MAAT_FILE(a6)
+        move.w  MAAT_H_RING(a1),d0
+        move.w  d0,MAAT_N(a6)
+        subi.w  #MAAT_REFILL,d0
+        move.w  d0,MAAT_PHASE(a6)       ; a phase of 0, and MAAT_LAST
+        moveq   #0,d3
+        move.w  MAAT_H_COLUMNS(a1),d3   ; C
+        moveq   #MAAT_PERIOD,d1
+        sub.w   d3,d1                   ; the idle turns, a long each
+        bgt.s   .longs
+        neg.w   d1                      ; the turns past one a row, and one
+        addq.w  #1,d1                   ; for the path of the next period
+.longs:
+        lsl.w   #2,d1
+        move.w  d3,d0
+        mulu    #MAAT_C_SIZE,d0
+        add.w   d0,d1
+        lea     MAAT_ENTRIES(a6),a3
+        move.l  a3,(a6)
+        lea     (a3,d1.w),a4            ; the frames of the first column
+        move.w  MAAT_H_DEPTH(a1),d2
+        lsl.w   #3,d2                   ; the bytes of the frames of a column
+        move.w  d2,d4
+        mulu    d3,d4
+        add.l   a4,d4
+        addi.l  #255,d4
+        clr.b   d4                      ; the first ring
+        move.l  d4,d0
+        move.b  #-MAAT_WIDTH,d0
+        move.l  d0,MAAT_ROW(a6)
+        lea     MAAT_H_STARTS(a1),a2
+        moveq   #0,d5                   ; the rows less the turns so far, as
+        move.w  d3,d1                   ; a sum of P less C where it is below 0
+        bra.s   .test
+.column:
+        addi.w  #MAAT_PERIOD,d5
+        sub.w   d3,d5
+        bge.s   .alone
+        add.w   d3,d5                   ; the row has a turn more behind this
+        lea     maat_more(pc),a5
+        move.l  a5,(a3)+
+.alone:
+        lea     maat_skip(pc),a5        ; a skip that has ended
+        move.l  a5,(a3)+
+        clr.l   (a3)+
+        move.l  d4,(a3)+
+        addi.l  #256,d4
+        move.l  (a2)+,d0
+        add.l   a1,d0
+        move.l  d0,(a3)+
+        clr.l   (a3)+
+        adda.w  d2,a4
+        move.l  a4,(a3)+
+        clr.w   (a3)+
+.test:
+        dbra    d1,.column
+        moveq   #MAAT_PERIOD-1,d1
+        sub.w   d3,d1                   ; the idle turns before the last
+        bmi.s   .period
+        lea     maat_idle(pc),a5
+        bra.s   .idle
+.write:
+        move.l  a5,(a3)+
+.idle:
+        dbra    d1,.write
+        lea     maat_last(pc),a5
+        tst.b   MAAT_N+1(a6)
+        bne.s   .behind
+        lea     maat_last256(pc),a5
+        bra.s   .behind
+.period:
+        lea     maat_period(pc),a5
+        tst.b   MAAT_N+1(a6)
+        bne.s   .behind
+        lea     maat_period256(pc),a5
+.behind:
+        move.l  a5,(a3)
+        move.w  #MAAT_PERIOD-1,-(sp)
+.fill:
+        bsr.s   MAAT_rows_next
+        subq.w  #1,(sp)
+        bpl.s   .fill
+        addq.l  #2,sp
+        move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; the next row is row 0
+        rts
+
+MAAT_rows_seek:
+        move.l  d0,-(sp)
+        movea.l MAAT_FILE(a6),a1
+        bsr     MAAT_rows_init
+.row:
+        bsr.s   MAAT_rows_next
+        subq.l  #1,(sp)
+        bpl.s   .row
+        addq.l  #4,sp
+        rts
+
+; A turn before the last one of a row: the row steps once for both.
+maat_more:                              ; 32 + 46 beside the two turns
+        move.l  a3,(a6)                 ; 12
+        bsr.s   MAAT_rows_next          ; 18
+        subq.b  #MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
+                                        ; and on into the next turn
+
+; -----------------------------------------------------------------------------
+MAAT_rows_next:                         ; 32
+        movea.l (a6),a3                 ; 12
+        movea.l (a3)+,a2                ; 12
+        jmp     (a2)                    ; 8
+
+; The last turn of a period, an idle one: the phase steps by a refill.
+maat_last256:                           ; 32 + 88
+        addi.b  #MAAT_REFILL,MAAT_PHASE(a6) ; 20
+        lea     MAAT_ENTRIES(a6),a3     ; 8
+maat_idle:                              ; 32 + 60
+        MAAT_STEP
+maat_last:                              ; 32 + 132, 146 where the phase is 0
+        lea     MAAT_ENTRIES(a6),a3     ; 8
+        move.l  a3,(a6)                 ; 12
+        addq.b  #MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
+        movea.l MAAT_ROW(a6),a1         ; 16
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        bne.s   .on                     ; 10    the rows of the next period
+        move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; 16 begin at the ring's first byte
+.on:
+        addi.b  #MAAT_REFILL,d0         ; 8
+        cmp.b   MAAT_N+1(a6),d0         ; 12
+        bne.s   .in                     ; 10
+        moveq   #0,d0                   ; 4
+.in:
+        move.b  d0,MAAT_PHASE(a6)       ; 12
+        rts                             ; 16
+
+; The path behind the last column where every row has a turn of a column:
+; the phase steps before the first turn of the next period.
+maat_period:                            ; 74, 88 where the phase is 0
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        bne.s   .on                     ; 10
+        move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
+.on:
+        addi.b  #MAAT_REFILL,d0         ; 8
+        cmp.b   MAAT_N+1(a6),d0         ; 12
+        bne.s   .in                     ; 10
+        moveq   #0,d0                   ; 4
+.in:
+        move.b  d0,MAAT_PHASE(a6)       ; 12
+        bra.s   maat_first              ; 10
+maat_period256:                         ; 20
+        addi.b  #MAAT_REFILL,MAAT_PHASE(a6) ; 20
+maat_first:                             ; 28
+        lea     MAAT_ENTRIES(a6),a3     ; 8
+        movea.l (a3)+,a2                ; 12
+        jmp     (a2)                    ; 8
+
+; A skip in hand.
+maat_skip:                              ; whole 32 + 92
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bgt.s   maat_skip_ends          ; 8
+maat_end:
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+
+maat_skip_ends:                         ; 32 + 26 + 90, k = 1: 98
+        MAAT_LOAD                       ; 64
+        moveq   #MAAT_BUDGET,d4         ; 4
+        sub.w   d3,d4                   ; 4     twice the units of the skip
+        .if MAAT_UNIT=1
+        lsr.w   #1,d4                   ; 8
+        .endif
+        add.b   d4,d5                   ; 4
+        movea.l d5,a1                   ; 4
+        bra.w   maat_token              ; 10
+
+; A literal run in hand.
+maat_literals:                          ; whole 32 + 156 + 12 MAAT_MOVES
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bgt.s   maat_literals_end       ; 8
+        movea.l MAAT_F_A0(a3),a0        ; 16
+        move.l  MAAT_F_RING(a3),d5      ; 16
+        move.b  MAAT_PHASE(a6),d5       ; 12
+        movea.l d5,a1                   ; 4
+        .rept   MAAT_MOVES
+        MAAT_LITERAL
+        .endr
+        move.l  a0,MAAT_F_A0(a3)        ; 16
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+
+maat_literals_end:                      ; 32 + 26 + 100 + 12 a unit left
+        MAAT_LOAD                       ; 64
+        movea.l d5,a1                   ; 4
+        moveq   #-MAAT_BUDGET,d4        ; 4
+        add.w   d3,d4                   ; 4
+        jmp     maat_lend(pc,d4.w)      ; 14
+
+        .rept   MAAT_MOVES
+        MAAT_LITERAL
+        .endr
+maat_lend:
+        bra.w   maat_token              ; 10
+
+; An odd control byte below 128, inverted: minus twice its place j in the
+; odd ones, 1 to 64.
+maat_odd:
+        not.b   d1                      ; 4
+        .if MAAT_UNIT=1
+        cmpi.b  #-96,d1                 ; 8     j up to 48: a repeat, or an
+        bge.w   maat_short              ; 12, 10  added match
+        addi.b  #96,d1                  ; 8
+        .else
+        move.b  (a0)+,d2                ; 8
+        .if MAAT_REFILL=32
+        bne.w   maat_added              ; 12, 10
+        .else
+        bne.s   maat_added              ; 8, 10
+        .endif
+        .endif
+; A literal run of d1 units, just read.
+        add.w   d1,d3                   ; 4
+        blt.s   maat_lcut               ; 8, 10
+        jmp     maat_lend(pc,d1.w)      ; 14
+
+; The cut of a literal run: the units the budget covers, the rest in hand.
+maat_lcut:
+        sub.w   d3,d1                   ; 4
+        jmp     .end(pc,d1.w)           ; 14
+        .rept   MAAT_MOVES
+        MAAT_LITERAL
+        .endr
+.end:
+        lea     maat_literals(pc),a2    ; 8
+        bra.w   maat_save               ; 10
+
+; The ladder of an added match, before the jump into it: 6 bytes a unit.
+        .rept   MAAT_MOVES
+        MAAT_SUM                        ; 20
+        .endr
+maat_sums:
+        tst.w   d3                      ; 4
+        bge.w   maat_token              ; 10, 12
+        lea     maat_sum(pc),a2         ; 8
+        .if MAAT_UNIT=1
+        btst    #0,d2                   ; 10
+        beq.s   .even                   ; 10, 8
+        lea     maat_sum_odd(pc),a2     ; 8
+.even:
+        move.w  a5,d0                   ; 4     the byte twice, as one word
+        move.b  d0,-(sp)                ; 8     that adds it to two bytes
+        move.w  (sp)+,d4                ; 8
+        move.b  d0,d4                   ; 4
+        bpl.s   .plus                   ; 10, 8
+        subi.w  #256,d4                 ; 8
+.plus:
+        move.w  d4,MAAT_F_ADD(a3)       ; 12
+        .else
+        move.w  a5,MAAT_F_ADD(a3)       ; 12
+        .endif
+        bra.w   maat_save               ; 10
+
+; An added match just read: d1 minus twice the units, d2 the offset byte.
+        .if MAAT_UNIT=1
+maat_short:
+        cmpi.b  #-2*MAAT_REPEATS,d1     ; 8
+        bge.w   maat_repeat             ; 12, 10
+        addi.b  #2*MAAT_REPEATS-2,d1    ; 8
+        move.b  (a0)+,d2                ; 8
+        move.b  (a0)+,d0                ; 8
+        movea.w d0,a5                   ; 4
+        .else
+maat_added:
+        movea.w (a0)+,a5                ; 8
+        .endif
+; d1 units under the budget d3, a5 added to each.
+maat_add:
+        move.l  a1,d5                   ; 4
+        add.b   d2,d5                   ; 4
+        bcc.s   maat_add_low            ; 8, 10
+maat_add_go:
+        movea.l d5,a2                   ; 4
+        move.w  d1,d4                   ; 4
+        add.w   d1,d3                   ; 4
+        bge.s   .in                     ; 10, 8
+        sub.w   d3,d4                   ; 4     the units the budget covers
+.in:
+        move.w  d4,d0                   ; 4
+        add.w   d4,d4                   ; 4
+        add.w   d0,d4                   ; 4     minus six times the units
+        jmp     maat_sums(pc,d4.w)      ; 14
+
+; The source of an added match behind the ring's first byte.
+maat_add_low:                           ; 32, k = 1: 36
+        add.b   MAAT_N+1(a6),d5         ; 12
+        moveq   #0,d4                   ; 4
+        move.b  d5,d4                   ; 4
+        sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
+        .if MAAT_UNIT=1
+        add.w   d4,d4                   ; 4
+        .endif
+        cmp.w   d4,d1                   ; 4
+        bge.s   maat_add_go             ; 10    the token ends first
+        move.w  d4,d0                   ; 4
+        add.w   d3,d0                   ; 4
+        ble.s   maat_add_go             ; 10    the budget ends first
+        movea.l d5,a2                   ; 4
+        sub.w   d4,d1                   ; 4     the units past the ring's end
+        move.w  d0,d3                   ; 4
+.loop:
+        MAAT_SUM                        ; 20
+        addq.w  #2,d4                   ; 4
+        blt.s   .loop                   ; 10, 8
+        bra.s   maat_add                ; 10
+
+maat_sum_ends:                          ; 130, or 86 where it has ended
+        MAAT_LOAD                       ; 64
+        movea.l d5,a1                   ; 4
+        moveq   #-MAAT_BUDGET,d4        ; 4
+        add.w   d3,d4                   ; 4     minus twice the units in hand
+        beq.w   maat_token              ; 12, 10
+        move.w  d4,d1                   ; 4
+        moveq   #MAAT_BUDGET,d3         ; 4
+        movea.w MAAT_F_ADD(a3),a5       ; 12
+        move.b  MAAT_F_OFFSET(a3),d2    ; 12
+        bra.w   maat_add                ; 10
+
+        .if MAAT_UNIT=1
+; An added match in hand of an odd offset: the token path.
+maat_sum_odd:                           ; 32 + 26
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bra.s   maat_sum_ends           ; 10
+        .endif
+
+; An added match in hand.
+maat_sum:                               ; whole 32 + 160 + 10 MAAT_REFILL
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bgt.s   maat_sum_ends           ; 8, 10
+        move.l  MAAT_F_RING(a3),d0      ; 16
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        movea.l d0,a1                   ; 4
+        add.b   MAAT_F_OFFSET(a3),d0    ; 12
+        bcc.s   .low                    ; 8, 10
+.go:
+        movea.l d0,a2                   ; 4
+        move.w  MAAT_F_ADD(a3),d4       ; 12
+        .rept   MAAT_REFILL/2
+        move.w  (a2)+,d0                ; 8
+        add.w   d4,d0                   ; 4
+        move.w  d0,(a1)+                ; 8
+        .endr
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+.low:                                   ; + 36
+        add.b   MAAT_N+1(a6),d0         ; 12
+        cmp.b   MAAT_LAST(a6),d0        ; 12
+        bls.s   .go                     ; 10, 8
+        bra.w   maat_sum_ends           ; 10    the token path, 32 + 120
+
+        .if MAAT_UNIT=1
+; A match in hand of an odd offset of 3 or more: the token path, for the
+; whole refill.
+maat_match_odd:                         ; 32 + 134, then maat_from
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bgt.w   maat_match_ends         ; 12
+        MAAT_LOAD                       ; 64
+        movea.l d5,a1                   ; 4
+        move.w  d3,d1                   ; 4
+        subi.w  #MAAT_BUDGET,d1         ; 8     minus twice the units in hand
+        moveq   #MAAT_BUDGET,d3         ; 4
+        move.b  MAAT_F_OFFSET(a3),d2    ; 12
+        bra.w   maat_from               ; 10
+
+; A match in hand one byte back: the byte before the refill, twice in a word
+; and that word in a long.
+maat_fill1:                             ; whole 228 + 3 MAAT_REFILL, 10 more
+        addi.w  #MAAT_BUDGET,(a3)       ; 16    at the ring's first byte
+        bgt.w   maat_match_ends         ; 12
+        move.l  MAAT_F_RING(a3),d0      ; 16
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        movea.l d0,a1                   ; 4
+        subq.b  #1,d0                   ; 4
+        bcc.s   .in                     ; 10, 8
+        add.b   MAAT_N+1(a6),d0         ; 12
+.in:
+        movea.l d0,a2                   ; 4
+        move.b  (a2),-(sp)              ; 12
+        move.w  (sp)+,d0                ; 8
+        move.b  (a2),d0                 ; 8
+        bra.s   maat_fill               ; 10
+        .endif
+
+; A match in hand two bytes back: the word before the refill, twice in a
+; long.
+maat_fill2:                             ; whole 198 + 3 MAAT_REFILL, 10 more
+        addi.w  #MAAT_BUDGET,(a3)       ; 16    at the ring's first byte
+        bgt.w   maat_match_ends         ; 12
+        move.l  MAAT_F_RING(a3),d0      ; 16
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        movea.l d0,a1                   ; 4
+        subq.b  #2,d0                   ; 4
+        bcc.s   .in                     ; 10, 8
+        add.b   MAAT_N+1(a6),d0         ; 12
+.in:
+        movea.l d0,a2                   ; 4
+        move.w  (a2),d0                 ; 8
+maat_fill:
+        move.w  d0,d4                   ; 4
+        swap    d0                      ; 4
+        move.w  d4,d0                   ; 4
+        .rept   MAAT_REFILL/4
+        move.l  d0,(a1)+                ; 12
+        .endr
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+
+; A match in hand whose offset is even and at least 4 bytes.
+maat_match:                             ; whole 32 + 148 + 5 MAAT_REFILL
+        addi.w  #MAAT_BUDGET,(a3)       ; 16
+        bgt.s   maat_match_ends         ; 8
+        move.l  MAAT_F_RING(a3),d0      ; 16
+        move.b  MAAT_PHASE(a6),d0       ; 12
+        movea.l d0,a1                   ; 4
+        add.b   MAAT_F_OFFSET(a3),d0    ; 12
+        bcc.s   maat_match_low          ; 8
+maat_match_go:
+        movea.l d0,a2                   ; 4
+        .rept   MAAT_REFILL/4
+        move.l  (a2)+,(a1)+             ; 20
+        .endr
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+maat_match_low:                         ; + 36
+        add.b   MAAT_N+1(a6),d0         ; 12    the source in the ring
+        cmp.b   MAAT_LAST(a6),d0        ; 12
+        bls.s   maat_match_go           ; 10    the refill ends before the ring
+        bra.w   maat_match_split        ; 10
+
+maat_match_elow:                        ; 14, or 34 and maat_low
+        tst.w   d4                      ; 4
+        beq.w   maat_token              ; 10    the token ended with the refill
+        move.w  d4,d1                   ; 4
+        moveq   #MAAT_BUDGET,d3         ; 4
+        bra.w   maat_low                ; 10
+maat_match_ends:                        ; 32 + 26 + 122 + 10
+        MAAT_LOAD                       ; 64
+        movea.l d5,a1                   ; 4
+        move.b  MAAT_F_OFFSET(a3),d2    ; 12
+        moveq   #-MAAT_BUDGET,d4        ; 4
+        add.w   d3,d4                   ; 4     minus twice the units in hand
+        add.b   d2,d5                   ; 4
+        bcc.s   maat_match_elow         ; 8
+        movea.l d5,a2                   ; 4
+        jmp     maat_mend(pc,d4.w)      ; 14
+
+; -----------------------------------------------------------------------------
+; The end of a span: the stream goes on behind the call.
+maat_back:                              ; 82
+        movea.l MAAT_F_SP(a3),a5        ; 16
+        movea.l (a5)+,a0                ; 12
+        movea.l (a5)+,a4                ; 12
+        move.l  a5,MAAT_F_SP(a3)        ; 16
+        move.l  a4,MAAT_F_A4(a3)        ; 16
+        bra.s   maat_token              ; 10
+
+        .rept   MAAT_MOVES
+        MAAT_COPIED
+        .endr
+maat_mend:
+maat_token:
+        cmpa.l  a4,a0                   ; 6
+        beq.s   maat_back               ; 8
+maat_read:
+        move.b  (a0)+,d1                ; 8
+        bpl.s   maat_other              ; 8
+        move.l  a1,d5                   ; 4
+        add.b   (a0)+,d5                ; 8
+        bcc.s   maat_nocarry            ; 8
+        movea.l d5,a2                   ; 4
+        add.w   d1,d3                   ; 4
+        blt.s   maat_newcut             ; 8
+        jmp     maat_mend(pc,d1.w)      ; 14
+
+; A match just read that passes the end of the budget.
+maat_newcut:
+        move.b  -1(a0),d2               ; 12
+        cmpi.b  #$80,d1                 ; 8
+        bne.w   maat_cut                ; 10
+        moveq   #-128,d4                ; 4     the long form
+        sub.w   d4,d3                   ; 4     the budget
+        bra.s   maat_long               ; 10
+
+; A control byte of 0 to 127.
+maat_other:
+        beq.w   maat_zero               ; 12
+        btst    #0,d1                   ; 10
+        bne.w   maat_odd                ; 12
+        neg.b   d1                      ; 4
+; A literal match: d1 minus twice the units of its match.
+        move.b  (a0)+,d2                ; 8
+        add.w   d1,d3                   ; 4
+        subq.w  #2,d3                   ; 4
+        blt.s   maat_lmcut              ; 8
+        MAAT_LITERAL                    ; 12
+        move.l  a1,d5                   ; 4
+        add.b   d2,d5                   ; 4
+        bcc.s   maat_lmlow              ; 8
+        movea.l d5,a2                   ; 4
+        jmp     maat_mend(pc,d1.w)      ; 14
+maat_lmcut:
+        sub.w   d1,d3                   ; 4     the budget behind the unit
+        blt.s   maat_lmagain            ; 8     the budget is 0: read it again
+        MAAT_LITERAL                    ; 12
+        bra.w   maat_from               ; 10
+maat_lmagain:
+        subq.l  #2,a0                   ; 8
+        moveq   #0,d3                   ; 4
+        lea     maat_skip(pc),a2        ; 8
+        bra.w   maat_save               ; 10
+maat_lmlow:
+        sub.w   d1,d3                   ; 4     the budget behind the unit
+        bra.s   maat_lowtest            ; 10
+
+; The cut of a skip.
+maat_skip_cut:
+        lea     maat_skip(pc),a2        ; 8
+        bra.w   maat_save               ; 10
+
+; The long form: minus twice the units in d1.
+maat_long:
+        MAAT_WORD d1                    ; 8, k = 1: 28
+        bra.w   maat_from               ; 10
+
+; Without a carry: a skip, or a source behind the ring's first byte.
+maat_nocarry:
+        move.b  -1(a0),d2               ; 12
+        cmpi.b  #$80,d1                 ; 8
+        beq.s   maat_long               ; 8
+maat_lowtest:
+        tst.b   d2                      ; 4
+        bne.s   maat_low                ; 10, 8
+        add.w   d1,d3                   ; 4
+        blt.s   maat_skip_cut           ; 8
+        .if MAAT_UNIT=1
+        asr.w   #1,d1                   ; 8
+        suba.w  d1,a1                   ; 8
+        moveq   #-1,d1                  ; 4
+        .else
+        suba.w  d1,a1                   ; 8
+        .endif
+        bra.w   maat_token              ; 10
+
+; A source behind the ring's first byte: d1 minus twice the units, d3 the
+; budget, d5 the address with the source's place in the page.
+maat_low:                               ; 40, k = 1: 44
+        add.b   MAAT_N+1(a6),d5         ; 12
+        movea.l d5,a2                   ; 4
+        moveq   #0,d4                   ; 4
+        move.b  d5,d4                   ; 4
+        sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
+        .if MAAT_UNIT=1
+        add.w   d4,d4                   ; 4
+        .endif
+        cmp.w   d4,d1                   ; 4
+        bge.s   maat_in                 ; 10    the token ends first
+        move.w  d4,d0                   ; 4
+        add.w   d3,d0                   ; 4
+        ble.s   maat_in                 ; 10    the budget ends first
+        sub.w   d4,d1                   ; 4     the units past the ring's end
+        move.w  d0,d3                   ; 4
+        jmp     maat_wend(pc,d4.w)      ; 14
+        .rept   MAAT_MOVES
+        MAAT_COPIED
+        .endr
+maat_wend:
+; A match of d1 units whose offset byte is d2.
+maat_from:
+        move.l  a1,d5                   ; 4
+        add.b   d2,d5                   ; 4
+        bcc.s   maat_lowtest            ; 8
+        movea.l d5,a2                   ; 4
+maat_in:
+        add.w   d1,d3                   ; 4
+        blt.s   maat_cut                ; 8
+        jmp     maat_iend(pc,d1.w)      ; 14
+        .rept   MAAT_MOVES
+        MAAT_COPIED
+        .endr
+maat_iend:
+        bra.w   maat_token              ; 10
+
+; The cut of a match: the units the budget covers, the rest in hand.
+maat_cut:
+        sub.w   d3,d1                   ; 4
+        jmp     maat_cend(pc,d1.w)      ; 14
+        .rept   MAAT_MOVES
+        MAAT_COPIED
+        .endr
+maat_cend:
+        lea     maat_match(pc),a2       ; 8
+        .if MAAT_UNIT=1
+        btst    #0,d2                   ; 10
+        bne.s   .odd                    ; 8
+        cmpi.b  #-3,d2                  ; 8
+        blo.s   maat_save               ; 10
+        lea     maat_fill2(pc),a2       ; 8
+        bra.s   maat_save               ; 10
+.odd:
+        lea     maat_match_odd(pc),a2   ; 8
+        cmpi.b  #-1,d2                  ; 8
+        bne.s   maat_save               ; 10
+        lea     maat_fill1(pc),a2       ; 8
+        .else
+        cmpi.b  #-3,d2                  ; 8
+        blo.s   maat_save               ; 10
+        lea     maat_fill2(pc),a2       ; 8
+        .endif
+; The end of a refill that read a token: the path in a2, minus twice the
+; units in hand in d3, and the offset byte in d2.
+maat_save:                              ; 116
+        move.l  a2,MAAT_F_PATH(a3)      ; 16
+        move.w  d3,(a3)+                ; 8
+        move.w  d2,(a3)+                ; 8
+        move.l  a0,MAAT_C_A0-MAAT_C_RING(a3) ; 16
+        lea     MAAT_C_SIZE-MAAT_C_RING(a3),a3 ; 8
+        MAAT_STEP                       ; 60
+
+        .if MAAT_UNIT=1
+; A repeat of d1 units is a match one byte back.
+maat_repeat:
+        moveq   #-1,d2                  ; 4
+        bra.w   maat_from               ; 10
+        .endif
+
+maat_match_split:                       ; 38, 42, 6 MAAT_REFILL and 68
+        moveq   #0,d4                   ; 4     the words up to the ring's end,
+        move.b  d0,d4                   ; 4     and the rest from its first byte
+        sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
+        movea.l d0,a2                   ; 4
+        jmp     .first(pc,d4.w)         ; 14
+        .rept   MAAT_REFILL/2-1
+        move.w  (a2)+,(a1)+             ; 12
+        .endr
+.first:
+        suba.w  MAAT_N(a6),a2           ; 16
+        neg.w   d4                      ; 4
+        subi.w  #MAAT_REFILL,d4         ; 8
+        jmp     .rest(pc,d4.w)          ; 14
+        .rept   MAAT_REFILL/2-1
+        move.w  (a2)+,(a1)+             ; 12
+        .endr
+.rest:
+        lea     MAAT_F_NEXT(a3),a3      ; 8
+        MAAT_STEP                       ; 60
+
+; A control byte of 0: a call, a go to, or the end.
+maat_zero:
+        moveq   #0,d4                   ; 4
+        move.b  (a0)+,d4                ; 8
+        beq.s   .goto                   ; 8
+        MAAT_WORD d5                    ; 8, k = 1: 28
+        cmpa.l  a4,a0                   ; 6
+        beq.s   .last                   ; 8     the last token of a span
+        movea.l MAAT_F_SP(a3),a5        ; 16
+        move.l  a4,-(a5)                ; 12
+        move.l  a0,-(a5)                ; 12
+        move.l  a5,MAAT_F_SP(a3)        ; 16
+.last:
+        suba.w  d5,a0                   ; 8
+        lea     (a0,d4.w),a4            ; 12
+        move.l  a4,MAAT_F_A4(a3)        ; 16
+        moveq   #-1,d1                  ; 4
+        bra.w   maat_read               ; 10
+.goto:
+        .if MAAT_UNIT=1
+        MAAT_WORD d5                    ; 28    a long at any address
+        swap    d5                      ; 4
+        MAAT_WORD d5                    ; 28
+        tst.l   d5                      ; 4
+        .else
+        move.l  (a0)+,d5                ; 12
+        .endif
+        beq.s   .end                    ; 8
+        suba.l  d5,a0                   ; 8
+        moveq   #-1,d1                  ; 4
+        bra.w   maat_read               ; 10
+.end:
+        moveq   #0,d3
+        lea     maat_end(pc),a2
+        bra.w   maat_save

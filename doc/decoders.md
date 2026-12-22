@@ -2,10 +2,11 @@
 
 Three decoders of versions 1 to 3, each built for one unit size with
 `MAAT_UNIT`, 2 where it is not set, and for at most `MAAT_DEPTH` frames
-open at once, 1 where it is not set, and MAAT_fast.S, the decoder of
-version 4 (the last section). Each file defines its contract and its
-numbered assumptions; this document covers what they share and which one
-a caller uses. The format they read is [SPEC.md](SPEC.md).
+open at once, 1 where it is not set; MAAT_fast.S, the decoder of version
+4; and MAAT_rows.S, the reader of version 5 (the last two sections). Each
+file defines its contract and its assumptions; this document covers what
+they share and which one a caller uses. The format they read is
+[SPEC.md](SPEC.md).
 
 A build of `MAAT_DEPTH` 1 reads files of version 1, where a span does not
 contain a call. A build of a `MAAT_DEPTH` above 1 reads files of the three
@@ -40,7 +41,9 @@ it reads a token only where its budget is left, so a stream packed with a
 cap reads at most the cap a refill of a period. MAAT_ring.S stops each call
 at the ring's end, for callers with calls of any size, and reads the next
 token as soon as the one in hand ends, so `d1.w` = 0 after a call means
-done. A file of version 4 needs MAAT_fast.S.
+done. A file of version 4 needs MAAT_fast.S. For the rows of a table of
+bytes, words or longs MAAT_rows.S reads version 5: it has the calls of
+the columns, their rings and their streams in one routine.
 
 Every build decodes every token, copies and calls among them, and the code
 is the same in ROM or RAM.
@@ -190,3 +193,66 @@ returns, and the next call reads it again. No call is open where the
 output reaches R (SPEC.md 7), so the stack of frames is empty there, and
 the caller saves `d0-d2/a0/a2/a4-a5` at R and restores them at O, every
 pass, as for MAAT_wrap.S.
+
+## MAAT_rows.S, version 5
+
+MAAT_rows.S reads files of version 5, the columns of a table (SPEC.md 9).
+A call returns one row, and refills the ring of one column. Three symbols
+set the build:
+
+| symbol | values | where it is not set |
+|---|---|---:|
+| `MAAT_UNIT` | k, 1 or 2 | 1 |
+| `MAAT_REFILL` | the bytes of a refill, 16 or 32 | 16 |
+| `MAAT_WIDTH` | the bytes of a value, 1, 2 or 4 | 1 |
+
+The ring length N, the columns and D are fields of the file, and one build
+reads files with any of them. The refill is F of the file's header: a
+build of another refill returns the same rows at other cycles.
+
+| reader | `MAAT_REFILL` | k = 1 | k = 2 | calls |
+|---|---:|---:|---:|---|
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1810 B | 1460 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2226 B | 1718 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+
+A build is the same size at each `MAAT_WIDTH`.
+
+| call | in | effect |
+|---|---|---|
+| `MAAT_rows_init` | `a1` the file, on an even address | starts each column, and writes the first refill of each ring |
+| `MAAT_rows_next` | | steps to the next row, row 0 at the first call, and returns the address of the value of column 0 in `a1` |
+| `MAAT_rows_seek` | `d0.l` a row | starts each column again and steps to that row, and returns `a1` as `MAAT_rows_next` does |
+
+`a6` is the address of the state at each call. The value of column j is at
+`a1` + 256j until the next call. `d6`, `d7` and `a6` survive a call. The
+code is PC relative and is not written, so it may be in ROM.
+
+### The turns
+
+A period is P rows, the bytes of a refill over those of a value. Each
+column has one turn in a period, and the turn writes the refill of the
+next period. A table of at most P columns has at most one turn a row, and
+a larger one has two or more in some rows: 16 bytes a refill fit a table
+of up to 16 bytes a row, and 32 bytes one of up to 32.
+
+The state of a column begins with the address of the path of its token in
+hand, so a turn is one jump: a refill inside one token runs a path without
+a test of the token. A token is read where the one in hand has ended.
+
+A stream with a loop point ends in a go to, which the turn reads as a
+token, so a caller plays a loop by calling on. A caller of a table that
+ends stops at its last row.
+
+### The state
+
+The state is on an even address, and is at most
+
+    16 + 26C + 4E + 8CD + 254 + 256(C - 1) + N
+
+bytes, with E = P - C where C is below P, and C - P + 1 otherwise: 16
+bytes, the turns of a period, the frames of the columns, and the rings,
+each on a boundary of 256. A table of 14 columns of bytes at D = 3 and a
+ring of 256 bytes has a state of 4562 bytes.
+
+test_maat_rows.py checks that every write is in these bytes, and that the
+cycles of every file are those the packer counts.

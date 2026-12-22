@@ -1,0 +1,277 @@
+package maat
+
+import (
+	"bytes"
+	"math/rand"
+	"testing"
+)
+
+// rowTable is a table with the shapes of a register dump: steps, a melody
+// with variations, a vibrato on two notes, noise, runs, and a column that
+// repeats another one some rows later.
+func rowTable(rnd *rand.Rand, columns, rows int) [][]byte {
+	phrase := make([]byte, 24<<rnd.Intn(3))
+	for i := range phrase {
+		phrase[i] = byte(30 + rnd.Intn(190))
+	}
+	table := make([][]byte, columns)
+	for j := range table {
+		column := make([]byte, rows)
+		kind, step, shift, value := rnd.Intn(6), 3+rnd.Intn(37), 1+rnd.Intn(400), byte(0)
+		from := column
+		if j > 0 {
+			from = table[rnd.Intn(j)]
+		}
+		for r := range column {
+			switch kind {
+			case 0:
+				column[r] = byte((r/step*7 + j) % 16)
+			case 1:
+				column[r] = phrase[r%len(phrase)]
+				if r%97 == 5 {
+					column[r] ^= byte(rnd.Intn(8))
+				}
+			case 2:
+				column[r] = byte(100 + r/64%3*20 + []int{0, 1, 2, 3, 2, 1, 0, -1, -2, -3, -2, -1}[r%12])
+			case 3:
+				column[r] = byte(rnd.Intn(256))
+			case 4:
+				if rnd.Intn(60) == 0 {
+					value = byte(rnd.Intn(256))
+				}
+				column[r] = value
+			default:
+				column[r] = from[max(0, r-shift)]
+			}
+		}
+		table[j] = column
+	}
+	return table
+}
+
+// leastPrice is the least price of a section without a loop, over every
+// token at every unit: each literal run, and each match, repeat, literal
+// match and added match at every offset and of every length.
+func leastPrice(c *rowParser, l *rowColumn) int {
+	p := &rowPlan{value: [2][]int{make([]int, l.end+1), make([]int, l.end+1)}}
+	c.last = l.last
+	for q := l.end - 1; q >= 0; q-- {
+		for fresh := range 2 {
+			if fresh == 1 && q%c.refill != 0 {
+				p.value[1][q] = never
+				break
+			}
+			if l.over(q, fresh) {
+				continue
+			}
+			c.low = never
+			for n := 1; n <= min(c.codes.literals, l.end-q); n++ {
+				c.try(p, q, fresh, rowToken{kind: rowLiterals, n: int32(n)})
+			}
+			for off := 1; off <= c.ring; off++ {
+				k, o := rowMatch, int32(off)
+				if off == c.ring {
+					k, o = rowSkip, 0
+				}
+				for n := 1; q+n <= l.end && l.same(q+n-1, off); n++ {
+					c.try(p, q, fresh, rowToken{kind: k, n: int32(n), off: o})
+					if off == 1 && n <= c.codes.repeats {
+						c.try(p, q, fresh, rowToken{kind: rowRepeat, n: int32(n), off: 1})
+					}
+				}
+				for n := 1; n <= RowMatchMost && q+1+n <= l.end && l.same(q+n, off); n++ {
+					c.try(p, q, fresh, rowToken{kind: rowLiteralMatch, n: int32(n + 1), off: o})
+				}
+				if off == c.ring || q >= l.rows {
+					continue
+				}
+				add, ok := c.changed(l, q, off)
+				for n := 1; ok && n <= c.codes.addMost && q+n <= l.end; n++ {
+					if q+n <= l.rows {
+						if v, same := c.changed(l, q+n-1, off); !same || v != add {
+							break
+						}
+					} else if q+n-l.rows > c.ahead(l, off, add) {
+						break
+					}
+					if n >= c.codes.addLeast {
+						c.try(p, q, fresh, rowToken{kind: rowAdded, n: int32(n), off: o, add: int32(add)})
+					}
+				}
+			}
+			p.value[fresh][q] = c.low
+		}
+	}
+	return p.value[1][0]
+}
+
+// TestTheRowParseIsNearTheLeastPrice compares the plan of a column with a
+// search over every token, at both units and refills, rings from two refills
+// to 256 bytes, and weights from the cycles alone to mostly bytes. The plan
+// tries the longest token of a class, not each offset, and its prices are
+// within 0.1% of the least in sum. The tokens it writes have the price it
+// plans.
+func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
+	rnd := rand.New(rand.NewSource(3))
+	planned, least := 0, 0
+	for range 60 {
+		o := DefaultRowOptions()
+		o.Unit, o.Refill, o.Plain = 1+rnd.Intn(2), 16<<rnd.Intn(2), true
+		o.Weight = []int{0, 40, 160, 160, 1000}[rnd.Intn(5)]
+		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
+		for _, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
+			c := newRowParser(o, o.Ring)
+			l := c.column(Split(column, o.Unit), -1)
+			got, want := c.planned(l, nil), leastPrice(c, l)
+			if got < want {
+				t.Fatalf("%+v: a price of %d, below the least of %d", o, got, want)
+			}
+			c.written(l, nil)
+			if c.price != got+c.readsFirst() {
+				t.Fatalf("%+v: the tokens have a price of %d, and the plan one of %d", o, c.price,
+					got+c.readsFirst())
+			}
+			planned, least = planned+got, least+want
+		}
+	}
+	if planned-least > least/1000 {
+		t.Fatalf("a price of %d, and the least is %d", planned, least)
+	}
+}
+
+// TestEveryTableReadsBackInRows packs tables at both units and refills,
+// without a loop and with loops from the points behind their columns and
+// bytes: loops longer than the ring, and loops that fit in it. It plays them
+// from the file.
+func TestEveryTableReadsBackInRows(t *testing.T) {
+	rnd := rand.New(rand.NewSource(7))
+	for _, shape := range [][]int{{1, 1, 0}, {1, 700, 0, 350, 698}, {3, 95, 0}, {17, 300, 0},
+		{5, 1201, 400}} {
+		table := rowTable(rnd, shape[0], shape[1])
+		for _, unit := range []int{1, 2} {
+			for _, refill := range []int{16, 32} {
+				o := DefaultRowOptions()
+				o.Unit, o.Refill = unit, refill
+				o.Ring = refill * (2 + rnd.Intn(256/refill-1))
+				readsBackInRows(t, table, o)
+				for _, o.Loop = range shape[2:] {
+					readsBackInRows(t, table, o)
+				}
+			}
+		}
+	}
+}
+
+// readsBackInRows packs a table, and compares the header and the output of
+// the file with the options and the columns.
+func readsBackInRows(t *testing.T, table [][]byte, o RowOptions) {
+	t.Helper()
+	size := PaddedLength(len(table[0]), o.Unit)
+	r, err := PackRows(table, o)
+	if err != nil {
+		t.Fatalf("%+v: %v", o, err)
+	}
+	f, err := ReadRows(r.File)
+	if err != nil || !IsRows(r.File) {
+		t.Fatalf("%+v: %v", o, err)
+	}
+	if f.Unit != o.Unit || f.Size != size || f.Loop != o.Loop || f.Ring != o.Ring ||
+		f.Refill != o.Refill || f.Depth != r.Depth || f.Columns() != len(table) {
+		t.Fatalf("%+v: a header of %+v", o, f)
+	}
+	passes := 1 + when(o.Loop >= 0, 2)
+	columns, err := DecodeRows(f, passes)
+	if err != nil {
+		t.Fatalf("%+v: %v", o, err)
+	}
+	for j, column := range table {
+		want := append(append([]byte(nil), column...), make([]byte, size-len(column))...)
+		for pass := 1; pass < passes; pass++ {
+			want = append(want, want[o.Loop:size]...)
+		}
+		if !bytes.Equal(columns[j], want) {
+			t.Fatalf("%+v: column %d of %d differs", o, j, len(table))
+		}
+	}
+}
+
+// TestAnAddedMatchStopsAtAByte packs steps that go up and down by a constant
+// each 2 steps, to 0 and to 15 or 255: a reader writes units behind the last
+// row, and a sum there is a byte too, in a token and in a call of it.
+func TestAnAddedMatchStopsAtAByte(t *testing.T) {
+	for step := 3; step < 24; step++ {
+		for _, size := range []int{96, 128} {
+			table := make([][]byte, 8)
+			for j := range table {
+				table[j] = make([]byte, size)
+				for r := range table[j] {
+					table[j][r] = byte((r/step*7+j)%16) ^ byte(j%2*255)
+				}
+			}
+			for _, refill := range []int{16, 32} {
+				o := DefaultRowOptions()
+				o.Refill, o.Ring = refill, 128
+				readsBackInRows(t, table, o)
+			}
+		}
+	}
+}
+
+// TestAnAddedMatchOfACallStopsAtAByte packs a column that ends in tokens of
+// the column before it: 14 literals, and an added match whose source is before
+// them. Behind the last row its sums are below 0, so the packer does not call
+// both tokens.
+func TestAnAddedMatchOfACallStopsAtAByte(t *testing.T) {
+	rnd := rand.New(rand.NewSource(2))
+	first, last := make([]byte, 96), make([]byte, 96)
+	rnd.Read(first)
+	rnd.Read(last)
+	copy(last[73:79], []byte{90, 70, 80, 3, 5, 1})
+	copy(last[79:93], first[40:54])
+	for i := range 6 {
+		first[10+i] = byte(40 + 13*i)
+		first[34+i] = first[10+i] // a match, and the source of the added match
+		first[54+i] = first[34+i] - 9
+		if i < 3 {
+			last[93+i] = last[73+i] - 9
+		}
+	}
+	o := DefaultRowOptions()
+	o.Ring = 64
+	readsBackInRows(t, [][]byte{first, last}, o)
+}
+
+// TestRowOptions packs with options outside their range, and tables that are
+// not columns of one length.
+func TestRowOptions(t *testing.T) {
+	table := [][]byte{make([]byte, 10), make([]byte, 10)}
+	for _, change := range []func(*RowOptions){
+		func(o *RowOptions) { o.Unit = 4 }, func(o *RowOptions) { o.Refill = 8 },
+		func(o *RowOptions) { o.Ring = 16 }, func(o *RowOptions) { o.Ring = 40 },
+		func(o *RowOptions) { o.Ring = 272 }, func(o *RowOptions) { o.Refill, o.Ring = 32, 48 },
+		func(o *RowOptions) { o.Loop = 10 }, func(o *RowOptions) { o.Loop = -2 },
+		func(o *RowOptions) { o.Unit, o.Loop = 2, 3 }, func(o *RowOptions) { o.Depth = 0 },
+		func(o *RowOptions) { o.Depth = 256 }, func(o *RowOptions) { o.Weight = -1 },
+		func(o *RowOptions) { o.Tries = 0 }, func(o *RowOptions) { o.Passes = 0 },
+	} {
+		o := DefaultRowOptions()
+		change(&o)
+		if _, err := PackRows(table, o); err == nil {
+			t.Errorf("%+v packs", o)
+		}
+	}
+	for _, wrong := range [][][]byte{{}, {{}}, {{1}, {1, 2}}, make([][]byte, 257)} {
+		if _, err := PackRows(wrong, DefaultRowOptions()); err == nil {
+			t.Errorf("%d columns pack", len(wrong))
+		}
+	}
+	r, err := PackRows(table, DefaultRowOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err := ReadRows(r.File); err != nil {
+		t.Fatal(err)
+	} else if _, err := DecodeRows(f, 2); err == nil {
+		t.Error("a table that ends plays a second pass")
+	}
+}

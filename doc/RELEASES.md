@@ -30,8 +30,8 @@ A release is tagged `go/vX.Y.Z`, which also versions the Go module
 `github.com/odipar/maat/go`: a Go module in a subdirectory is versioned by
 a tag with the directory in front of it. The number is the tools', not the
 format's: the tools write version 3, and 1 for a file whose spans do not
-contain a call, and under `-f` version 4 ([SPEC.md](SPEC.md) 8). A module
-is versioned from v0.
+contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
+`-c` version 5 ([SPEC.md](SPEC.md) 9). A module is versioned from v0.
 
 ## Published
 

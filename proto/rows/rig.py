@@ -23,6 +23,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -31,9 +32,10 @@ from unicorn import (Uc, UC_ARCH_M68K, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
 from unicorn.m68k_const import (UC_CPU_M68K_M68000, UC_M68K_REG_A1,
                                 UC_M68K_REG_A6, UC_M68K_REG_A7)
 
-import blocks
-
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "68k" / "test" / "emu"))
+import m68k_blocks as blocks  # noqa: E402
+
 RMAC = os.environ.get("RMAC", "rmac")
 
 CODE, STATE, RINGS, STACK, DONE, STREAM = (

@@ -12,7 +12,8 @@ import (
 	"github.com/odipar/maat/go/maat"
 )
 
-const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
+            < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -24,6 +25,11 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-si
   -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
           units a call, 1 to 32 at K = 1 and to 16 at K = 2
           or 4; the ring of -m is at most 256 bytes
+  -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
+          C columns of one length, one after another. K is 1 or
+          2 (default 1), a refill of -f is 16 or 32 bytes
+          (default 16), and without -m the ring is the best one
+          from 64 to 256 bytes
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
   -dD     Depth: at most D calls open at once; a span may
@@ -56,8 +62,8 @@ func count(n int, one, many string) string {
 const unitSize, ring = 2, 256
 
 func main() {
-	unit, reach, period, capped, loop := unitSize, -1, 0, 0, -1
-	depth, refill := maat.Depth, 0
+	unit, reach, period, capped, loop := 0, -1, 0, 0, -1
+	depth, refill, columns := maat.Depth, 0, 0
 	plain, silent := false, false
 	args := os.Args[1:]
 	i := 0
@@ -82,6 +88,8 @@ func main() {
 			depth = number(arg[2:], 1)
 		case strings.HasPrefix(arg, "-f"):
 			refill = number(arg[2:], 1)
+		case strings.HasPrefix(arg, "-c"):
+			columns = number(arg[2:], 1)
 		default:
 			fail("Invalid parameter " + arg)
 		}
@@ -93,8 +101,15 @@ func main() {
 	if (period == 0) != (capped == 0) {
 		fail("-p and -t go together")
 	}
-	if refill > 0 && period > 0 {
-		fail("-f goes without -p and -t")
+	if (refill > 0 || columns > 0) && period > 0 {
+		fail("-f and -c go without -p and -t")
+	}
+	if columns > 0 {
+		rows(columns, unit, reach, refill, loop, depth, plain, silent)
+		return
+	}
+	if unit == 0 {
+		unit = unitSize
 	}
 	if problem := maat.CheckUnit(unit); problem != "" {
 		fail(problem)
@@ -155,4 +170,63 @@ func main() {
 			" does not loop it alone: save its registers at unit %d and restore them"+
 			" at unit %d, every pass\n", reach, loop, result.Size/unit)
 	}
+}
+
+// rows packs the columns of a table to a file of version 5. A unit, a reach
+// and a refill that are not set are 0, -1 and 0.
+func rows(columns, unit, reach, refill, loop, depth int, plain, silent bool) {
+	o := maat.DefaultRowOptions()
+	o.Depth, o.Plain = depth, plain
+	if unit > 0 {
+		o.Unit = unit
+	}
+	if !maat.RowUnit(o.Unit) {
+		fail(fmt.Sprintf("unit size %d is not 1 or 2", o.Unit))
+	}
+	if reach > 0 {
+		o.Ring = reach * o.Unit
+	}
+	if refill > 0 {
+		o.Refill = refill * o.Unit
+	}
+	if loop >= 0 {
+		o.Loop = loop * o.Unit
+	}
+	if !silent {
+		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n",
+			maat.RowVersion)
+	}
+	input, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fail("Cannot read standard input")
+	}
+	if len(input)%columns != 0 {
+		fail(fmt.Sprintf("%d bytes are not %d columns of one length", len(input), columns))
+	}
+	size := len(input) / columns
+	table := make([][]byte, columns)
+	for j := range table {
+		table[j] = input[j*size : (j+1)*size]
+	}
+	result, err := maat.PackRows(table, o)
+	if err != nil {
+		fail(err.Error())
+	}
+	if _, err := os.Stdout.Write(result.File); err != nil {
+		fail("Cannot write standard output")
+	}
+	if silent {
+		return
+	}
+	padded, looping := "", ""
+	if result.Size != size {
+		padded = fmt.Sprintf(" padded to %d", result.Size)
+	}
+	if loop >= 0 {
+		looping = fmt.Sprintf(", loops from unit %d", loop)
+	}
+	fmt.Fprintf(os.Stderr, "Packed %s of %s%s into %d (%.1f%%): a ring of %d bytes, %s, %d calls %d deep%s\n",
+		count(columns, "column", "columns"), count(size, "byte", "bytes"), padded, len(result.File),
+		100.0*float64(len(result.File))/float64(len(input)), result.Ring,
+		count(result.Tokens, "token", "tokens"), result.Calls, result.Depth, looping)
 }

@@ -283,12 +283,12 @@ public final class MaatFormat {
         return (bytes[at] & 0xFF) << 8 | (bytes[at + 1] & 0xFF);
     }
 
-    private static void putWord(byte[] out, int at, int value) {
+    static void putWord(byte[] out, int at, int value) {
         out[at] = (byte) (value >>> 8);
         out[at + 1] = (byte) value;
     }
 
-    private static void putLong(byte[] out, int at, int value) {
+    static void putLong(byte[] out, int at, int value) {
         putWord(out, at, value >>> 16);
         putWord(out, at + 2, value);
     }

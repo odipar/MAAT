@@ -149,4 +149,32 @@ final class CSharpParityTest {
             assertNotEquals(0, status("dmaat", file), "the C# tree rejects " + token);
         }
     }
+
+    /**
+     * Tables of version 5: both trees pack each to one file, which both unpack
+     * to one output, and both reject each file that breaks a rule of
+     * doc/SPEC.md 9.6.
+     */
+    @Test
+    void everyFileOfVersion5IsTheSameInBothTrees() throws Exception {
+        for (RowFiles.Table table : RowFiles.tables()) {
+            List<String> flags = table.flags();
+            byte[] mine = java(() -> Maat.main(argv(flags)), table.input());
+            assertTrue(RowFile.isRows(mine), flags + " packs to a file of version 5");
+            assertArrayEquals(mine, cs("maat", table.input(), flags),
+                    flags + ": the two trees pack the same");
+            boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
+            List<String> play = loops ? List.of("-r3") : List.of();
+            assertArrayEquals(java(() -> Dmaat.main(argv(play)), mine), cs("dmaat", mine, play),
+                    flags + ": the two trees unpack the same");
+        }
+        for (RowFiles.Made made : RowFiles.wellFormed()) {
+            assertArrayEquals(RowDecoder.decode(RowFile.read(made.file()), 1)[0],
+                    cs("dmaat", made.file(), List.of()), made.name());
+        }
+        for (RowFiles.Made made : RowFiles.broken()) {
+            assertNotEquals(0, status("dmaat", made.file()),
+                    "the C# tree rejects " + made.name());
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package org.maat;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Locale;
 
 /** Command-line MAAT packer: standard input in, standard output out, the report on standard error. */
@@ -15,13 +16,14 @@ public final class Maat {
     private Maat() {}
 
     public static void main(String[] args) {
-        int unit = UNIT;
+        int unit = 0;
         int reach = -1;
         int period = 0;
         int cap = 0;
         int loop = -1;
         int depth = MaatPacker.DEPTH;
         int refill = 0;
+        int columns = 0;
         boolean plain = false;
         boolean silent = false;
         int i = 0;
@@ -45,14 +47,16 @@ public final class Maat {
                 depth = number(arg.substring(2), 1);
             } else if (arg.startsWith("-f")) {
                 refill = number(arg.substring(2), 1);
+            } else if (arg.startsWith("-c")) {
+                columns = number(arg.substring(2), 1);
             } else {
                 throw error("Invalid parameter " + arg);
             }
         }
         if (i != args.length) {
             usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC | -fF] [-rR] [-dD] [-plain] [-silent] \
-< input > output.maat
+                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
+                                < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
                               whole number of them
@@ -64,6 +68,11 @@ public final class Maat {
                       -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
                               units a call, 1 to 32 at K = 1 and to 16 at K = 2
                               or 4; the ring of -m is at most 256 bytes
+                      -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
+                              C columns of one length, one after another. K is 1 or
+                              2 (default 1), a refill of -f is 16 or 32 bytes
+                              (default 16), and without -m the ring is the best one
+                              from 64 to 256 bytes
                       -rR     Loop: after the last unit, the output continues
                               from unit R, forever
                       -dD     Depth: at most D calls open at once; a span may
@@ -75,8 +84,15 @@ public final class Maat {
         if ((period == 0) != (cap == 0)) {
             throw error("-p and -t go together");
         }
-        if (refill > 0 && period > 0) {
-            throw error("-f goes without -p and -t");
+        if ((refill > 0 || columns > 0) && period > 0) {
+            throw error("-f and -c go without -p and -t");
+        }
+        if (columns > 0) {
+            rows(columns, unit, reach, refill, loop, depth, plain, silent);
+            return;
+        }
+        if (unit == 0) {
+            unit = UNIT;
         }
         String problem = MaatFormat.checkUnit(unit);
         if (!problem.isEmpty()) {
@@ -130,6 +146,60 @@ public final class Maat {
             System.err.printf("The loop is longer than the reach of %d units, so the decoder"
                     + " does not loop it alone: save its registers at unit %d and restore them"
                     + " at unit %d, every pass%n", reach, loop, result.size() / unit);
+        }
+    }
+
+    /**
+     * Packs the columns of a table to a file of version 5. A unit, a reach
+     * and a refill that are not set are 0, -1 and 0.
+     */
+    private static void rows(int columns, int unit, int reach, int refill, int loop, int depth,
+                             boolean plain, boolean silent) {
+        RowPacker.Options o = RowPacker.Options.DEFAULT;
+        int k = unit > 0 ? unit : o.unit();
+        if (!RowFile.isUnitSize(k)) {
+            throw error("unit size " + k + " is not 1 or 2");
+        }
+        o = o.at(k, reach > 0 ? reach * k : 0, refill > 0 ? refill * k : o.refill(),
+                loop >= 0 ? loop * k : -1).withDepth(depth).withPlain(plain);
+        if (!silent) {
+            System.err.println("MAAT: a byte-coded LZ packer, format version " + RowFile.VERSION
+                    + ", by Robbert van Dalen");
+        }
+        byte[] input;
+        try {
+            input = System.in.readAllBytes();
+        } catch (IOException e) {
+            throw error("Cannot read standard input");
+        }
+        if (input.length % columns != 0) {
+            throw error(input.length + " bytes are not " + columns + " columns of one length");
+        }
+        int size = input.length / columns;
+        byte[][] table = new byte[columns][];
+        for (int j = 0; j < columns; j++) {
+            table[j] = Arrays.copyOfRange(input, j * size, (j + 1) * size);
+        }
+        RowPacker.Result result;
+        try {
+            result = RowPacker.pack(table, o);
+        } catch (IllegalArgumentException e) {
+            throw error(String.valueOf(e.getMessage()));
+        }
+        try {
+            System.out.write(result.file());
+            System.out.flush();
+        } catch (IOException e) {
+            throw error("Cannot write standard output");
+        }
+        if (!silent) {
+            System.err.printf(Locale.ROOT, "Packed %s of %s%s into %d (%.1f%%): a ring of %d"
+                    + " bytes, %s, %d calls %d deep%s%n", count(columns, "column", "columns"),
+                    count(size, "byte", "bytes"),
+                    result.size() == size ? "" : " padded to " + result.size(),
+                    result.file().length, 100.0 * result.file().length / input.length,
+                    result.ring(), count(result.tokens(), "token", "tokens"), result.calls(),
+                    result.depth(), loop >= 0 ? ", loops from unit " + loop : "");
         }
     }
 

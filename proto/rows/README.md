@@ -1,12 +1,15 @@
 # The rows of a table in one routine
 
-A prototype for a version 5 of MAAT, and for a DTX table that uses it. One
-routine reads the row of a table and decodes the streams of its columns,
-and the packer weighs the cycles of that routine with the bytes.
-[report.md](report.md) has the figures against DTX6 and version 4, the
-ideas that were tried, and the ones that are left. Version 5 is not
-specified yet: a token here may change, and a pack here is a JSON file for
-the rig.
+The prototype of version 5 of MAAT. One routine reads the row of a table
+and decodes the streams of its columns, and the packer weighs the cycles of
+that routine with the bytes. [report.md](report.md) has the figures against
+DTX6 and version 4, the ideas that were tried, and the ones that are left.
+
+Version 5 itself is [doc/SPEC.md](../../doc/SPEC.md) 9, its reader
+[68k/MAAT_rows.S](../../68k/MAAT_rows.S) and its packer `maat -cC`
+([doc/tools.md](../../doc/tools.md)). The bytes of its tokens differ from
+those here, a table of it may have more columns than a refill has rows, and
+its header has the ring length. A pack here is a JSON file for the rig.
 
 ## What is here
 
@@ -19,7 +22,6 @@ the rig.
 | `columns.py` | The columns of YM dumps, as dumped or with the registers nobody hears repeated |
 | `dtx.py` | The cycles of each row of the same dumps under a reader of DTX |
 | `stops.py` | An estimate of a stop token from the cycles of each row |
-| `blocks.py` | The counter of cycles, a callback for each basic block |
 
 ## The state
 
@@ -147,8 +149,7 @@ is two with `-j 2`: run a few at a time.
 
 ## Limits
 
-- The columns are one byte wide. The init, the check of a header and the
-  constant columns are still to be written.
+- The columns are one byte wide, and the caller builds the state.
 - At k = 1 a refill with added matches is at most 20 rows, as the jump into
   their ladder reaches 128 bytes and a unit is 6. With `-adds 0` it is at
   most 32, as at k = 2.

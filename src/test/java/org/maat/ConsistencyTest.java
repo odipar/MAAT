@@ -22,16 +22,24 @@ final class ConsistencyTest {
     private static final Pattern ROW = Pattern.compile(
             "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
 
+    private static final Pattern READER = Pattern.compile(
+            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
+
     /**
      * The bytes of 68k/{@code name} at {@code unit}, built at MAAT_DEPTH
      * {@code depth}; at 1 MAAT_DEPTH is left unset, as its default is 1.
      */
     static int assembled(String name, int unit, int depth)
             throws IOException, InterruptedException {
+        return assembled(name, unit, depth == 1 ? "" : "MAAT_DEPTH equ " + depth + "\n");
+    }
+
+    /** The bytes of 68k/{@code name} at {@code unit}, behind the lines of {@code set}. */
+    private static int assembled(String name, int unit, String set)
+            throws IOException, InterruptedException {
         Path work = Files.createTempDirectory("maat");
         Path source = work.resolve("t.s");
         Path binary = work.resolve("t.bin");
-        String set = depth == 1 ? "" : "MAAT_DEPTH equ " + depth + "\n";
         Files.writeString(source, "MAAT_UNIT equ " + unit + "\n" + set
                 + "        include \"" + name + "\"\n");
         Process process = new ProcessBuilder("rmac", "-m68000", "-fr", "+o3",
@@ -60,6 +68,32 @@ final class ConsistencyTest {
         }
         assertEquals(List.of("MAAT.S 1", "MAAT.S 6", "MAAT_wrap.S 1", "MAAT_wrap.S 6",
                 "MAAT_ring.S 1", "MAAT_ring.S 6", "MAAT_fast.S 6"), rows);
+    }
+
+    /** The sizes of the reader of version 5, at each refill and width of a value. */
+    @Test
+    void theReaderIsTheSizeDecodersMdRecords() throws IOException, InterruptedException {
+        List<Integer> refills = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("doc/decoders.md"))) {
+            Matcher row = READER.matcher(line);
+            if (row.find()) {
+                int refill = Integer.parseInt(row.group(1));
+                refills.add(refill);
+                for (int unit : new int[] {1, 2}) {
+                    for (int width : new int[] {1, 2, 4}) {
+                        assertEquals(Integer.parseInt(row.group(1 + unit)),
+                                assembled("MAAT_rows.S", unit, "MAAT_REFILL equ " + refill
+                                        + "\nMAAT_WIDTH equ " + width + "\n"),
+                                "k = " + unit + ", a refill of " + refill + ", a width of " + width);
+                    }
+                }
+            }
+        }
+        assertEquals(List.of(16, 32), refills);
+        String line = String.format("MAAT_ROWS_SIGNATURE equ $%08X+MAAT_UNIT",
+                MaatFormat.signatureOf(0, RowFile.VERSION));
+        assertTrue(Files.readString(Path.of("68k/MAAT_rows.S")).contains(line),
+                "MAAT_rows.S lacks " + line);
     }
 
     /**

@@ -39,6 +39,12 @@ Version 4 is version 3 in the jump form, whose control byte is the jump
 into the ladder of moves of a 68000 decoder; `maat -fF` writes it
 ([doc/SPEC.md](doc/SPEC.md) 3.9).
 
+Version 5 is a table of columns, each a stream, for a reader that returns
+one row a call and refills one column in it. It adds a match with a
+constant added to each unit, and a match the ring has already, which moves
+the write position alone; `maat -cC` writes it
+([doc/SPEC.md](doc/SPEC.md) 9).
+
 ## Quick start
 
     mvn -q compile
@@ -47,6 +53,11 @@ into the ladder of moves of a 68000 decoder; `maat -fF` writes it
 
 `-m128` packs for a ring of 128 units, `-p16 -t3` caps a refill of 16 units
 at three tokens, and calls go 6 deep by default (`-d1` for version 1).
+
+    bin/maat -c14 < columns > table.maat
+
+packs 14 columns of bytes, one after another in the input, to a file of
+version 5.
 [doc/tools.md](doc/tools.md) lists every flag.
 
 ## The decoders
@@ -56,6 +67,7 @@ through a ring in counted calls, as DTX does, and
 [MAAT_ring.S](68k/MAAT_ring.S) through a ring in calls of any size.
 [MAAT_fast.S](68k/MAAT_fast.S) decodes version 4 through a ring of at most
 256 bytes on a boundary of 256, in counted calls.
+[MAAT_rows.S](68k/MAAT_rows.S) reads version 5, a row a call.
 [doc/decoders.md](doc/decoders.md) defines the state and the sizes.
 
 ## The repository
@@ -65,10 +77,10 @@ through a ring in counted calls, as DTX does, and
 | `src/main/java/org/maat` | the packer `maat`, the unpacker `dmaat` and the reference decoder |
 | `go` | the Go module `github.com/odipar/maat/go`: the same packer, decoder and commands, which write the same bytes |
 | `csharp` | the C# tree: the same packer, decoder and commands, which write the same bytes |
-| `68k` | the four decoders |
+| `68k` | the four decoders, and the reader of version 5 |
 | `68k/test/emu` | the Unicorn rigs that decode every packed file on a 68000 |
 | `doc` | the format, the decoders, the tools, the requirements and the glossary |
-| `proto` | the prototypes: the tools that measured version 4 ([proto/README.md](proto/README.md)), and a candidate for a version 5 with its figures ([proto/rows](proto/rows/README.md)) |
+| `proto` | the prototypes: the tools that measured version 4 ([proto/README.md](proto/README.md)), and those that measured version 5 ([proto/rows](proto/rows/README.md)) |
 | `bin` | the tools and `bin/suite` |
 | `release` | the scripts that build a release ([doc/RELEASES.md](doc/RELEASES.md)) |
 
