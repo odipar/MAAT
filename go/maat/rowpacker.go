@@ -3,6 +3,7 @@ package maat
 import (
 	"bytes"
 	"fmt"
+	"runtime"
 	"sync"
 )
 
@@ -107,25 +108,32 @@ func PackRows(columns [][]byte, o RowOptions) (RowResult, error) {
 // rowRingLeast is the shortest ring bestRing tries, in bytes.
 const rowRingLeast = 64
 
-// bestRing is the ring length of the least price without calls, the shortest
-// of equal ones. The ring lengths are priced four at a time.
-func bestRing(units [][]uint32, o RowOptions, loop int) int {
-	prices := make([]int, (RowRingMost-rowRingLeast)/o.Refill+1)
+// onAll runs a job for each number below n, on all processors.
+func onAll(n int, job func(i int)) {
 	var wait sync.WaitGroup
-	turns := make(chan struct{}, 4)
-	for i := range prices {
+	turns := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i := range n {
 		wait.Add(1)
 		turns <- struct{}{}
 		go func() {
-			c := newRowParser(o, rowRingLeast+i*o.Refill)
-			for _, column := range units {
-				prices[i] += c.planned(c.column(column, loop), nil)
-			}
+			job(i)
 			<-turns
 			wait.Done()
 		}()
 	}
 	wait.Wait()
+}
+
+// bestRing is the ring length of the least price without calls, the shortest
+// of equal ones.
+func bestRing(units [][]uint32, o RowOptions, loop int) int {
+	prices := make([]int, (RowRingMost-rowRingLeast)/o.Refill+1)
+	onAll(len(prices), func(i int) {
+		c := newRowParser(o, rowRingLeast+i*o.Refill)
+		for _, column := range units {
+			prices[i] += c.planned(c.column(column, loop), nil)
+		}
+	})
 	best := 0
 	for i := range prices {
 		if prices[i] < prices[best] {
@@ -143,37 +151,59 @@ type rowPacked struct {
 	cycles, price        int
 }
 
+// planRows plans the columns of a table on all processors, each with the calls
+// to the tokens of the pass before, and sends the plan of a column on its
+// channel. The next column begins where done reports a plan as written, so
+// that a processor has one plan in memory.
+func planRows(o RowOptions, columns []*rowColumn, before *rowParser) (plans []chan *[2]rowPlan, done func()) {
+	plans = make([]chan *[2]rowPlan, len(columns))
+	for j := range plans {
+		plans[j] = make(chan *[2]rowPlan, 1)
+	}
+	turns := make(chan struct{}, runtime.GOMAXPROCS(0))
+	go func() {
+		for j, l := range columns {
+			turns <- struct{}{}
+			go func() {
+				c := newRowParser(o, o.Ring)
+				var calls *rowCalls
+				if before != nil {
+					c.tokens, c.firsts, c.index = before.tokens, before.firsts, before.index
+					calls = c.findCalls(l, j)
+				}
+				c.planned(l, calls)
+				plans[j] <- &c.plans
+			}()
+		}
+	}()
+	return plans, func() { <-turns }
+}
+
 // packRows writes the columns behind one another, so that a call reaches the
 // tokens of the columns before it, in passes: each pass after the first is
 // planned with the calls of the pass before, and the cheapest is kept. The
 // end token follows the streams of a table without a loop.
 func packRows(units [][]uint32, o RowOptions, loop int) rowPacked {
-	c := newRowParser(o, o.Ring)
 	columns := make([]*rowColumn, len(units))
-	for j := range units {
-		columns[j] = c.column(units[j], loop)
-	}
+	onAll(len(units), func(j int) {
+		columns[j] = newRowParser(o, o.Ring).column(units[j], loop)
+	})
 	passes := o.Passes
 	if o.Plain {
 		passes = 1
 	}
 	kept := rowPacked{price: never}
-	calls := make([][][]rowEdge, len(columns))
-	for pass := range passes {
-		c.tokens, c.stream, c.cycles, c.price = nil, nil, 0, 0
-		c.index = map[uint32][]int32{}
-		found := make([][][]rowEdge, len(columns))
+	var before *rowParser
+	for range passes {
+		c := newRowParser(o, o.Ring)
 		starts := make([]int, len(columns))
+		plans, done := planRows(o, columns, before)
 		for j, l := range columns {
-			if pass+1 < passes {
-				found[j] = make([][]rowEdge, 2*l.whole()+2)
-			}
 			starts[j] = len(c.stream)
-			c.planned(l, calls[j])
-			c.written(l, found[j])
-			calls[j] = nil
+			c.written(l, <-plans[j])
+			done()
 		}
-		calls = found
+		before = c
 		if c.price >= kept.price {
 			continue
 		}

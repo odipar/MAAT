@@ -1,5 +1,7 @@
 package maat
 
+import "slices"
+
 const never = 1 << 60
 
 // rowColumn is a section of a column: all of it, or the part before or
@@ -104,16 +106,53 @@ type rowToken struct {
 
 // rowWritten is a token in the stream: the units of its literals, its first
 // byte, its bytes, and of a call how many are open at once in it, itself
-// among them.
+// among them. It writes the units from from on, up to the one before to.
 type rowWritten struct {
 	rowToken
 	literals       []uint32
 	at, size, deep int32
+	from, to       int32
 }
 
-// rowEdge is a call found at a unit in the pass before: where it ends, and
-// its price.
-type rowEdge struct{ next, fresh, price int }
+// rowEdge is a call at a unit to tokens of the pass before: the place where it
+// ends, 2 * next + fresh, and the cycles of the tokens in it.
+type rowEdge struct{ to, cycles int32 }
+
+// rowCalls is the calls at the units of a column. Of the calls at a unit that
+// end at one place it has the cheapest.
+type rowCalls struct {
+	edges  []rowEdge
+	starts []int32 // by the place of a unit, its first edge
+	last   []int32 // by the place where a call ends, the last edge to it
+}
+
+// newRowCalls is the calls of a column of so many units, none yet.
+func newRowCalls(units int) *rowCalls {
+	return &rowCalls{starts: make([]int32, 0, 2*units+3), last: make([]int32, 2*units+2)}
+}
+
+// begin begins the calls at a unit. The units come in order.
+func (f *rowCalls) begin(q, fresh int) {
+	for len(f.starts) <= 2*q+fresh {
+		f.starts = append(f.starts, int32(len(f.edges)))
+	}
+}
+
+// add adds a call to those of the last unit begun.
+func (f *rowCalls) add(e rowEdge) {
+	i := f.last[e.to]
+	if i >= f.starts[len(f.starts)-1] && int(i) < len(f.edges) && f.edges[i].to == e.to {
+		f.edges[i].cycles = min(f.edges[i].cycles, e.cycles)
+		return
+	}
+	f.last[e.to] = int32(len(f.edges))
+	f.edges = append(f.edges, e)
+}
+
+// at is the calls at a unit.
+func (f *rowCalls) at(q, fresh int) []rowEdge {
+	return f.edges[f.starts[2*q+fresh]:f.starts[2*q+fresh+1]]
+}
 
 // rowEnd is a place where a call may end: the unit, the bytes of its span,
 // the cycles of the tokens in it, and the most calls open at once in it.
@@ -137,8 +176,9 @@ type rowParser struct {
 
 	plans  [2]rowPlan // of the section before the loop point, and behind it
 	tokens []rowWritten
+	firsts []int // the first token of each column
 	stream []byte
-	index  map[uint32][]int32 // the tokens by the first 4 bytes they write
+	index  map[uint32][]int32 // the tokens by the first 4 bytes they write, in order
 	cycles int
 	price  int
 
@@ -150,7 +190,8 @@ type rowParser struct {
 // newRowParser is a parser for the options, at a ring of so many bytes.
 func newRowParser(o RowOptions, ring int) *rowParser {
 	return &rowParser{rowCost: newRowCost(o.Unit, o.Refill/o.Unit, ring/o.Unit),
-		codes: rowCodesAt(o.Unit), weight: o.Weight, depth: o.Depth, tries: o.Tries, calls: !o.Plain}
+		codes: rowCodesAt(o.Unit), weight: o.Weight, depth: o.Depth, tries: o.Tries, calls: !o.Plain,
+		index: map[uint32][]int32{}}
 }
 
 // column is a column with the matches of its units.
@@ -269,8 +310,9 @@ func (c *rowParser) findAdds(l *rowColumn) {
 // plan prices every unit of a section from its end: the least sum of bytes
 // at the weight and of cycles, over the tokens at the unit and the calls of
 // the pass before.
-func (c *rowParser) plan(l *rowColumn, p *rowPlan, calls [][]rowEdge, end [2]int) {
+func (c *rowParser) plan(l *rowColumn, p *rowPlan, calls *rowCalls, end [2]int) {
 	c.last = l.last
+	call := 4*c.weight + c.open()
 	for fresh := range 2 {
 		if len(p.value[fresh]) <= l.end {
 			p.value[fresh] = make([]int, l.end+1)
@@ -294,8 +336,8 @@ func (c *rowParser) plan(l *rowColumn, p *rowPlan, calls [][]rowEdge, end [2]int
 			p.alone[fresh][q], p.choice[fresh][q] = c.low, c.pick
 			low := c.low
 			if calls != nil {
-				for _, e := range calls[2*q+fresh] {
-					low = min(low, e.price+p.value[e.fresh][e.next])
+				for _, e := range calls.at(q, fresh) {
+					low = min(low, call+int(e.cycles)+p.value[e.to&1][e.to>>1])
 				}
 			}
 			p.value[fresh][q] = low
@@ -303,24 +345,40 @@ func (c *rowParser) plan(l *rowColumn, p *rowPlan, calls [][]rowEdge, end [2]int
 	}
 }
 
-// try prices a token at a unit, and keeps the cheapest, the first of equal
-// ones.
-func (c *rowParser) try(p *rowPlan, q, fresh int, t rowToken) {
-	cycles, next, then := c.step(q, fresh, &t)
-	if v := c.weight*c.size(&t) + cycles + p.value[then][next]; v < c.low {
-		c.low, c.pick = v, t
+// span tries a token at every length from from to to. Of equal prices it keeps
+// the shortest, or with even at 1 the longest. step counts the first length on
+// a path, and each length behind it on the path adds the same.
+func (c *rowParser) span(p *rowPlan, q, fresh int, t rowToken, from, to, even int) {
+	low, best, more := never, 0, c.more(&t)
+	if t.kind == rowLiterals {
+		more += c.weight * c.unit
+	}
+	for n := from; n <= to; n++ {
+		t.n = int32(n)
+		cycles, next, then := c.step(q, fresh, &t)
+		price := c.weight*c.size(&t) + cycles
+		if v := price + p.value[then][next]; v < low+even {
+			low, best = v, n
+		}
+		for _, v := range p.value[0][q+n+1:][:min(c.path(q+n, int(t.off)), to-n)] {
+			n++
+			price += more
+			if v += price; v < low+even {
+				low, best = v, n
+			}
+		}
+	}
+	if low < c.low {
+		t.n = int32(best)
+		c.low, c.pick = low, t
 	}
 }
 
 // tokensAt tries the tokens at a unit, but for the calls.
 func (c *rowParser) tokensAt(l *rowColumn, p *rowPlan, q, fresh int) {
-	for n := 1; n <= min(c.codes.literals, l.end-q); n++ {
-		c.try(p, q, fresh, rowToken{kind: rowLiterals, n: int32(n)})
-	}
+	c.span(p, q, fresh, rowToken{kind: rowLiterals}, 1, min(c.codes.literals, l.end-q), 0)
 	c.lengths(p, q, fresh, rowSkip, rowSource{n: l.skips[q]}, 1)
-	for n := 1; n <= min(c.codes.repeats, int(l.runs[q])); n++ {
-		c.try(p, q, fresh, rowToken{kind: rowRepeat, n: int32(n), off: 1})
-	}
+	c.span(p, q, fresh, rowToken{kind: rowRepeat, off: 1}, 1, min(c.codes.repeats, int(l.runs[q])), 0)
 	// a class is tried at the lengths the cheaper ones leave
 	m := &l.matches[q]
 	near := max(m[0].n, m[1].n)
@@ -344,29 +402,23 @@ func (c *rowParser) tokensAt(l *rowColumn, p *rowPlan, q, fresh int) {
 		c.literal(p, q, fresh, rowSource{n: l.skips[q+1]}, 1)
 	}
 	for _, m := range l.adds[q] {
-		for n := 2; n <= min(c.codes.addMost, int(m.n)); n++ {
-			c.try(p, q, fresh, rowToken{kind: rowAdded, n: int32(n), off: int32(m.off), add: int32(m.add)})
-		}
+		c.span(p, q, fresh, rowToken{kind: rowAdded, off: int32(m.off), add: int32(m.add)}, 2,
+			min(c.codes.addMost, int(m.n)), 0)
 	}
 }
 
 // lengths tries a match or a skip: every length a control byte has from from
 // on, and the longest of a long form by where they end in a refill.
 func (c *rowParser) lengths(p *rowPlan, q, fresh int, k rowKind, m rowSource, from int) {
-	to := int(m.n)
-	for n := from; n <= min(RowMatchMost, to); n++ {
-		c.try(p, q, fresh, rowToken{kind: k, n: int32(n), off: int32(m.off)})
-	}
-	for n := to; n > max(RowMatchMost, to-c.refill); n-- {
-		c.try(p, q, fresh, rowToken{kind: k, n: int32(n), off: int32(m.off)})
-	}
+	t, to := rowToken{kind: k, off: int32(m.off)}, int(m.n)
+	c.span(p, q, fresh, t, from, min(RowMatchMost, to), 0)
+	c.span(p, q, fresh, t, max(RowMatchMost, to-c.refill)+1, to, 1)
 }
 
 // literal tries a literal match, at every length from from on.
 func (c *rowParser) literal(p *rowPlan, q, fresh int, m rowSource, from int) {
-	for n := from; n <= min(RowMatchMost, int(m.n)); n++ {
-		c.try(p, q, fresh, rowToken{kind: rowLiteralMatch, n: int32(n + 1), off: int32(m.off)})
-	}
+	c.span(p, q, fresh, rowToken{kind: rowLiteralMatch, off: int32(m.off)}, from+1,
+		min(RowMatchMost, int(m.n))+1, 0)
 }
 
 // key is the 4 bytes of the column at a unit, for the index of the tokens.
@@ -387,14 +439,6 @@ func (c *rowParser) writes(l *rowColumn, t *rowWritten, q int) bool {
 	n, off := int(t.n), int(t.off)
 	if q+n > l.end {
 		return false
-	}
-	same := func(from, off int) bool {
-		for i := from; i < q+n; i++ {
-			if !l.same(i, off) {
-				return false
-			}
-		}
-		return true
 	}
 	switch t.kind {
 	case rowSection:
@@ -417,28 +461,64 @@ func (c *rowParser) writes(l *rowColumn, t *rowWritten, q int) bool {
 		}
 		return q+n <= l.rows || q+n-l.rows <= c.ahead(l, off, int16(t.add))
 	case rowSkip:
-		return int(l.skips[q]) >= n || same(q, c.ring)
+		return int(l.skips[q]) >= n
 	case rowLiteralMatch:
 		if q < l.rows && l.units[q] != t.literals[0] {
 			return false
 		}
-		if off == 0 {
-			off = c.ring
-		}
-		return same(q+1, off)
+		return c.matched(l, q+1, n-1, off)
 	}
-	return same(q, off)
+	return c.matched(l, q, n, off)
 }
 
-// replay is the places where a call to the tokens from first on may end.
-func (c *rowParser) replay(l *rowColumn, first, q, fresh int, out []rowEnd) []rowEnd {
+// matched is whether the n units at unit q are the ones off units before
+// them, or a ring before them at an offset of 0. The longest match of the
+// class is enough in most cases.
+func (c *rowParser) matched(l *rowColumn, q, n, off int) bool {
+	class := 0
+	switch past := q%c.ring < off; {
+	case off == 0:
+		return int(l.skips[q]) >= n
+	case c.slow(off):
+		class = 3 + when(past, 1)
+	case past:
+		class = 2
+	}
+	switch m := l.matches[q][class]; {
+	case int(m.n) < n:
+		return false
+	case int(m.off) == off:
+		return true
+	}
+	for i := q; i < q+n; i++ {
+		if !l.same(i, off) {
+			return false
+		}
+	}
+	return true
+}
+
+// before is the tokens a call from token which is tried at: the last ones
+// before it that write the 4 bytes of a key first, in order.
+func (c *rowParser) before(which int, key uint32) []int32 {
+	list := c.index[key]
+	if n := len(list); n > 0 && int(list[n-1]) >= which {
+		n, _ = slices.BinarySearch(list, int32(which))
+		list = list[:n]
+	}
+	return list[max(0, len(list)-c.tries):]
+}
+
+// replay is the places where a call from byte at of the stream to the tokens
+// from first to end may end.
+func (c *rowParser) replay(l *rowColumn, first, end, at, q, fresh int, out []rowEnd) []rowEnd {
 	out = out[:0]
-	if len(c.stream)+4-int(c.tokens[first].at) > BackMost {
+	if at+4-int(c.tokens[first].at) > BackMost {
 		return out
 	}
 	span, deep := 0, 0
 	r := rowReplay{l: l, q: q, fresh: fresh}
-	for which := first; which < len(c.tokens); which++ {
+	for which := first; which < end; which++ {
 		t := &c.tokens[which]
 		if span+int(t.size) > SpanMost || int(t.deep) >= c.depth || l.over(r.q, r.fresh) ||
 			!c.run(&r, which, false) {
@@ -492,17 +572,16 @@ func (c *rowParser) run(r *rowReplay, which int, last bool) bool {
 }
 
 // write writes a section from unit q on, along the prices of its plan. A
-// call is written where it costs less than the token beside it. The calls it
-// finds are added to found, for the plan of the next pass.
-func (c *rowParser) write(l *rowColumn, p *rowPlan, found [][]rowEdge, q, fresh int) (int, int) {
+// call is written where it costs less than the token beside it.
+func (c *rowParser) write(l *rowColumn, p *rowPlan, q, fresh int) (int, int) {
 	c.last = l.last
 	var ends []rowEnd
 	for q < l.end && !l.over(q, fresh) {
 		low, t, deep := p.alone[fresh][q], p.choice[fresh][q], 0
 		cycles, next, then := c.step(q, fresh, &t)
 		if key, ok := c.key(l, q); ok && c.calls {
-			for _, first := range c.index[key] {
-				ends = c.replay(l, int(first), q, fresh, ends)
+			for _, first := range slices.Backward(c.before(len(c.tokens), key)) {
+				ends = c.replay(l, int(first), len(c.tokens), len(c.stream), q, fresh, ends)
 				for _, e := range ends {
 					v := 4*c.weight + c.open() + e.cycles + p.value[e.fresh][e.next]
 					if v < low {
@@ -513,10 +592,7 @@ func (c *rowParser) write(l *rowColumn, p *rowPlan, found [][]rowEdge, q, fresh 
 				}
 			}
 		}
-		if found != nil {
-			c.findCalls(l, found, q, next, ends)
-		}
-		c.emit(l, t, q, deep)
+		c.emit(l, t, q, next, deep)
 		c.cycles += cycles
 		c.price += cycles + c.weight*c.size(&t)
 		q, fresh = next, then
@@ -524,31 +600,49 @@ func (c *rowParser) write(l *rowColumn, p *rowPlan, found [][]rowEdge, q, fresh 
 	return q, fresh
 }
 
-// findCalls adds the calls at the units from q to next.
-func (c *rowParser) findCalls(l *rowColumn, found [][]rowEdge, q, next int, ends []rowEnd) {
-	for at := q; at < next; at++ {
-		key, ok := c.key(l, at)
-		if !ok {
-			return
+// findCalls is the calls at every unit of column j to the tokens written
+// before the one that writes the unit.
+func (c *rowParser) findCalls(l *rowColumn, j int) *rowCalls {
+	units, end := l.whole(), len(c.tokens)
+	if j+1 < len(c.firsts) {
+		end = c.firsts[j+1]
+	}
+	found := newRowCalls(units)
+	var ends []rowEnd
+	for which := c.firsts[j]; which < end; which++ {
+		t := &c.tokens[which]
+		if t.kind == rowSection {
+			l = l.loop
+			continue
 		}
-		for fresh := range 2 {
-			if fresh == 1 && at%c.refill != 0 {
+		c.last = l.last
+		for q := int(t.from); q < int(t.to); q++ {
+			key, ok := c.key(l, q)
+			if !ok {
 				break
 			}
-			for _, first := range c.index[key] {
-				ends = c.replay(l, int(first), at, fresh, ends)
-				for _, e := range ends {
-					found[2*at+fresh] = append(found[2*at+fresh],
-						rowEdge{e.next, e.fresh, 4*c.weight + c.open() + e.cycles})
+			for fresh := range 2 {
+				if fresh == 1 && q%c.refill != 0 {
+					break
+				}
+				found.begin(q, fresh)
+				for _, to := range c.before(which, key) {
+					ends = c.replay(l, int(to), which, int(t.at), q, fresh, ends)
+					for _, e := range ends {
+						found.add(rowEdge{int32(2*e.next + e.fresh), int32(e.cycles)})
+					}
 				}
 			}
 		}
 	}
+	found.begin(units+1, 0)
+	return found
 }
 
 // emit appends a token to the stream, and its place to the index.
-func (c *rowParser) emit(l *rowColumn, t rowToken, q, deep int) {
-	w := rowWritten{rowToken: t, at: int32(len(c.stream)), deep: int32(deep)}
+func (c *rowParser) emit(l *rowColumn, t rowToken, q, next, deep int) {
+	w := rowWritten{rowToken: t, at: int32(len(c.stream)), deep: int32(deep),
+		from: int32(q), to: int32(next)}
 	n := int(t.n)
 	back := 0 // the offset byte, 0 for a skip
 	if t.off > 0 {
@@ -585,8 +679,7 @@ func (c *rowParser) emit(l *rowColumn, t rowToken, q, deep int) {
 	}
 	w.size = int32(len(c.stream)) - w.at
 	if key, ok := c.key(l, q); ok && c.calls {
-		list := append([]int32{int32(len(c.tokens))}, c.index[key]...)
-		c.index[key] = list[:min(len(list), c.tries)]
+		c.index[key] = append(c.index[key], int32(len(c.tokens)))
 	}
 	c.tokens = append(c.tokens, w)
 }
@@ -613,7 +706,7 @@ func (c *rowParser) literals(l *rowColumn, q, n int) []uint32 {
 
 // planned plans a column: a section without a loop, or the section behind
 // the loop point and then the one before it. It returns the least price.
-func (c *rowParser) planned(l *rowColumn, calls [][]rowEdge) int {
+func (c *rowParser) planned(l *rowColumn, calls *rowCalls) int {
 	if l.loop == nil {
 		c.plan(l, &c.plans[0], calls, [2]int{})
 		return c.plans[0].value[1][0]
@@ -634,17 +727,18 @@ func (c *rowParser) planned(l *rowColumn, calls [][]rowEdge) int {
 
 // written writes a planned column. Where it has a loop, the go to behind the
 // loop moves the stream back to the first token of it.
-func (c *rowParser) written(l *rowColumn, found [][]rowEdge) {
+func (c *rowParser) written(l *rowColumn, plans *[2]rowPlan) {
+	c.firsts = append(c.firsts, len(c.tokens))
 	// the state before the first refill is a skip at its end
 	c.cycles += c.readsFirst()
 	c.price += c.readsFirst()
-	q, fresh := c.write(l, &c.plans[0], found, 0, 1)
+	q, fresh := c.write(l, &plans[0], 0, 1)
 	if l.loop == nil {
 		return
 	}
 	c.tokens = append(c.tokens, rowWritten{rowToken: rowToken{kind: rowSection}})
 	first := len(c.stream)
-	c.write(l.loop, &c.plans[1], found, q, fresh)
+	c.write(l.loop, &plans[1], q, fresh)
 	c.goTo(len(c.stream) + rowGoto - first)
 	c.cycles += c.back()
 	c.price += rowGoto*c.weight + c.back()

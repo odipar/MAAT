@@ -49,6 +49,15 @@ func rowTable(rnd *rand.Rand, columns, rows int) [][]byte {
 	return table
 }
 
+// try prices a token at a unit, and keeps the cheapest, the first of equal
+// ones.
+func (c *rowParser) try(p *rowPlan, q, fresh int, t rowToken) {
+	cycles, next, then := c.step(q, fresh, &t)
+	if v := c.weight*c.size(&t) + cycles + p.value[then][next]; v < c.low {
+		c.low, c.pick = v, t
+	}
+}
+
 // leastPrice is the least price of a section without a loop, over every
 // token at every unit: each literal run, and each match, repeat, literal
 // match and added match at every offset and of every length.
@@ -126,7 +135,7 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 			if got < want {
 				t.Fatalf("%+v: a price of %d, below the least of %d", o, got, want)
 			}
-			c.written(l, nil)
+			c.written(l, &c.plans)
 			if c.price != got+c.readsFirst() {
 				t.Fatalf("%+v: the tokens have a price of %d, and the plan one of %d", o, c.price,
 					got+c.readsFirst())
@@ -136,6 +145,101 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 	}
 	if planned-least > least/1000 {
 		t.Fatalf("a price of %d, and the least is %d", planned, least)
+	}
+}
+
+// TestASpanIsEachOfItsLengths compares span, which counts the first length on a
+// path, with a count of every length: every kind of token, at units in every
+// place of a ring, up and down in the order of equal prices.
+func TestASpanIsEachOfItsLengths(t *testing.T) {
+	rnd := rand.New(rand.NewSource(7))
+	kinds := []rowKind{rowLiterals, rowMatch, rowSkip, rowRepeat, rowLiteralMatch, rowAdded}
+	for range 20000 {
+		o := DefaultRowOptions()
+		o.Unit, o.Refill, o.Weight = 1+rnd.Intn(2), 16<<rnd.Intn(2), []int{0, 12, 160}[rnd.Intn(3)]
+		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
+		c := newRowParser(o, o.Ring)
+		q, token := rnd.Intn(3*c.ring), rowToken{kind: kinds[rnd.Intn(len(kinds))]}
+		most := RowMatchMost
+		switch token.kind {
+		case rowRepeat:
+			token.off = 1
+		case rowAdded:
+			token.off, token.add = int32(1+rnd.Intn(c.ring-1)), int32(1-2*rnd.Intn(2))
+		case rowMatch:
+			token.off, most = int32(1+rnd.Intn(c.ring-1)), 600
+		case rowSkip:
+			most = 600
+		case rowLiteralMatch:
+			token.off = int32(rnd.Intn(c.ring))
+		}
+		from := 1 + rnd.Intn(most)
+		if token.kind == rowLiteralMatch {
+			from++
+		}
+		// the lengths a span has are all of the short form or all of the long one
+		to := from + rnd.Intn(64)
+		if from <= RowMatchMost && (token.kind == rowMatch || token.kind == rowSkip) {
+			to = min(to, RowMatchMost)
+		}
+		p := &rowPlan{}
+		for fresh := range p.value {
+			p.value[fresh] = make([]int, q+to+1)
+			for i := range p.value[fresh] {
+				p.value[fresh][i] = rnd.Intn(200)
+			}
+		}
+		c.last = never
+		if rnd.Intn(4) == 0 {
+			c.last = (q/c.refill + 1 + rnd.Intn(6)) * c.refill
+			to = min(to, c.last+1-q)
+		}
+		fresh := when(q%c.refill == 0, rnd.Intn(2))
+		for even := range 2 {
+			c.low, c.pick = never, rowToken{}
+			for i := from; i <= to; i++ {
+				token.n = int32(i)
+				if even == 1 {
+					token.n = int32(from + to - i)
+				}
+				c.try(p, q, fresh, token)
+			}
+			low, pick := c.low, c.pick
+			c.low, c.pick = never, rowToken{}
+			c.span(p, q, fresh, token, from, to, even)
+			if c.low != low || low < never && c.pick != pick {
+				t.Fatalf("%+v at unit %d, fresh %d, lengths %d to %d, refills up to %d: %+v at %d, and span has %+v at %d",
+					o, q, fresh, from, to, c.last, pick, low, c.pick, c.low)
+			}
+		}
+	}
+}
+
+// TestAMatchInHandIsEachOfItsRefills compares the cycles of a match that reads
+// its bytes one by one with those of its first refill and of the rest: the
+// refills with a round of the ring behind them come from a table.
+func TestAMatchInHandIsEachOfItsRefills(t *testing.T) {
+	for _, refill := range []int{16, 32} {
+		for ring := 2 * refill; ring <= RowRingMost; ring += refill {
+			c := newRowCost(1, refill, ring)
+			c.last = never
+			for off := 3; off < ring; off += 2 {
+				for q := 0; q < ring; q += refill {
+					for left := refill; left < 2*ring+3*refill; left++ {
+						want, rest := c.from(q, off, left, refill)
+						want += 166
+						if rest >= 0 {
+							cycles, _, _ := c.inHand(rowMatch, off, q+refill, rest)
+							want += cycles
+						}
+						if got, _, _ := c.inHand(rowMatch, off, q, left); got != want {
+							t.Fatalf("ring %d, refill %d, offset %d, %d units from unit %d: %d cycles, not %d",
+								ring, refill, off, left, q, got, want)
+						}
+					}
+				}
+			}
+		}
 	}
 }
 
