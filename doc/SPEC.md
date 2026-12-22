@@ -1,11 +1,13 @@
-# MAAT format, versions 3 and 4
+# MAAT format, versions 3 to 5
 
 MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
 stream of tokens. Every token is a whole number of bytes, and a decoder
 reads one byte to learn the kind and the length of a token. This document
 defines the file, the tokens, and the decoding of a stream, in terms an
 implementer can check. Version 4 writes the tokens of version 3 in other
-bytes, the jump form of 3.9, with two tokens more.
+bytes, the jump form of 3.9, with two tokens more. Version 5 packs the
+columns of a table, a stream each, and section 9 defines it: sections 2, 3
+and 5 to 7 are of versions 1 to 4.
 
 ## 1. Terms
 
@@ -324,4 +326,153 @@ and 4 and the literal match. Bytes 18 and 19 are D, 1 to 255, as at
 version 3, and a call that is the last token of a span is in the frame
 of the innermost open call. A decoder of versions 1 to 3 reads a file of
 version 4 as an error, and a writer writes version 4 for a decoder of
-version 4. A file of another version is an error.
+version 4.
+
+Version 5 is a table of columns, with other fields in the header and other
+tokens (section 9). A decoder of versions 1 to 4 reads a file of version 5
+as an error. A file of a version above 5 is an error.
+
+## 9. Version 5, the columns of a table
+
+A file of version 5 is a table of C columns of O bytes each. The tokens of
+a column are a stream, decoded through a ring of N bytes. A reader has the
+row of a caller in the rings, and refills the ring of one column at a
+time, F bytes each. Of section 1, unit, output, ring, token, open call,
+frame and depth apply.
+
+### 9.1 The file
+
+A file is a header, the start of each column, and the streams. Every field
+is big-endian.
+
+| offset | bytes | field |
+|---:|---:|---|
+| 0 | 4 | the signature: `M`, `A`, 5, and k, 1 or 2 |
+| 4 | 4 | O, the output of a column in bytes, a multiple of k above 0 |
+| 8 | 4 | R, the loop point in bytes, a multiple of k below O, or `$FFFFFFFF` where the table ends |
+| 12 | 2 | N, the ring in bytes, a multiple of F from 2F to 256 |
+| 14 | 2 | F, the refill in bytes, 16 or 32 |
+| 16 | 2 | C, the columns, 1 to 256 |
+| 18 | 2 | D, the depth, 0 to 255 |
+| 20 | 4C | a long a column: the offset in the file of its first token |
+| 20 + 4C | .. | the streams of the columns, one after another |
+
+At k = 2 every token is an even number of bytes and begins at an even
+offset. F is the refill the packer counts cycles for, and the output is
+the same at any refill.
+
+### 9.2 Decoding
+
+The output of a column is its O bytes. Where the file has a loop point,
+the output goes on behind byte O with bytes R to O, again and again,
+without an end.
+
+A decoder decodes a column by the steps of section 4, from its first
+token, at the first byte of a ring of N bytes and with room for D frames.
+The write position, the ring and the frames are separate for each column.
+A call may replay the tokens of a column before it, and they write to the
+column that reads the call.
+
+A reader that refills ahead of the row of its caller may read tokens
+behind byte O of a table that ends. The units they write are not part of
+the output.
+
+### 9.3 The tokens
+
+The offset byte of an offset of o units is `256 - k·o`: 1 to 255 at k = 1,
+and an even value above 0 at k = 2. An offset is below N bytes. An offset
+byte of 0 is the offset of N bytes. The ring has the units of a match at
+that offset, so a decoder moves the write position past them and leaves
+the ring as it is: this match is a **skip**.
+
+These tokens are the same at k = 1 and k = 2:
+
+| Token | Bytes | n |
+|---|---|---|
+| match or skip of n units | `256 - 2n`, then the offset byte | 1 to 63 |
+| match or skip in the long form | `$80`, the offset byte, then `65536 - 2n` in a word | 1 to 16383 |
+| literal match | `2n`, the offset byte, then one unit | 1 to 63 |
+| call | 0, `m`, then `w` in a word | |
+| go to | 0, 0, then `w` in a long, above 0 | |
+| end | 0, 0, then 0 in a long | |
+
+These are of k = 1:
+
+| Token | Bytes | n |
+|---|---|---|
+| repeat of n bytes | `2n - 1` | 1 to 16 |
+| added match of n bytes | `2n + 29`, the offset byte, then `a` in a byte | 2 to 33 |
+| literal run of n bytes | `2n + 95`, then the n bytes | 1 to 16 |
+
+And these of k = 2:
+
+| Token | Bytes | n |
+|---|---|---|
+| literal run of n units | `2n - 1`, 0, then the n units | 1 to 64 |
+| added match of n units | `2n - 1`, the offset byte, then `a` in a word | 1 to 64 |
+
+A match writes, n times, the unit its offset reaches back from the write
+position, and a repeat is the match at an offset of one unit. A literal
+run writes the n units behind it. A literal match writes its unit, and
+then the n units of a match or a skip from the write position behind that
+unit.
+
+An added match writes, n times, the unit its offset reaches back, plus
+`a`. At k = 1 `a` is a signed byte, and each sum is from 0 to 255. At k =
+2 a sum is modulo 65536.
+
+A call replays the m bytes, 1 to 255, from the offset in the file `w`
+bytes before the end of the call, `w` from 1 to `$7FFF`. The span is whole
+tokens before the call, and 3.5 defines how calls nest: a call that is the
+last token of a span goes on in the frame of the innermost open call.
+
+A go to moves the stream position to the byte `w` bytes before the end of
+the go to, the first byte of a token of its column. The end token comes
+behind the stream of the last column of a table that ends, so a reader
+that refills ahead reads a token there.
+
+### 9.4 The control byte of version 5
+
+| `c` | k = 1 | k = 2 |
+|---|---|---|
+| `$00` | call, go to or end | the same |
+| even, `$02` to `$7E` | literal match of `c`/2 units | the same |
+| odd, `$01` to `$1F` | repeat of (`c` + 1)/2 bytes | literal run or added match of (`c` + 1)/2 units |
+| odd, `$21` to `$5F` | added match of (`c` - 29)/2 bytes | literal run or added match of (`c` + 1)/2 units |
+| odd, `$61` to `$7F` | literal run of (`c` - 95)/2 bytes | literal run or added match of (`c` + 1)/2 units |
+| `$80` | match or skip in the long form | the same |
+| even, `$82` to `$FE` | match or skip of (256 - `c`)/2 units | the same |
+| odd, `$81` to `$FF` | an error | the same |
+
+At k = 2 the byte behind an odd control byte is 0 for a literal run, and an
+offset byte above 0 for an added match.
+
+### 9.5 Loops
+
+The stream of a column of a table with a loop point ends in a go to. The
+go to moves the stream position back to a token that begins at byte R of
+the output or later, and the tokens from there up to the go to write whole
+passes of the loop: a packer writes a loop that fits in the ring many
+times. A token of the loop writes the same units in every pass, though its
+source may be in the pass before. No call is open at a go to.
+
+A decoder reads on at the go to, so a caller does not save its state for a
+loop.
+
+### 9.6 What is an error at version 5
+
+A file is an error where a field is outside its range of 9.1, or where a
+decoder of 9.2, up to the end of the output of a column, would:
+
+1. read a control byte, an offset byte, a word or a long that 9.3 and 9.4
+   do not define;
+2. read a byte before the first stream or past the end of the file, or at
+   k = 2 a token at an odd offset;
+3. read a match at an offset of N bytes or more, a unit before the first
+   byte of the output, or a skip in the first N bytes of it;
+4. write a sum below 0 or above 255 at k = 1;
+5. read a call that opens a frame while D frames are open, or whose span
+   ends behind the first byte of the call;
+6. read a token that runs past the end of the span of the innermost frame;
+7. read a go to while a call is open, or a go to that leads to a go to;
+8. read the end token.

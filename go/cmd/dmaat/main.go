@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -17,7 +18,8 @@ const usage = `Usage: dmaat [-rN] [-silent] < input.maat > output
   -rN     Play a looping stream's loop N times: the whole pass, then
           N-1 repeats of its loop section (default 1, the pass)
   -silent Leave the report off standard error
-The output is padded to a whole number of units.`
+The output is padded to a whole number of units, and that of a file of
+version 5 is its columns, one after another.`
 
 func fail(message string) {
 	fmt.Fprintln(os.Stderr, "Error: "+message)
@@ -53,13 +55,34 @@ func main() {
 	if err != nil {
 		fail("Cannot read standard input")
 	}
-	file, err := maat.Read(in)
-	if err != nil {
-		fail(err.Error())
-	}
-	out, err := maat.Decode(file, passes)
-	if err != nil {
-		fail(err.Error())
+	var out []byte
+	unit, looping := 0, ""
+	if maat.IsRows(in) {
+		file, err := maat.ReadRows(in)
+		if err != nil {
+			fail(err.Error())
+		}
+		columns, err := maat.DecodeRows(file, passes)
+		if err != nil {
+			fail(err.Error())
+		}
+		out, unit = bytes.Join(columns, nil), file.Unit
+		looping = fmt.Sprintf(", %d columns", len(columns))
+		if file.Loop >= 0 {
+			looping += fmt.Sprintf(", looping from byte %d", file.Loop)
+		}
+	} else {
+		file, err := maat.Read(in)
+		if err != nil {
+			fail(err.Error())
+		}
+		if out, err = maat.Decode(file, passes); err != nil {
+			fail(err.Error())
+		}
+		unit = file.Unit
+		if file.Rewind >= 0 {
+			looping = fmt.Sprintf(", looping by rewind from byte %d", file.Rewind)
+		}
 	}
 	if _, err := os.Stdout.Write(out); err != nil {
 		fail("Cannot write standard output")
@@ -69,15 +92,11 @@ func main() {
 		if len(out) == 1 {
 			bytesWord = "byte"
 		}
-		rewound := ""
-		if file.Rewind >= 0 {
-			rewound = fmt.Sprintf(", looping by rewind from byte %d", file.Rewind)
-		}
 		played := ""
 		if passes != 1 {
 			played = fmt.Sprintf(", played %d times", passes)
 		}
 		fmt.Fprintf(os.Stderr, "Unpacked %d bytes into %d %s, k=%d%s%s\n", len(in), len(out),
-			bytesWord, file.Unit, rewound, played)
+			bytesWord, unit, looping, played)
 	}
 }

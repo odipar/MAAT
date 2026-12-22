@@ -1,5 +1,6 @@
 package org.maat;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 /**
@@ -38,7 +39,8 @@ public final class Dmaat {
                       -rN     Play a looping stream's loop N times: the whole pass, then
                               N-1 repeats of its loop section (default 1, the pass)
                       -silent Leave the report off standard error
-                    The output is padded to a whole number of units.""");
+                    The output is padded to a whole number of units, and that of a file of
+                    version 5 is its columns, one after another.""");
             return;
         }
         if (!silent) {
@@ -51,24 +53,37 @@ public final class Dmaat {
         } catch (IOException e) {
             throw Maat.error("Cannot read standard input");
         }
-        MaatFormat.File file;
-        byte[] output;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        int unit;
+        String looping = "";
         try {
-            file = MaatFormat.read(bytes);
-            output = MaatDecoder.decode(file, passes);
+            if (RowFile.isRows(bytes)) {
+                RowFile file = RowFile.read(bytes);
+                for (byte[] column : RowDecoder.decode(file, passes)) {
+                    output.writeBytes(column);
+                }
+                unit = file.unit();
+                looping = ", " + file.columns() + " columns"
+                        + (file.loop() < 0 ? "" : ", looping from byte " + file.loop());
+            } else {
+                MaatFormat.File file = MaatFormat.read(bytes);
+                output.writeBytes(MaatDecoder.decode(file, passes));
+                unit = file.unit();
+                looping = file.rewind() < 0 ? ""
+                        : ", looping by rewind from byte " + file.rewind();
+            }
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw Maat.error(String.valueOf(e.getMessage()));
         }
         try {
-            System.out.write(output);
+            output.writeTo(System.out);
             System.out.flush();
         } catch (IOException e) {
             throw Maat.error("Cannot write standard output");
         }
         if (!silent) {
             System.err.printf("Unpacked %d bytes into %s, k=%d%s%s%n", bytes.length,
-                    Maat.count(output.length, "byte", "bytes"), file.unit(),
-                    file.rewind() < 0 ? "" : ", looping by rewind from byte " + file.rewind(),
+                    Maat.count(output.size(), "byte", "bytes"), unit, looping,
                     passes == 1 ? "" : ", played " + passes + " times");
         }
     }

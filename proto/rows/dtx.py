@@ -17,7 +17,8 @@ import struct
 import sys
 from pathlib import Path
 
-import blocks
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "68k" / "test" / "emu"))
+import m68k_blocks as blocks  # noqa: E402
 
 DTX = Path(os.environ.get("DTX", Path(__file__).resolve().parents[3] / "DTX"))
 

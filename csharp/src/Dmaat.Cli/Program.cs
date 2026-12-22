@@ -10,7 +10,8 @@ Usage: dmaat [-rN] [-silent] < input.maat > output
   -rN     Play a looping stream's loop N times: the whole pass, then
           N-1 repeats of its loop section (default 1, the pass)
   -silent Leave the report off standard error
-The output is padded to a whole number of units.
+The output is padded to a whole number of units, and that of a file of
+version 5 is its columns, one after another.
 """;
 
 bool silent = false;
@@ -48,12 +49,29 @@ if (!silent)
 using MemoryStream read = new();
 Console.OpenStandardInput().CopyTo(read);
 byte[] input = read.ToArray();
-MaatFormat.File file;
 byte[] output;
+int unit;
+string looping = "";
 try
 {
-    file = MaatFormat.Read(input);
-    output = MaatDecoder.Decode(file, passes);
+    if (RowFile.IsRows(input))
+    {
+        RowFile file = RowFile.Read(input);
+        output = [.. RowDecoder.Decode(file, passes).SelectMany(column => column)];
+        unit = file.Unit;
+        looping = $", {file.Columns} columns"
+                + (file.Loop >= 0 ? $", looping from byte {file.Loop}" : "");
+    }
+    else
+    {
+        MaatFormat.File file = MaatFormat.Read(input);
+        output = MaatDecoder.Decode(file, passes);
+        unit = file.Unit;
+        if (file.Rewind >= 0)
+        {
+            looping = $", looping by rewind from byte {file.Rewind}";
+        }
+    }
 }
 catch (InvalidDataException e)
 {
@@ -66,10 +84,9 @@ using (Stream stdout = Console.OpenStandardOutput())
 if (!silent)
 {
     string bytesWord = output.Length == 1 ? "byte" : "bytes";
-    string rewound = file.Rewind >= 0 ? $", looping by rewind from byte {file.Rewind}" : "";
     string played = passes != 1 ? $", played {passes} times" : "";
     Console.Error.WriteLine($"Unpacked {input.Length} bytes into {output.Length} {bytesWord},"
-            + $" k={file.Unit}{rewound}{played}");
+            + $" k={unit}{looping}{played}");
 }
 return 0;
 

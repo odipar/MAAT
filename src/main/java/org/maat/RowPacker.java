@@ -1,0 +1,244 @@
+package org.maat;
+
+import java.util.Arrays;
+import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
+
+/** The packer of version 5 (doc/SPEC.md 9): the columns of a table, for 68k/MAAT_rows.S. */
+public final class RowPacker {
+
+    /** The weight of the defaults, in cycles a byte. */
+    public static final int WEIGHT = 160;
+
+    /** The calls of the defaults: at most this many open at once. */
+    public static final int DEPTH = 6;
+
+    /** The tokens a call is tried at, of the defaults. */
+    public static final int TRIES = 64;
+
+    /** The passes of the defaults. */
+    public static final int PASSES = 4;
+
+    /** The shortest ring the search for a ring length tries, in bytes. */
+    private static final int RING_LEAST = 64;
+
+    private RowPacker() {}
+
+    /**
+     * How the columns of a table are packed.
+     *
+     * <p>The parse finds the least price: {@code weight} cycles a byte, plus
+     * the cycles of the reader.
+     *
+     * @param unit   k, 1 or 2
+     * @param ring   N in bytes, a multiple of the refill from two of them to
+     *               256, or 0 for the ring length of the least price: each
+     *               is tried without calls
+     * @param refill the bytes of a refill, 16 or 32: a reader refills one
+     *               column a row, so 16 fits a table of up to 16 columns of
+     *               bytes and 32 one of up to 32
+     * @param loop   the byte of a column where the loop begins, or -1
+     * @param weight cycles a byte
+     * @param depth  the most calls inside calls
+     * @param tries  the tokens a call is tried at
+     * @param passes the passes of the parse, each planned with the calls the
+     *               pass before found
+     * @param plain  whether the calls are left out
+     */
+    public record Options(int unit, int ring, int refill, int loop, int weight, int depth,
+                          int tries, int passes, boolean plain) {
+
+        /**
+         * k = 1, a refill of 16 bytes and the ring length of the least price,
+         * without a loop.
+         */
+        public static final Options DEFAULT =
+                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false);
+
+        /** These options at a unit size, a ring, a refill and a loop point. */
+        public Options at(int unit, int ring, int refill, int loop) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain);
+        }
+
+        public Options withDepth(int value) {
+            return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain);
+        }
+
+        /** These options without calls, where {@code value} is true. */
+        public Options withPlain(boolean value) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value);
+        }
+
+        /** The reason the options are an error for columns of {@code size} bytes, or an empty string. */
+        private String check(int size) {
+            if (!RowFile.isUnitSize(unit)) {
+                return "unit size " + unit + " is not 1 or 2";
+            }
+            String problem = RowFile.checkRing(ring == 0 ? RowFile.RING_MOST : ring, refill);
+            if (!problem.isEmpty()) {
+                return problem;
+            }
+            if (loop < -1 || loop >= Units.paddedLength(size, unit)
+                    || (loop >= 0 && loop % unit != 0)) {
+                return "the loop point " + loop + " is not a unit of a column of " + size
+                        + " bytes";
+            }
+            if (weight < 0 || depth < 1 || depth > RowFile.DEPTH_MOST || tries < 1 || passes < 1) {
+                return "a weight of " + weight + ", a depth of " + depth + ", " + tries
+                        + " tries and " + passes + " passes";
+            }
+            return "";
+        }
+    }
+
+    /**
+     * A packed file and its figures.
+     *
+     * @param file   the file
+     * @param unit   k
+     * @param ring   N in bytes
+     * @param refill the bytes of a refill
+     * @param size   the bytes of a column
+     * @param stream the bytes of the streams
+     * @param tokens the tokens
+     * @param calls  the calls among them
+     * @param depth  D
+     * @param cycles the cycles of the turns of the columns, from the first
+     *               refill to the last one a table without a loop has
+     */
+    public record Result(byte[] file, int unit, int ring, int refill, int size, int stream,
+                         int tokens, int calls, int depth, long cycles) {}
+
+    /**
+     * Packs the columns of a table, all of one length, reads the file back,
+     * and returns it. A column is padded with zeros to a whole number of
+     * units.
+     *
+     * @throws IllegalArgumentException with a printable reason where the
+     *     columns or the options are an error
+     */
+    public static Result pack(byte[][] columns, Options o) {
+        if (columns.length < 1 || columns.length > RowFile.COLUMNS_MOST) {
+            throw new IllegalArgumentException(columns.length + " columns are not 1.."
+                    + RowFile.COLUMNS_MOST);
+        }
+        int size = columns[0].length;
+        for (int j = 0; j < columns.length; j++) {
+            if (columns[j].length != size) {
+                throw new IllegalArgumentException("column " + j + " has " + columns[j].length
+                        + " bytes, and column 0 has " + size);
+            }
+        }
+        if (size == 0) {
+            throw new IllegalArgumentException("an empty input");
+        }
+        String problem = o.check(size);
+        if (!problem.isEmpty()) {
+            throw new IllegalArgumentException(problem);
+        }
+        int[][] units = new int[columns.length][];
+        for (int j = 0; j < units.length; j++) {
+            units[j] = Units.split(columns[j], o.unit());
+        }
+        int loop = o.loop() < 0 ? -1 : o.loop() / o.unit();
+        int ring = o.ring() == 0 ? bestRing(units, o, loop) : o.ring();
+        Packed p = pack(units, o, ring, loop);
+        int padded = Units.paddedLength(size, o.unit());
+        byte[] file = RowFile.write(o.unit(), padded, o.loop(), ring, o.refill(), p.depth(),
+                p.starts(), p.stream());
+        check(file, columns);
+        return new Result(file, o.unit(), ring, o.refill(), padded, p.stream().length, p.tokens(),
+                p.calls(), p.depth(), p.cycles());
+    }
+
+    /** The ring length of the least price without calls, the shortest of equal ones. */
+    private static int bestRing(int[][] units, Options o, int loop) {
+        long[] prices = IntStream.rangeClosed(0, (RowFile.RING_MOST - RING_LEAST) / o.refill())
+                .parallel().mapToLong(i -> {
+                    RowParser parser = new RowParser(o, RING_LEAST + i * o.refill());
+                    long price = 0;
+                    for (int[] column : units) {
+                        price += parser.planned(parser.column(column, loop), null);
+                    }
+                    return price;
+                }).toArray();
+        int best = 0;
+        for (int i = 0; i < prices.length; i++) {
+            if (prices[i] < prices[best]) {
+                best = i;
+            }
+        }
+        return RING_LEAST + best * o.refill();
+    }
+
+    /** The streams of a table, with the start of each column in them. */
+    private record Packed(byte[] stream, int[] starts, int tokens, int calls, int depth,
+                          long cycles, long price) {}
+
+    /**
+     * Writes the columns behind one another, so that a call reaches the
+     * tokens of the columns before it, in passes: each pass after the first
+     * is planned with the calls of the pass before, and the cheapest is kept.
+     * The end token follows the streams of a table without a loop.
+     */
+    private static Packed pack(int[][] units, Options o, int ring, int loop) {
+        RowParser.Column[] columns = new RowParser.Column[units.length];
+        RowParser first = new RowParser(o, ring);
+        for (int j = 0; j < units.length; j++) {
+            columns[j] = first.column(units[j], loop);
+        }
+        int passes = o.plain() ? 1 : o.passes();
+        RowParser.@Nullable Edges[] calls = new RowParser.Edges[units.length];
+        Packed kept = null;
+        for (int pass = 0; pass < passes; pass++) {
+            RowParser parser = new RowParser(o, ring);
+            int[] starts = new int[units.length];
+            for (int j = 0; j < units.length; j++) {
+                RowParser.Edges found = pass + 1 < passes
+                        ? new RowParser.Edges(columns[j].whole()) : null;
+                starts[j] = parser.stream.size();
+                parser.planned(columns[j], calls[j]);
+                parser.written(columns[j], found);
+                calls[j] = found;
+            }
+            if (kept != null && parser.price >= kept.price()) {
+                continue;
+            }
+            if (loop < 0) {
+                parser.goTo(0);
+            }
+            kept = new Packed(parser.stream.toByteArray(), starts, parser.count(),
+                    parser.callCount(), parser.frames(), parser.cycles, parser.price);
+        }
+        if (kept == null) {
+            throw new IllegalStateException("a pack without a pass");
+        }
+        return kept;
+    }
+
+    /**
+     * Reads a file back: three passes of a loop against the columns, and of a
+     * table without one the bytes a reader writes a refill ahead of the last
+     * row.
+     */
+    private static void check(byte[] bytes, byte[][] columns) {
+        RowFile file = RowFile.read(bytes);
+        int size = file.size();
+        for (int j = 0; j < columns.length; j++) {
+            byte[] want = Arrays.copyOf(columns[j], size);
+            int read = (size + file.refill() - 1) / file.refill() * file.refill() + file.refill();
+            if (file.loop() >= 0) {
+                int body = size - file.loop();
+                want = Arrays.copyOf(want, size + 2 * body);
+                System.arraycopy(want, file.loop(), want, size, body);
+                System.arraycopy(want, file.loop(), want, size + body, body);
+                read = want.length;
+            }
+            byte[] got = new RowDecoder(file, j).next(read);
+            if (!Arrays.equals(got, 0, want.length, want, 0, want.length)) {
+                throw new IllegalStateException("column " + j
+                        + " does not read back as the input");
+            }
+        }
+    }
+}

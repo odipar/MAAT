@@ -19,7 +19,6 @@ the rig.
 | `columns.py` | The columns of YM dumps, as dumped or with the registers nobody hears repeated |
 | `dtx.py` | The cycles of each row of the same dumps under a reader of DTX |
 | `stops.py` | An estimate of a stop token from the cycles of each row |
-| `blocks.py` | The counter of cycles, a callback for each basic block |
 
 ## The state
 
