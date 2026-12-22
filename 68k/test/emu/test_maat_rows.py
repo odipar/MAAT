@@ -8,6 +8,7 @@ file is played by the build of its unit and refill at a width of 1, 2 or 4,
 with the state at an even address, from the first row on:
 
 - every row is where the first ring has it, and is the row of the columns;
+- the long at 8 bytes into the state is the row's address after every call;
 - a table with a loop is played for three passes, and one without goes on for
   four periods behind its last row;
 - a seek to a row leaves that row, and the rows behind it;
@@ -53,6 +54,7 @@ BESIDE = ("MAAT_rows_init", "MAAT_rows_seek", "maat_more", "maat_last256",
           "maat_idle", "maat_last", "maat_period", "maat_period256",
           "maat_first")
 TURN = 32               # the jump into a turn, at MAAT_rows_next
+ROW = 8                 # where a state has the row's address
 
 
 def packer(into):
@@ -150,6 +152,9 @@ class Player:
         """The values of the row a1 points at, which is row `row`."""
         a1 = self.mu.reg_read(m.A[1])
         assert a1 % 256 == row * self.width % self.ring, "a1 is %x at row %d" % (a1, row)
+        kept, = struct.unpack(">I", self.mu.mem_read(self.state + ROW, 4))
+        assert kept == a1, "the state has the row at %x, and a1 is %x at row %d" % (
+            kept, a1, row)
         got = self.mu.mem_read(a1, 256 * (self.columns - 1) + self.width)
         return [bytes(got[256 * j:256 * j + self.width]) for j in range(self.columns)]
 
@@ -157,8 +162,8 @@ class Player:
         """The cycles of the turns of the columns so far."""
         beside = self.counter.labels(self.at, CODE)
         periods, idle = self.rows // self.turns + 1, max(0, self.turns - self.columns)
-        return (self.counter.cycles - sum(beside[n] for n in BESIDE)
-                - TURN * idle * periods)
+        idles = idle * periods - (idle > 0)     # the last one is in the next row
+        return self.counter.cycles - sum(beside[n] for n in BESIDE) - TURN * idles
 
 
 def play(file, columns, width=1, offset=0, passes=3, seeks=()):
