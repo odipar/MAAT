@@ -135,21 +135,19 @@ public static class RowPacker
         RowParser matcher = new(o, ring);
         RowParser.Column[] columns = [.. units.Select(column => matcher.Matched(column, loop))];
         int passes = o.Plain ? 1 : o.Passes;
-        List<RowParser.Edge>?[]?[] calls = new List<RowParser.Edge>?[]?[units.Length];
         Packed? kept = null;
+        RowParser? before = null;
         for (int pass = 0; pass < passes; pass++)
         {
             RowParser parser = new(o, ring);
             int[] starts = new int[units.Length];
             for (int j = 0; j < units.Length; j++)
             {
-                List<RowParser.Edge>?[]? found = pass + 1 < passes
-                        ? new List<RowParser.Edge>?[2 * columns[j].Whole + 2] : null;
                 starts[j] = parser.Stream.Count;
-                parser.Planned(columns[j], calls[j]);
-                parser.WritePlanned(columns[j], found);
-                calls[j] = found;
+                parser.Planned(columns[j], before?.FindCalls(columns[j], j));
+                parser.WritePlanned(columns[j]);
             }
+            before = parser;
             if (kept != null && parser.Price >= kept.Price)
             {
                 continue;

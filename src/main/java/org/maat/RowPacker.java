@@ -2,7 +2,6 @@ package org.maat;
 
 import java.util.Arrays;
 import java.util.stream.IntStream;
-import org.jspecify.annotations.Nullable;
 
 /** The packer of version 5 (doc/SPEC.md 9): the columns of a table, for 68k/MAAT_rows.S. */
 public final class RowPacker {
@@ -188,19 +187,18 @@ public final class RowPacker {
             columns[j] = first.column(units[j], loop);
         }
         int passes = o.plain() ? 1 : o.passes();
-        RowParser.@Nullable Edges[] calls = new RowParser.Edges[units.length];
         Packed kept = null;
+        RowParser before = null;
         for (int pass = 0; pass < passes; pass++) {
             RowParser parser = new RowParser(o, ring);
             int[] starts = new int[units.length];
             for (int j = 0; j < units.length; j++) {
-                RowParser.Edges found = pass + 1 < passes
-                        ? new RowParser.Edges(columns[j].whole()) : null;
                 starts[j] = parser.stream.size();
-                parser.planned(columns[j], calls[j]);
-                parser.written(columns[j], found);
-                calls[j] = found;
+                parser.planned(columns[j],
+                        before == null ? null : before.findCalls(columns[j], j));
+                parser.written(columns[j]);
             }
+            before = parser;
             if (kept != null && parser.price >= kept.price()) {
                 continue;
             }

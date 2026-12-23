@@ -106,6 +106,28 @@ final class RowPackerTest {
         }
     }
 
+    /**
+     * Of the calls at a unit to one place the cheapest is kept, and a call at
+     * the next unit is separate.
+     */
+    @Test
+    void theCallsAtAUnitAreTheCheapestToEachPlace() {
+        RowParser.Calls calls = new RowParser.Calls(2);
+        calls.begin(0); // unit 0
+        calls.add(4, 30); // to unit 2
+        calls.add(2, 25); // to unit 1
+        calls.add(4, 20);
+        calls.begin(2); // unit 1
+        calls.add(4, 10);
+        calls.begin(5);
+        assertEquals(3, calls.count);
+        long[][] value = {{0, 100, 50}, {0, 0, 0}};
+        long[] least = {70, 1000, 60, 1000, 1000};
+        for (int at = 0; at < least.length; at++) {
+            assertEquals(least[at], calls.least(at, 1000, value), "unit " + at / 2.0);
+        }
+    }
+
     @Test
     void anOptionOutsideItsRangeIsAnError() {
         byte[][] table = {new byte[10], new byte[10]};

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Maat;
 
 /// <summary>
@@ -150,13 +152,58 @@ internal sealed class RowParser
 
     /// <summary>A token in the stream: the units of its literals, its first
     /// byte, its bytes, and of a call how many are open at once in it, itself
-    /// among them.</summary>
+    /// among them. It writes the units from From on, up to the one before
+    /// To.</summary>
     private readonly record struct Written(RowToken Token, uint[] Literals, int At, int Size,
-            int Deep);
+            int Deep, int From, int To);
 
-    /// <summary>A call found at a unit in the pass before: where it ends, and
-    /// its price.</summary>
-    internal readonly record struct Edge(int Next, int Fresh, int Price);
+    /// <summary>The calls at the units of a column: where each ends, and its
+    /// price. Of the calls at a unit that end at one place it has the
+    /// cheapest.</summary>
+    internal sealed class Calls(int units)
+    {
+        // by 2q + fresh the first call there, and by the place where a call
+        // ends the last call to it
+        private readonly int[] starts = new int[2 * units + 2];
+        private readonly int[] last = new int[2 * units + 2];
+        private readonly List<(int To, int Price)> all = [];
+        private int begun;
+
+        /// <summary>Begins the calls at a unit, 2q + fresh. The units come in
+        /// order.</summary>
+        internal void Begin(int at)
+        {
+            while (begun <= at)
+            {
+                starts[begun++] = all.Count;
+            }
+        }
+
+        /// <summary>Adds a call to those of the last unit begun.</summary>
+        internal void Add(int to, int price)
+        {
+            int e = last[to];
+            if (e >= starts[begun - 1] && e < all.Count && all[e].To == to)
+            {
+                all[e] = (to, Math.Min(all[e].Price, price));
+                return;
+            }
+            last[to] = all.Count;
+            all.Add((to, price));
+        }
+
+        /// <summary>The least of low and the prices of the calls at a
+        /// unit.</summary>
+        internal long Least(int at, long low, long[][] value)
+        {
+            for (int e = starts[at]; e < starts[at + 1]; e++)
+            {
+                (int to, int price) = all[e];
+                low = Math.Min(low, price + value[to & 1][to >> 1]);
+            }
+            return low;
+        }
+    }
 
     /// <summary>A place where a call may end: the unit, the bytes of its span,
     /// the cycles of the tokens in it, and the most calls open at once in
@@ -193,7 +240,11 @@ internal sealed class RowParser
     private readonly Plan front = new(); // of a column, or of the section before the loop point
     private readonly Plan behind = new();
     private readonly List<Written> tokens = [];
-    private readonly Dictionary<uint, int[]> index = []; // the tokens by the first 4 bytes they write
+    private readonly List<int> firsts = []; // the first token of each column
+
+    /// <summary>The tokens by the first 4 bytes they write, in
+    /// order.</summary>
+    private readonly Dictionary<uint, List<int>> index = [];
 
     /// <summary>The bytes written so far.</summary>
     internal List<byte> Stream { get; } = [];
@@ -323,7 +374,7 @@ internal sealed class RowParser
     /// bytes at the weight and of cycles, over the tokens at the unit and the
     /// calls of the pass before. end and endFresh are the prices behind the
     /// last unit.</summary>
-    private void Prices(Column l, Plan p, List<Edge>?[]? found, long end, long endFresh)
+    private void Prices(Column l, Plan p, Calls? found, long end, long endFresh)
     {
         cost.Last = l.Last;
         p.Fits(l.End + 1);
@@ -343,14 +394,7 @@ internal sealed class RowParser
                 TokensAt(l, p, q, fresh);
                 p.Alone[fresh][q] = low;
                 p.Choice[fresh][q] = pick;
-                if (found?[2 * q + fresh] is List<Edge> edges)
-                {
-                    foreach (Edge e in edges)
-                    {
-                        low = Math.Min(low, e.Price + p.Value[e.Fresh][e.Next]);
-                    }
-                }
-                p.Value[fresh][q] = low;
+                p.Value[fresh][q] = found?.Least(2 * q + fresh, low, p.Value) ?? low;
             }
         }
     }
@@ -465,10 +509,19 @@ internal sealed class RowParser
         return true;
     }
 
-    /// <summary>The tokens of the index that begin with the 4 bytes of the
-    /// column at a unit, the latest first.</summary>
-    private int[] Candidates(Column l, int q) =>
-            Key(l, q, out uint key) && index.TryGetValue(key, out int[]? list) ? list : [];
+    /// <summary>The tokens a call at a unit is tried at from token which: the
+    /// last ones before it that write the 4 bytes of the column there first,
+    /// in order.</summary>
+    private ReadOnlySpan<int> Candidates(Column l, int q, int which)
+    {
+        if (!Key(l, q, out uint key) || !index.TryGetValue(key, out List<int>? list))
+        {
+            return [];
+        }
+        int n = list.BinarySearch(which);
+        n = n < 0 ? ~n : n;
+        return CollectionsMarshal.AsSpan(list)[Math.Max(0, n - tries)..n];
+    }
 
     /// <summary>Whether a token written before writes the units of the column
     /// at q.</summary>
@@ -527,22 +580,23 @@ internal sealed class RowParser
         return true;
     }
 
-    /// <summary>The places where a call to the tokens from first on may
-    /// end.</summary>
-    private void Replay(Column l, int first, int q, int fresh, List<Ending> endings)
+    /// <summary>The places where a call from token which to the tokens from
+    /// first to the one before it may end.</summary>
+    private void Replay(Column l, int first, int which, int q, int fresh, List<Ending> endings)
     {
         endings.Clear();
-        if (Stream.Count + 4 - tokens[first].At > MaatFormat.BackMost)
+        int at = which < tokens.Count ? tokens[which].At : Stream.Count;
+        if (at + 4 - tokens[first].At > MaatFormat.BackMost)
         {
             return;
         }
         int span = 0, deep = 0;
         (replayAt, replayFresh, replayCycles) = (q, fresh, 0);
-        for (int which = first; which < tokens.Count; which++)
+        for (int k = first; k < which; k++)
         {
-            Written t = tokens[which];
+            Written t = tokens[k];
             if (span + t.Size > MaatFormat.SpanMost || t.Deep >= depth
-                    || l.Over(replayAt, replayFresh) || !Run(l, which, false))
+                    || l.Over(replayAt, replayFresh) || !Run(l, k, false))
             {
                 return;
             }
@@ -593,9 +647,8 @@ internal sealed class RowParser
 
     /// <summary>Writes a section along the prices of its plan, from unit q on,
     /// and returns where it ends. A call is written where it costs less than
-    /// the token beside it. The calls it finds are added to found, for the
-    /// plan of the next pass.</summary>
-    private (int Q, int Fresh) Write(Column l, Plan p, List<Edge>?[]? found, int q, int fresh)
+    /// the token beside it.</summary>
+    private (int Q, int Fresh) Write(Column l, Plan p, int q, int fresh)
     {
         cost.Last = l.Last;
         List<Ending> endings = [];
@@ -605,9 +658,10 @@ internal sealed class RowParser
             RowToken t = p.Choice[fresh][q];
             int deep = 0;
             (int cycles, int next, int then) = cost.Step(q, fresh, t);
-            foreach (int first in Candidates(l, q))
+            ReadOnlySpan<int> before = Candidates(l, q, tokens.Count);
+            for (int c = before.Length - 1; c >= 0; c--)
             {
-                Replay(l, first, q, fresh, endings);
+                Replay(l, before[c], tokens.Count, q, fresh, endings);
                 foreach (Ending e in endings)
                 {
                     long v = 4L * weight + cost.Open + e.Cycles + p.Value[e.Fresh][e.Next];
@@ -615,16 +669,12 @@ internal sealed class RowParser
                     {
                         least = v;
                         deep = e.Deep + 1;
-                        t = new RowToken(RowKind.Call, e.Span, first, 0);
+                        t = new RowToken(RowKind.Call, e.Span, before[c], 0);
                         (cycles, next, then) = (cost.Open + e.Cycles, e.Next, e.Fresh);
                     }
                 }
             }
-            if (found != null)
-            {
-                FindCalls(l, found, q, next, endings);
-            }
-            Emit(l, t, q, deep);
+            Emit(l, t, q, next, deep);
             Cycles += cycles;
             Price += cycles + (long)weight * cost.Size(t);
             (q, fresh) = (next, then);
@@ -632,21 +682,47 @@ internal sealed class RowParser
         return (q, fresh);
     }
 
-    /// <summary>Adds the calls at the units from q to next.</summary>
-    private void FindCalls(Column l, List<Edge>?[] found, int q, int next, List<Ending> endings)
+    /// <summary>The calls at every unit of column j to the tokens written
+    /// before the one that writes the unit, for the plan of the next
+    /// pass.</summary>
+    internal Calls FindCalls(Column column, int j)
     {
-        for (int at = q; at < next; at++)
+        Calls found = new(column.Whole);
+        int end = j + 1 < firsts.Count ? firsts[j + 1] : tokens.Count;
+        Column? l = column;
+        for (int which = firsts[j]; which < end && l != null; which++)
         {
-            int[] firsts = Candidates(l, at);
-            for (int fresh = 0; fresh < (at % cost.Refill == 0 ? 2 : 1); fresh++)
+            if (tokens[which].Token.Kind == RowKind.Section)
             {
-                foreach (int first in firsts)
+                l = l.Loop;
+            }
+            else
+            {
+                FindCalls(l, which, found);
+            }
+        }
+        found.Begin(2 * column.Whole + 1);
+        return found;
+    }
+
+    /// <summary>Adds the calls at the units that token which
+    /// writes.</summary>
+    private void FindCalls(Column l, int which, Calls found)
+    {
+        cost.Last = l.Last;
+        List<Ending> endings = [];
+        for (int q = tokens[which].From; q < tokens[which].To; q++)
+        {
+            ReadOnlySpan<int> before = Candidates(l, q, which);
+            for (int fresh = 0; fresh < (q % cost.Refill == 0 ? 2 : 1); fresh++)
+            {
+                found.Begin(2 * q + fresh);
+                foreach (int first in before)
                 {
-                    Replay(l, first, at, fresh, endings);
+                    Replay(l, first, which, q, fresh, endings);
                     foreach (Ending e in endings)
                     {
-                        (found[2 * at + fresh] ??= []).Add(new Edge(e.Next, e.Fresh,
-                                4 * weight + cost.Open + e.Cycles));
+                        found.Add(2 * e.Next + e.Fresh, 4 * weight + cost.Open + e.Cycles);
                     }
                 }
             }
@@ -655,7 +731,7 @@ internal sealed class RowParser
 
     /// <summary>Appends a token to the stream, and its place to the
     /// index.</summary>
-    private void Emit(Column l, RowToken t, int q, int deep)
+    private void Emit(Column l, RowToken t, int q, int next, int deep)
     {
         int at = Stream.Count, n = t.N;
         int back = t.Off == 0 ? 0 : 256 - cost.Unit * t.Off; // the offset byte, 0 for a skip
@@ -703,13 +779,13 @@ internal sealed class RowParser
         }
         if (Key(l, q, out uint key))
         {
-            int[] before = Candidates(l, q);
-            int[] latest = new int[Math.Min(before.Length + 1, tries)];
-            latest[0] = tokens.Count;
-            before.AsSpan(0, latest.Length - 1).CopyTo(latest.AsSpan(1));
-            index[key] = latest;
+            if (!index.TryGetValue(key, out List<int>? list))
+            {
+                index[key] = list = [];
+            }
+            list.Add(tokens.Count);
         }
-        tokens.Add(new Written(t, literals, at, Stream.Count - at, deep));
+        tokens.Add(new Written(t, literals, at, Stream.Count - at, deep, q, next));
     }
 
     private void Put(params ReadOnlySpan<int> values)
@@ -740,7 +816,7 @@ internal sealed class RowParser
     /// <summary>Plans a column: a section without a loop, or the section
     /// behind the loop point and then the one before it. It returns the least
     /// price.</summary>
-    internal long Planned(Column l, List<Edge>?[]? found)
+    internal long Planned(Column l, Calls? found)
     {
         if (l.Loop == null)
         {
@@ -756,19 +832,20 @@ internal sealed class RowParser
 
     /// <summary>Writes a planned column. Where it has a loop, the go to behind
     /// the loop moves the stream back to the first token of it.</summary>
-    internal void WritePlanned(Column l, List<Edge>?[]? found)
+    internal void WritePlanned(Column l)
     {
+        firsts.Add(tokens.Count);
         // the state before the first refill is a skip at its end
         Cycles += cost.ReadsFirst;
         Price += cost.ReadsFirst;
-        (int q, int fresh) = Write(l, front, found, 0, 1);
+        (int q, int fresh) = Write(l, front, 0, 1);
         if (l.Loop == null)
         {
             return;
         }
         Section();
         int first = Stream.Count;
-        Write(l.Loop, behind, found, q, fresh);
+        Write(l.Loop, behind, q, fresh);
         GoTo(Stream.Count + RowFile.GoTo - first);
         Cycles += cost.Back;
         Price += RowFile.GoTo * (long)weight + cost.Back;
@@ -783,7 +860,8 @@ internal sealed class RowParser
     }
 
     private void Section() =>
-            tokens.Add(new Written(new RowToken(RowKind.Section, 0, 0, 0), [], Stream.Count, 0, 0));
+            tokens.Add(new Written(new RowToken(RowKind.Section, 0, 0, 0), [], Stream.Count, 0, 0,
+                    0, 0));
 
     /// <summary>The tokens of the stream, but for the go tos and the end
     /// token.</summary>

@@ -3,6 +3,7 @@ package org.maat;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -165,9 +166,11 @@ final class RowParser {
     /**
      * A token in the stream: the units of its literals, its first byte, its
      * bytes, and of a call how many are open at once in it, itself among
-     * them.
+     * them. It writes the units from {@code from} on, up to the one before
+     * {@code to}.
      */
-    private record Written(Choice token, int[] literals, int at, int size, int deep) {}
+    private record Written(Choice token, int[] literals, int at, int size, int deep, int from,
+                           int to) {}
 
     /**
      * A place where a call may end: the unit, the bytes of its span, the
@@ -176,36 +179,50 @@ final class RowParser {
     private record End(int next, int fresh, int span, int cycles, int deep) {}
 
     /**
-     * The calls found at the units of a column in a pass, for the plan of the
-     * next: where each ends, and its price.
+     * The calls at the units of a column: where each ends, and its price. Of
+     * the calls at a unit that end at one place it has the cheapest.
      */
-    static final class Edges {
-        private final int[] latest; // by 2q + fresh, one more than the latest edge there
-        private int[] earlier = new int[64];
+    static final class Calls {
+        private final int[] starts; // by 2q + fresh, the first call there
+        private final int[] last;   // by the place where a call ends, the last call to it
         private int[] to = new int[64];
         private int[] price = new int[64];
-        private int count;
+        private int begun;
+        int count;
 
-        Edges(int units) {
-            latest = new int[2 * units + 2];
+        /** The calls of a column of so many units, none yet. */
+        Calls(int units) {
+            starts = new int[2 * units + 2];
+            last = new int[2 * units + 2];
         }
 
-        private void add(int at, int end, int cost) {
+        /** Begins the calls at a unit, 2q + fresh. The units come in order. */
+        void begin(int at) {
+            while (begun <= at) {
+                starts[begun++] = count;
+            }
+        }
+
+        /** Adds a call to those of the last unit begun. */
+        void add(int end, int cost) {
+            int e = last[end];
+            if (e >= starts[begun - 1] && e < count && to[e] == end) {
+                price[e] = Math.min(price[e], cost);
+                return;
+            }
             if (count == to.length) {
-                earlier = Arrays.copyOf(earlier, 2 * count);
                 to = Arrays.copyOf(to, 2 * count);
                 price = Arrays.copyOf(price, 2 * count);
             }
+            last[end] = count;
             to[count] = end;
-            price[count] = cost;
-            earlier[count] = latest[at];
-            latest[at] = ++count;
+            price[count++] = cost;
         }
 
-        private long least(int at, long low, long[][] value) {
-            for (int e = latest[at]; e != 0; e = earlier[e - 1]) {
-                int end = to[e - 1];
-                low = Math.min(low, price[e - 1] + value[end & 1][end >> 1]);
+        /** The least of {@code low} and the prices of the calls at a unit. */
+        long least(int at, long low, long[][] value) {
+            for (int e = starts[at]; e < starts[at + 1]; e++) {
+                low = Math.min(low, price[e] + value[to[e] & 1][to[e] >> 1]);
             }
             return low;
         }
@@ -244,8 +261,9 @@ final class RowParser {
 
     final List<Written> tokens = new ArrayList<>();
     final ByteArrayOutputStream stream = new ByteArrayOutputStream();
-    /** The tokens by the first 4 bytes they write, the latest first. */
-    private final Map<Integer, int[]> index = new HashMap<>();
+    private final List<Integer> firsts = new ArrayList<>(); // the first token of each column
+    /** The tokens by the first 4 bytes they write, in order. */
+    private final Map<Integer, List<Integer>> index = new HashMap<>();
     long cycles;
     long price;
 
@@ -369,7 +387,7 @@ final class RowParser {
      * the pass before. {@code end} and {@code endFresh} are the prices behind
      * the last unit.
      */
-    private void plan(Column l, Plan p, @Nullable Edges found, long end, long endFresh) {
+    private void plan(Column l, Plan p, @Nullable Calls found, long end, long endFresh) {
         cost.last = l.last;
         p.fits(l.end + 1);
         p.value[0][l.end] = end;
@@ -472,10 +490,24 @@ final class RowParser {
         }
     }
 
-    /** The tokens of the index that begin with the 4 bytes of the column at a unit. */
-    private int[] candidates(Column l, int q) {
-        return calls && q + 4 / cost.unit <= l.rows
-                ? index.getOrDefault(key(l, q), new int[0]) : new int[0];
+    /**
+     * The tokens a call at a unit is tried at from token {@code which}: the
+     * last ones before it that write the 4 bytes of the column there first,
+     * in order.
+     */
+    private List<Integer> candidates(Column l, int q, int which) {
+        if (!keyed(l, q)) {
+            return List.of();
+        }
+        List<Integer> list = index.getOrDefault(key(l, q), List.of());
+        int n = Collections.binarySearch(list, which);
+        n = n < 0 ? -1 - n : n;
+        return list.subList(Math.max(0, n - tries), n);
+    }
+
+    /** Whether the column has 4 bytes at a unit, for the index of the tokens. */
+    private boolean keyed(Column l, int q) {
+        return calls && q + 4 / cost.unit <= l.rows;
     }
 
     private int key(Column l, int q) {
@@ -539,10 +571,14 @@ final class RowParser {
         return true;
     }
 
-    /** The places where a call to the tokens from {@code first} on may end. */
-    private void replay(Column l, int first, int q, int fresh, List<End> out) {
+    /**
+     * The places where a call from token {@code which} to the tokens from
+     * {@code first} to the one before it may end.
+     */
+    private void replay(Column l, int first, int which, int q, int fresh, List<End> out) {
         out.clear();
-        if (stream.size() + 4 - tokens.get(first).at() > MaatFormat.BACK_MOST) {
+        int at = which < tokens.size() ? tokens.get(which).at() : stream.size();
+        if (at + 4 - tokens.get(first).at() > MaatFormat.BACK_MOST) {
             return;
         }
         int span = 0;
@@ -550,10 +586,10 @@ final class RowParser {
         replayAt = q;
         replayFresh = fresh;
         replayCycles = 0;
-        for (int which = first; which < tokens.size(); which++) {
-            Written t = tokens.get(which);
+        for (int k = first; k < which; k++) {
+            Written t = tokens.get(k);
             if (span + t.size() > MaatFormat.SPAN_MOST || t.deep() >= depth
-                    || l.over(replayAt, replayFresh) || !run(l, which, false)) {
+                    || l.over(replayAt, replayFresh) || !run(l, k, false)) {
                 return;
             }
             span += t.size();
@@ -601,10 +637,9 @@ final class RowParser {
     /**
      * Writes a section along the prices of its plan, from unit q on, or from
      * where the section before it ended. A call is written where it costs
-     * less than the token beside it. The calls it finds are added to
-     * {@code found}, for the plan of the next pass.
+     * less than the token beside it.
      */
-    private void write(Column l, Plan p, @Nullable Edges found) {
+    private void write(Column l, Plan p) {
         cost.last = l.last;
         int q = l.first;
         int fresh = cost.fresh;
@@ -616,8 +651,8 @@ final class RowParser {
             int spent = cost.step(q, fresh, t.kind(), t.n(), t.off(), t.add());
             int next = cost.next;
             int then = cost.fresh;
-            for (int first : candidates(l, q)) {
-                replay(l, first, q, fresh, ends);
+            for (int first : candidates(l, q, tokens.size()).reversed()) {
+                replay(l, first, tokens.size(), q, fresh, ends);
                 for (End e : ends) {
                     long v = 4L * weight + cost.open() + e.cycles()
                             + p.value[e.fresh()][e.next()];
@@ -631,10 +666,7 @@ final class RowParser {
                     }
                 }
             }
-            if (found != null) {
-                findCalls(l, found, q, next, ends);
-            }
-            emit(l, t, q, deep);
+            emit(l, t, q, next, deep);
             cycles += spent;
             price += spent + (long) weight * cost.size(t.kind(), t.n());
             q = next;
@@ -644,16 +676,38 @@ final class RowParser {
         cost.fresh = fresh;
     }
 
-    /** Adds the calls at the units from q to {@code next}. */
-    private void findCalls(Column l, Edges found, int q, int next, List<End> ends) {
-        for (int at = q; at < next; at++) {
-            int[] firsts = candidates(l, at);
-            for (int fresh = 0; fresh < (at % cost.refill == 0 ? 2 : 1); fresh++) {
-                for (int first : firsts) {
-                    replay(l, first, at, fresh, ends);
+    /**
+     * The calls at every unit of column {@code j} to the tokens written before
+     * the one that writes the unit, for the plan of the next pass.
+     */
+    Calls findCalls(Column column, int j) {
+        Calls found = new Calls(column.whole());
+        int end = j + 1 < firsts.size() ? firsts.get(j + 1) : tokens.size();
+        Column l = column;
+        for (int which = firsts.get(j); which < end && l != null; which++) {
+            if (tokens.get(which).token().kind() == RowCost.SECTION) {
+                l = l.loop;
+            } else {
+                findCalls(l, which, found);
+            }
+        }
+        found.begin(2 * column.whole() + 1);
+        return found;
+    }
+
+    /** Adds the calls at the units that token {@code which} writes. */
+    private void findCalls(Column l, int which, Calls found) {
+        cost.last = l.last;
+        List<End> ends = new ArrayList<>();
+        Written t = tokens.get(which);
+        for (int q = t.from(); q < t.to(); q++) {
+            List<Integer> before = candidates(l, q, which);
+            for (int fresh = 0; fresh < (q % cost.refill == 0 ? 2 : 1); fresh++) {
+                found.begin(2 * q + fresh);
+                for (int first : before) {
+                    replay(l, first, which, q, fresh, ends);
                     for (End e : ends) {
-                        found.add(2 * at + fresh, 2 * e.next() + e.fresh(),
-                                4 * weight + cost.open() + e.cycles());
+                        found.add(2 * e.next() + e.fresh(), 4 * weight + cost.open() + e.cycles());
                     }
                 }
             }
@@ -661,7 +715,7 @@ final class RowParser {
     }
 
     /** Appends a token to the stream, and its place to the index. */
-    private void emit(Column l, Choice t, int q, int deep) {
+    private void emit(Column l, Choice t, int q, int next, int deep) {
         int at = stream.size();
         int n = t.n();
         int back = t.off() == 0 ? 0 : 256 - cost.unit * t.off(); // the offset byte, 0 for a skip
@@ -699,14 +753,10 @@ final class RowParser {
                 }
             }
         }
-        if (calls && q + 4 / cost.unit <= l.rows) {
-            int[] before = candidates(l, q);
-            int[] latest = new int[Math.min(before.length + 1, tries)];
-            latest[0] = tokens.size();
-            System.arraycopy(before, 0, latest, 1, latest.length - 1);
-            index.put(key(l, q), latest);
+        if (keyed(l, q)) {
+            index.computeIfAbsent(key(l, q), key -> new ArrayList<>()).add(tokens.size());
         }
-        tokens.add(new Written(t, literals, at, stream.size() - at, deep));
+        tokens.add(new Written(t, literals, at, stream.size() - at, deep, q, next));
     }
 
     private void put(int... values) {
@@ -735,7 +785,7 @@ final class RowParser {
      * Plans a column: a section without a loop, or the section behind the
      * loop point and then the one before it. It returns the least price.
      */
-    long planned(Column l, @Nullable Edges found) {
+    long planned(Column l, @Nullable Calls found) {
         if (l.loop == null) {
             plan(l, front, found, 0, 0);
             return front.value[1][0];
@@ -751,18 +801,19 @@ final class RowParser {
      * Writes a planned column. Where it has a loop, the go to behind the loop
      * moves the stream back to the first token of it.
      */
-    void written(Column l, @Nullable Edges found) {
+    void written(Column l) {
+        firsts.add(tokens.size());
         // the state before the first refill is a skip at its end
         cost.fresh = 1;
         cycles += cost.readsFirst();
         price += cost.readsFirst();
-        write(l, front, found);
+        write(l, front);
         if (l.loop == null) {
             return;
         }
         section();
         int first = stream.size();
-        write(l.loop, behind, found);
+        write(l.loop, behind);
         goTo(stream.size() + RowFile.GOTO - first);
         cycles += cost.back();
         price += RowFile.GOTO * (long) weight + cost.back();
@@ -776,7 +827,7 @@ final class RowParser {
 
     private void section() {
         tokens.add(new Written(new Choice(RowCost.SECTION, 0, 0, 0), new int[0], stream.size(),
-                0, 0));
+                0, 0, 0, 0));
     }
 
     /** The tokens of the stream, but for the go tos and the end token. */
