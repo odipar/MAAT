@@ -259,11 +259,11 @@ final class RowParser {
     private final Plan front = new Plan(); // of a column, or of the section before the loop point
     private final Plan behind = new Plan();
 
-    final List<Written> tokens = new ArrayList<>();
-    final ByteArrayOutputStream stream = new ByteArrayOutputStream();
-    private final List<Integer> firsts = new ArrayList<>(); // the first token of each column
+    private final List<Written> tokens;
+    private final List<Integer> firsts; // the first token of each column
     /** The tokens by the first 4 bytes they write, in order. */
-    private final Map<Integer, List<Integer>> index = new HashMap<>();
+    private final Map<Integer, List<Integer>> index;
+    final ByteArrayOutputStream stream = new ByteArrayOutputStream();
     long cycles;
     long price;
 
@@ -281,12 +281,37 @@ final class RowParser {
 
     /** A parser for the options, at a ring of {@code ring} bytes. */
     RowParser(RowPacker.Options o, int ring) {
+        this(o, ring, new ArrayList<>(), new ArrayList<>(), new HashMap<>());
+    }
+
+    private RowParser(RowPacker.Options o, int ring, List<Written> tokens, List<Integer> firsts,
+                      Map<Integer, List<Integer>> index) {
+        this.tokens = tokens;
+        this.firsts = firsts;
+        this.index = index;
         cost = new RowCost(o.unit(), o.refill() / o.unit(), ring / o.unit());
         codes = RowFile.Codes.at(o.unit());
         weight = o.weight();
         depth = o.depth();
         tries = o.tries();
         calls = !o.plain();
+    }
+
+    /**
+     * A parser with the plan of column {@code j}, with the calls to the tokens
+     * of the pass before where there is one. It reads that pass, so several
+     * columns are planned at once.
+     */
+    static RowParser planner(RowPacker.Options o, int ring, @Nullable RowParser before,
+                             Column column, int j) {
+        if (before == null) {
+            RowParser parser = new RowParser(o, ring);
+            parser.planned(column, null);
+            return parser;
+        }
+        RowParser parser = new RowParser(o, ring, before.tokens, before.firsts, before.index);
+        parser.planned(column, parser.findCalls(column, j));
+        return parser;
     }
 
     /** A column with the matches of its units. */
@@ -704,7 +729,7 @@ final class RowParser {
      * The calls at every unit of column {@code j} to the tokens written before
      * the one that writes the unit, for the plan of the next pass.
      */
-    Calls findCalls(Column column, int j) {
+    private Calls findCalls(Column column, int j) {
         Calls found = new Calls(column.whole());
         int end = j + 1 < firsts.size() ? firsts.get(j + 1) : tokens.size();
         Column l = column;
@@ -822,22 +847,23 @@ final class RowParser {
     }
 
     /**
-     * Writes a planned column. Where it has a loop, the go to behind the loop
-     * moves the stream back to the first token of it.
+     * Writes a column along the plan of {@code planner}. Where it has a loop,
+     * the go to behind the loop moves the stream back to the first token of
+     * it.
      */
-    void written(Column l) {
+    void written(Column l, RowParser planner) {
         firsts.add(tokens.size());
         // the state before the first refill is a skip at its end
         cost.fresh = 1;
         cycles += cost.readsFirst();
         price += cost.readsFirst();
-        write(l, front);
+        write(l, planner.front);
         if (l.loop == null) {
             return;
         }
         section();
         int first = stream.size();
-        write(l.loop, behind);
+        write(l.loop, planner.behind);
         goTo(stream.size() + RowFile.GOTO - first);
         cycles += cost.back();
         price += RowFile.GOTO * (long) weight + cost.back();

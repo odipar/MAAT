@@ -239,12 +239,12 @@ internal sealed class RowParser
 
     private readonly Plan front = new(); // of a column, or of the section before the loop point
     private readonly Plan behind = new();
-    private readonly List<Written> tokens = [];
-    private readonly List<int> firsts = []; // the first token of each column
+    private readonly List<Written> tokens;
+    private readonly List<int> firsts; // the first token of each column
 
     /// <summary>The tokens by the first 4 bytes they write, in
     /// order.</summary>
-    private readonly Dictionary<uint, List<int>> index = [];
+    private readonly Dictionary<uint, List<int>> index;
 
     /// <summary>The bytes written so far.</summary>
     internal List<byte> Stream { get; } = [];
@@ -264,15 +264,30 @@ internal sealed class RowParser
     private int replayFresh;
     private int replayCycles;
 
-    /// <summary>A parser for the options, at a ring of ring bytes.</summary>
-    internal RowParser(RowPacker.Options o, int ring)
+    /// <summary>A parser for the options, at a ring of ring bytes. With the
+    /// parser of a pass it has the tokens of that pass.</summary>
+    internal RowParser(RowPacker.Options o, int ring, RowParser? before = null)
     {
+        tokens = before?.tokens ?? [];
+        firsts = before?.firsts ?? [];
+        index = before?.index ?? [];
         cost = new RowCost(o.Unit, o.Refill / o.Unit, ring / o.Unit);
         codes = RowFile.Codes.At(o.Unit);
         weight = o.Weight;
         depth = o.Depth;
         tries = o.Tries;
         calls = !o.Plain;
+    }
+
+    /// <summary>A parser with the plan of column j, with the calls to the
+    /// tokens of the pass before where there is one. It reads that pass, so
+    /// several columns are planned at once.</summary>
+    internal static RowParser Planner(RowPacker.Options o, int ring, RowParser? before,
+            Column column, int j)
+    {
+        RowParser parser = new(o, ring, before);
+        parser.Planned(column, before == null ? null : parser.FindCalls(column, j));
+        return parser;
     }
 
     /// <summary>A column with the matches of its units.</summary>
@@ -705,7 +720,7 @@ internal sealed class RowParser
     /// <summary>The calls at every unit of column j to the tokens written
     /// before the one that writes the unit, for the plan of the next
     /// pass.</summary>
-    internal Calls FindCalls(Column column, int j)
+    private Calls FindCalls(Column column, int j)
     {
         Calls found = new(column.Whole);
         int end = j + 1 < firsts.Count ? firsts[j + 1] : tokens.Count;
@@ -850,22 +865,23 @@ internal sealed class RowParser
         return front.Value[1][0];
     }
 
-    /// <summary>Writes a planned column. Where it has a loop, the go to behind
-    /// the loop moves the stream back to the first token of it.</summary>
-    internal void WritePlanned(Column l)
+    /// <summary>Writes a column along the plan of planner. Where it has a loop,
+    /// the go to behind the loop moves the stream back to the first token of
+    /// it.</summary>
+    internal void WritePlanned(Column l, RowParser planner)
     {
         firsts.Add(tokens.Count);
         // the state before the first refill is a skip at its end
         Cycles += cost.ReadsFirst;
         Price += cost.ReadsFirst;
-        (int q, int fresh) = Write(l, front, 0, 1);
+        (int q, int fresh) = Write(l, planner.front, 0, 1);
         if (l.Loop == null)
         {
             return;
         }
         Section();
         int first = Stream.Count;
-        Write(l.Loop, behind, q, fresh);
+        Write(l.Loop, planner.behind, q, fresh);
         GoTo(Stream.Count + RowFile.GoTo - first);
         Cycles += cost.Back;
         Price += RowFile.GoTo * (long)weight + cost.Back;
