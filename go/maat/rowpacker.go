@@ -70,10 +70,13 @@ func PackRows(columns [][]byte, o RowOptions) (RowResult, error) {
 	})
 	for r.pass < r.o.Passes {
 		plans, done := r.plans(matched)
-		r.write(func(c *rowParser, j int) {
+		if err := r.write(func(c *rowParser, j int) error {
 			c.written(matched[j], <-plans[j])
 			done()
-		})
+			return nil
+		}); err != nil {
+			return RowResult{}, err
+		}
 	}
 	return r.Result()
 }

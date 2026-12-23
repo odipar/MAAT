@@ -54,8 +54,10 @@ commit tagged `go/v0.5.2`.
 - **`maat.RowPacking` packs the same file in rounds of jobs**, for a
   caller that runs the jobs in several programs. The jobs of a round are
   independent. A program reads the state of the packing as bytes and
-  returns the output of a job as bytes. In WebAssembly, where a program
-  has one processor, a page can run the jobs in its workers.
+  returns the output of a job as bytes. Both have a checksum: a damaged
+  one, and the output of another job, is an error that leaves the packing
+  as it was. In WebAssembly, where a program has one processor, a page can
+  run the jobs in its workers.
 - The packers in Java and C#, the format, the readers, the 68000 decoders
   and the files of versions 1 to 4 are those of `go/v0.5.1`.
 

@@ -11,14 +11,16 @@ import (
 // RowPacking is the packing of a table in rounds of jobs, for a caller that
 // runs them in several programs. The jobs of a round are independent: Run
 // returns the output of one, and Next ends the round with the outputs of all.
-// The first round prices the columns at each ring length, and is left out
-// where the options have a ring. Each round behind it is a pass, with a job a
-// column. The result is that of PackRows.
+// The first round prices the columns at the ring lengths from 64 to 256
+// bytes, and is left out where the options have a ring. Each round behind it
+// is a pass, with a job a column. The result is that of PackRows.
 //
 // MarshalBinary writes the state between two rounds, and UnmarshalBinary
-// reads it in another program.
+// reads it in another program of the same version. Next and UnmarshalBinary
+// change a packing. The other methods can run at the same time.
 type RowPacking struct {
 	columns [][]byte
+	table   uint32 // their checksum
 	o       RowOptions
 	order   []int      // the columns, from the most changes to the fewest
 	pass    int        // the passes written
@@ -26,7 +28,8 @@ type RowPacking struct {
 	kept    rowPacked  // the cheapest of them
 }
 
-// NewRowPacking is the packing of a table before its first round.
+// NewRowPacking is the packing of a table before its first round. It reads
+// the columns until the last round, so a caller must not change them.
 func NewRowPacking(columns [][]byte, o RowOptions) (*RowPacking, error) {
 	if err := checkRowOptions(columns, o); err != nil {
 		return nil, err
@@ -34,7 +37,8 @@ func NewRowPacking(columns [][]byte, o RowOptions) (*RowPacking, error) {
 	if o.Plain {
 		o.Passes = 1
 	}
-	r := &RowPacking{columns: columns, o: o, kept: rowPacked{price: never}}
+	r := &RowPacking{columns: columns, table: tableSum(columns), o: o,
+		kept: rowPacked{price: never}}
 	changes := make([]int, len(columns))
 	for j := range columns {
 		r.order = append(r.order, j)
@@ -95,9 +99,10 @@ func (r *RowPacking) Left() int {
 	return left
 }
 
-// column is the column of a job. The first jobs of a round have the most work:
-// without calls that is where a column changes the most, and with calls where
-// it changes the least, because more tokens write its units.
+// column is the column of a job. The jobs of a round are in the order of their
+// work, roughly and the most first: without calls that is where a column
+// changes the most, and with calls where it changes the least, because more
+// tokens write its units.
 func (r *RowPacking) column(job int) int {
 	switch {
 	case r.o.Ring == 0:
@@ -109,8 +114,16 @@ func (r *RowPacking) column(job int) int {
 }
 
 // Run returns the output of a job of the next round, from 0 to Jobs() - 1.
-// The first jobs have the most work.
-func (r *RowPacking) Run(job int) []byte {
+// The jobs are in the order of their work, roughly and the most first.
+func (r *RowPacking) Run(job int) ([]byte, error) {
+	if job < 0 || job >= r.Jobs() {
+		return nil, fmt.Errorf("job %d of a round of %d jobs", job, r.Jobs())
+	}
+	output := r.run(job)
+	return binary.BigEndian.AppendUint32(output, r.sum(job, output)), nil
+}
+
+func (r *RowPacking) run(job int) []byte {
 	out := &rowState{}
 	j := r.column(job)
 	units, loop := r.units(j), r.loop()
@@ -139,66 +152,93 @@ func (r *RowPacking) plan(c *rowParser, l *rowColumn, j int) *[2]rowPlan {
 	return &c.plans
 }
 
+// sum is the checksum of the output of a job: over the table and its options,
+// the passes written, the job and the output.
+func (r *RowPacking) sum(job int, output []byte) uint32 {
+	o := &rowState{}
+	o.options(&r.o)
+	for _, n := range []int{int(r.table), r.pass, job} {
+		number(o, &n)
+	}
+	return crc32.Update(crc32.ChecksumIEEE(o.b), crc32.IEEETable, output)
+}
+
+// tableSum is the checksum of the columns of a table.
+func tableSum(columns [][]byte) uint32 {
+	sum := uint32(0)
+	for _, column := range columns {
+		sum = crc32.Update(sum, crc32.IEEETable, column)
+	}
+	return sum
+}
+
 // Next ends a round. outputs has the output of each job, in the order of the
-// jobs.
+// jobs. An output that is damaged, or that is one of another job, round or
+// table, is an error. After an error the packing is still before the end of
+// the round.
 func (r *RowPacking) Next(outputs [][]byte) error {
 	if len(outputs) != r.Jobs() || len(outputs) == 0 {
 		return fmt.Errorf("%d outputs of a round of %d jobs", len(outputs), r.Jobs())
 	}
-	var failed error
-	read := func(job int, fields func(in *rowState)) {
-		in := &rowState{b: outputs[job], reads: true}
-		fields(in)
-		if !in.ends() && failed == nil {
-			failed = fmt.Errorf("the output of job %d is not one of this round", job)
+	wrong := func(job int) error {
+		return fmt.Errorf("the output of job %d is damaged, or not one of this round", job)
+	}
+	fields := make([]*rowState, len(outputs))
+	for job, output := range outputs {
+		n := len(output) - 4
+		if n < 0 || r.sum(job, output[:n]) != binary.BigEndian.Uint32(output[n:]) {
+			return wrong(job)
 		}
+		fields[job] = &rowState{b: output[:n], reads: true}
 	}
 	if r.o.Ring == 0 {
 		prices := make([]int, r.rings())
-		for job := range outputs {
-			read(job, func(in *rowState) {
-				for i := job % rowRingJobs; i < len(prices); i += rowRingJobs {
-					price := 0
-					number(in, &price)
-					prices[i] += price
-				}
-			})
+		for job, in := range fields {
+			for i := job % rowRingJobs; i < len(prices); i += rowRingJobs {
+				price := 0
+				number(in, &price)
+				prices[i] += price
+			}
+			if !in.ends() {
+				return wrong(job)
+			}
 		}
-		if failed == nil {
-			r.o.Ring = r.leastRing(prices)
-		}
-		return failed
+		r.o.Ring = r.leastRing(prices)
+		return nil
 	}
 	jobs := make([]int, len(outputs))
 	for job := range jobs {
 		jobs[r.column(job)] = job
 	}
 	plans := &[2]rowPlan{}
-	r.write(func(c *rowParser, j int) {
-		l := newRowColumn(r.units(j), r.loop(), c.refill, c.ring)
-		read(jobs[j], func(in *rowState) { in.plans(l, plans, c.refill) })
-		if failed == nil {
-			c.written(l, plans)
+	return r.write(func(c *rowParser, j int) error {
+		l, in := newRowColumn(r.units(j), r.loop(), c.refill, c.ring), fields[jobs[j]]
+		in.plans(l, plans, c.refill)
+		if !in.ends() {
+			return wrong(jobs[j])
 		}
+		c.written(l, plans)
+		return nil
 	})
-	return failed
 }
 
 // write writes a pass: the columns behind one another, so that a call reaches
 // the tokens of the columns before it. column writes one of them. The pass is
 // kept where it is the cheapest so far. The end token follows the streams of a
-// table without a loop.
-func (r *RowPacking) write(column func(c *rowParser, j int)) {
+// table without a loop. An error of column leaves the packing as it was.
+func (r *RowPacking) write(column func(c *rowParser, j int) error) error {
 	c := newRowParser(r.o, r.o.Ring)
 	starts := make([]int, len(r.columns))
 	for j := range starts {
 		starts[j] = len(c.stream)
-		column(c, j)
+		if err := column(c, j); err != nil {
+			return err
+		}
 	}
 	r.before = c
 	r.pass++
 	if c.price >= r.kept.price {
-		return
+		return nil
 	}
 	if r.o.Loop < 0 {
 		c.goTo(0)
@@ -209,10 +249,14 @@ func (r *RowPacking) write(column func(c *rowParser, j int)) {
 		r.kept.tokens += when(c.tokens[i].kind != rowSection, 1)
 		r.kept.calls += when(c.tokens[i].kind == rowCall, 1)
 	}
+	return nil
 }
 
 // Result reads the file back and returns it, behind the last round.
 func (r *RowPacking) Result() (RowResult, error) {
+	if len(r.columns) == 0 {
+		return RowResult{}, fmt.Errorf("a packing without a table")
+	}
 	if r.Jobs() > 0 {
 		return RowResult{}, fmt.Errorf("a packing with %d jobs left", r.Left())
 	}
@@ -227,26 +271,36 @@ func (r *RowPacking) Result() (RowResult, error) {
 		Stream: len(p.stream), Tokens: p.tokens, Calls: p.calls, Depth: p.depth, Cycles: p.cycles}, nil
 }
 
+// rowStateVersion is the version of the state, the first number in it. It
+// goes up with each change of the fields below.
+const rowStateVersion = 1
+
 // MarshalBinary returns the state between two rounds, for a program of the
 // same version.
 func (r *RowPacking) MarshalBinary() ([]byte, error) {
-	s := &rowState{}
-	s.packing(r)
+	s, version, packing := &rowState{}, rowStateVersion, *r
+	number(s, &version)
+	s.packing(&packing)
 	return binary.BigEndian.AppendUint32(s.b, crc32.ChecksumIEEE(s.b)), nil
 }
 
-// UnmarshalBinary reads a state of MarshalBinary.
+// UnmarshalBinary reads a state of MarshalBinary. The packing keeps a copy of
+// b. After an error it is as it was.
 func (r *RowPacking) UnmarshalBinary(b []byte) error {
 	n := len(b) - 4
 	if n < 0 || crc32.ChecksumIEEE(b[:n]) != binary.BigEndian.Uint32(b[n:]) {
 		return fmt.Errorf("not the state of a packing")
 	}
-	s := &rowState{b: b[:n], reads: true}
-	*r = RowPacking{}
-	s.packing(r)
+	s, version, packing := &rowState{b: slices.Clone(b[:n]), reads: true}, 0, RowPacking{}
+	if number(s, &version); version != rowStateVersion {
+		return fmt.Errorf("the state of a packing of another version")
+	}
+	s.packing(&packing)
 	if !s.ends() {
 		return fmt.Errorf("the state of a packing of another version")
 	}
+	packing.table = tableSum(packing.columns)
+	*r = packing
 	return nil
 }
 
@@ -279,7 +333,7 @@ func list[E any](s *rowState, entries *[]E, one func(e *E)) {
 	n := len(*entries)
 	number(s, &n)
 	if s.reads {
-		if n > len(s.b) { // an entry has a byte at the least
+		if n < 0 || n > len(s.b) { // an entry has a byte at the least
 			s.short, n = true, 0
 		}
 		*entries = make([]E, n)
@@ -296,23 +350,33 @@ func (s *rowState) bytes(b *[]byte) {
 	switch {
 	case !s.reads:
 		s.b = append(s.b, *b...)
-	case n > len(s.b):
+	case n < 0 || n > len(s.b):
 		s.short = true
 	default:
 		*b, s.b = s.b[:n:n], s.b[n:]
 	}
 }
 
+// options is the options of a packing.
+func (s *rowState) options(o *RowOptions) {
+	plain := when(o.Plain, 1)
+	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
+		&o.Passes, &plain} {
+		number(s, n)
+	}
+	if s.reads {
+		o.Plain = plain == 1
+	}
+}
+
 // packing is the state of a packing: the options and the columns, the pass
 // kept, and the tokens of the last pass.
 func (s *rowState) packing(r *RowPacking) {
-	o, k := &r.o, &r.kept
-	plain := when(o.Plain, 1)
-	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
-		&o.Passes, &plain, &r.pass, &k.tokens, &k.calls, &k.depth, &k.cycles, &k.price} {
+	k := &r.kept
+	s.options(&r.o)
+	for _, n := range []*int{&r.pass, &k.tokens, &k.calls, &k.depth, &k.cycles, &k.price} {
 		number(s, n)
 	}
-	o.Plain = plain == 1
 	list(s, &r.columns, s.bytes)
 	list(s, &r.order, func(j *int) { number(s, j) })
 	s.bytes(&k.stream)
@@ -321,7 +385,7 @@ func (s *rowState) packing(r *RowPacking) {
 		return
 	}
 	if s.reads {
-		r.before = newRowParser(r.o, o.Ring)
+		r.before = newRowParser(r.o, r.o.Ring)
 	}
 	c := r.before
 	list(s, &c.firsts, func(at *int) { number(s, at) })
