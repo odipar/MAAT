@@ -35,6 +35,29 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.1, 2026-12-23
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.1>, built from the
+commit tagged `go/v0.5.1`.
+
+- **Packing version 5 needs less time and memory** in the three trees, and
+  writes the bytes of `go/v0.5.0`: `maat -cC`, and in the API
+  `maat.PackRows` in Go, `RowPacker.pack` in Java and `RowPacker.Pack` in
+  C#. The longest table measured has 98,304 rows and 29 columns. At k = 1,
+  on ten processors, it needs these seconds, and this memory at most, in MB
+  of 1,048,576 bytes:
+
+  | tree | seconds, `go/v0.5.0` | seconds | MB, `go/v0.5.0` | MB |
+  |---|---:|---:|---:|---:|
+  | Java | 438 | 16 | 5,831 | 3,931 |
+  | C# | 441 | 29 | 7,010 | 1,777 |
+
+- **The packers plan several columns at the same time**: one a processor in
+  Go and Java, four in C#. On one processor they plan them one after
+  another, to the same bytes.
+- The format, the readers, the 68000 decoders and the files of versions 1
+  to 4 are those of `go/v0.5.0`.
+
 ### go/v0.5.0, 2026-12-22
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.0>, built from the
