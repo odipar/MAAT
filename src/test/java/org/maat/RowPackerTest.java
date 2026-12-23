@@ -110,6 +110,8 @@ final class RowPackerTest {
      * Two rings a page: a ring of up to 128 bytes has the cycles of that
      * reader, which are more, a longer one packs to the same file, and the
      * bytes of the state lead to a short ring for many columns of a few rows.
+     * A long table whose rows never repeat keeps a long ring, where the file
+     * is smaller by more than the state is larger.
      */
     @Test
     void aShortRingIsOneOfTwoInAPage() {
@@ -133,6 +135,15 @@ final class RowPackerTest {
         byte[][] wide = RowFiles.columns(RowFiles.table(random, 40, 64), 40);
         assertTrue(RowPacker.pack(wide, DEFAULT.at(1, 0, 32, -1).withPairs(true)).ring() <= 128,
                 "40 columns of 64 rows");
+        byte[][] single = new byte[5][8192];
+        for (byte[] column : single) {
+            for (int i = 0; i < column.length; i++) {
+                column[i] = (byte) random.nextInt(8);
+            }
+        }
+        RowPacker.Result result = RowPacker.pack(single, DEFAULT.at(1, 0, 32, -1).withPairs(true));
+        assertEquals(0, result.calls());
+        assertTrue(result.ring() > 128, "5 columns without a repeat, a ring of " + result.ring());
     }
 
     /** Sizes of the state against those of 68k/test/emu/test_maat_rows.py. */

@@ -277,7 +277,8 @@ func TestEveryTableReadsBackInRows(t *testing.T) {
 // TestTwoRingsAPage packs tables for two rings a page: a ring of up to 128
 // bytes costs more cycles than one ring a page, a longer one packs to the same
 // file, and the bytes of the state lead to a short ring for many columns of a
-// few rows.
+// few rows. A long table whose rows never repeat keeps a long ring, where the
+// file is smaller by more than the state is larger.
 func TestTwoRingsAPage(t *testing.T) {
 	rnd := rand.New(rand.NewSource(29))
 	for _, unit := range []int{1, 2} {
@@ -311,6 +312,16 @@ func TestTwoRingsAPage(t *testing.T) {
 	o.Refill, o.Pairs = 32, true
 	if r, err := PackRows(table, o); err != nil || r.Ring > RowPairMost {
 		t.Errorf("40 short columns have a ring of %d bytes: %v", r.Ring, err)
+	}
+	table = make([][]byte, 5)
+	for j := range table {
+		table[j] = make([]byte, 8192)
+		for i := range table[j] {
+			table[j][i] = byte(rnd.Intn(8))
+		}
+	}
+	if r, err := PackRows(table, o); err != nil || r.Calls > 0 || r.Ring <= RowPairMost {
+		t.Errorf("5 columns without a repeat have %d calls and a ring of %d bytes: %v", r.Calls, r.Ring, err)
 	}
 }
 

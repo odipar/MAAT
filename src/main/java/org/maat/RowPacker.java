@@ -203,15 +203,15 @@ public final class RowPacker {
 
     /**
      * The price of a table with its state, from the one without calls. Calls
-     * save more of it at a short ring, where a match reaches less far: on
-     * nine tunes 22% on average at 64 bytes and 11% at 256. The state is that
-     * of four calls open at once: the passes behind define D, 2 to 4 for most
-     * tables.
+     * lower the price of the file and not that of the state, so a byte of the
+     * state counts twice, and once where the packer does not write calls. The
+     * state is that of four calls open at once: the passes behind define D, 2
+     * to 4 for most tables.
      */
     private static long withState(long price, int columns, Options o, int ring) {
         int depth = o.plain() ? 0 : Math.min(o.depth(), 4);
-        long left = o.plain() ? price : price - price * (85 + 10500 / ring) / 1000;
-        return left + (long) o.weight()
+        long weight = o.plain() ? o.weight() : 2L * o.weight();
+        return price + weight
                 * RowFile.stateBytes(columns, depth, o.refill(), ring, o.stride(ring));
     }
 

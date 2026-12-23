@@ -54,9 +54,10 @@ commit tagged `go/v0.5.4`.
 
 - **`maat -cC -pairs` packs for it**: the packer has the cycles of that build
   at a ring of at most 128 bytes, and the bytes of the state in the price of
-  each ring length. `Pairs` is the option of the API, and
-  `maat.RowStateBytes` returns the size of a state. Nine tunes of YMXR of 13
-  to 29 columns, each file with its state, and the mean cycles of a row:
+  each ring length, where they count twice ([tools.md](tools.md)). `Pairs` is
+  the option of the API, and `maat.RowStateBytes` returns the size of a
+  state. Nine tunes of YMXR of 13 to 29 columns, each file with its state,
+  and the mean cycles of a row:
 
   | | k = 1 | k = 2 |
   |---|---:|---:|

@@ -33,8 +33,10 @@ bytes, and 16 by default. A loop does not need a rewind.
 `-pairs` is for a table of two columns or more, whose reader has a state for
 it alone. A ring of at most 128 bytes is then one of two in a page, and the
 bytes of the state ([decoders.md](decoders.md)) are in the price of each ring
-length the packer tries. The report has `two a page` behind the ring where
-the table is for the build of 128. Every build of 256 plays the file too.
+length the packer tries. That price is without calls, which save bytes of the
+file and not of the state, so the bytes of the state count twice in it, and
+once under `-plain`. The report has `two a page` behind the ring where the
+table is for the build of 128. Every build of 256 plays the file too.
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at

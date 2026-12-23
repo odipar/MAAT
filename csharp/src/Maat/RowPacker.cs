@@ -142,15 +142,15 @@ public static class RowPacker
     }
 
     /// <summary>The price of a table with its state, from the one without
-    /// calls. Calls save more of it at a short ring, where a match reaches
-    /// less far: on nine tunes 22% on average at 64 bytes and 11% at 256. The
-    /// state is that of four calls open at once: the passes behind define D, 2
-    /// to 4 for most tables.</summary>
+    /// calls. Calls lower the price of the file and not that of the state, so
+    /// a byte of the state counts twice, and once where the packer does not
+    /// write calls. The state is that of four calls open at once: the passes
+    /// behind define D, 2 to 4 for most tables.</summary>
     private static long WithState(long price, int columns, Options o, int ring)
     {
         int depth = o.Plain ? 0 : Math.Min(o.Depth, 4);
-        long left = o.Plain ? price : price - price * (85 + 10500 / ring) / 1000;
-        return left + (long)o.Weight
+        long weight = o.Plain ? o.Weight : 2L * o.Weight;
+        return price + weight
                 * RowFile.StateBytes(columns, depth, o.Refill, ring, o.Stride(ring));
     }
 

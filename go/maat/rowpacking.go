@@ -79,17 +79,16 @@ func (r *RowPacking) leastRing(prices []int) int {
 }
 
 // withState is the price of a table with its state, from the one without
-// calls. Calls save more of it at a short ring, where a match reaches less
-// far: on nine tunes 22% on average at 64 bytes and 11% at 256. The state is
-// that of four calls open at once: the passes behind define D, 2 to 4 for
-// most tables.
+// calls. Calls lower the price of the file and not that of the state, so a
+// byte of the state counts twice, and once where the packer does not write
+// calls. The state is that of four calls open at once: the passes behind
+// define D, 2 to 4 for most tables.
 func (r *RowPacking) withState(price, ring int) int {
-	depth := 0
+	depth, weight := 0, r.o.Weight
 	if !r.o.Plain {
-		depth = min(r.o.Depth, 4)
-		price -= price * (85 + 10500/ring) / 1000
+		depth, weight = min(r.o.Depth, 4), 2*weight
 	}
-	return price + r.o.Weight*RowStateBytes(len(r.columns), depth, r.o.Refill, ring, r.o.stride(ring))
+	return price + weight*RowStateBytes(len(r.columns), depth, r.o.Refill, ring, r.o.stride(ring))
 }
 
 // rowRingJobs is the jobs of a column in the round of the ring lengths, each
