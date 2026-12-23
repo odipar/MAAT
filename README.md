@@ -109,9 +109,13 @@ maat -k1 -m1024 < stream.bin > stream.maat
 dmaat < stream.maat > back.bin
 ```
 
-The first line writes version 4, for refills of 16 bytes, and the second
-version 3, for a ring of 1,024 bytes. `-k` is the unit of every length, 1,
-2 or 4 bytes. A wider unit needs fewer cycles and more bytes.
+The first line writes version 4, for refills of 16 bytes. The second writes
+version 3, for a ring of 1,024 bytes, or version 1 if the calls are not
+nested. `-k` is the unit of every length, 1, 2 or 4 bytes. A wider unit
+needs fewer cycles and more bytes.
+
+Set `MAAT_UNIT equ 1` in the decoder for both files, and `MAAT_DEPTH equ 6`
+in MAAT_wrap.S for the second.
 
 </details>
 
