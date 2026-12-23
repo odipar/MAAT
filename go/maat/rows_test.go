@@ -131,7 +131,7 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 		for _, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
 			c := newRowParser(o, o.Ring)
 			l := c.column(Split(column, o.Unit), -1)
-			got, want := c.planned(l, nil), leastPrice(c, l)
+			got, want := c.planned(l), leastPrice(c, l)
 			if got < want {
 				t.Fatalf("%+v: a price of %d, below the least of %d", o, got, want)
 			}

@@ -35,6 +35,32 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.2, 2026-12-23
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.2>, built from the
+commit tagged `go/v0.5.2`.
+
+- **The Go packer of version 5 needs half the memory**, in the same time,
+  and writes the bytes of `go/v0.5.1`: `maat -cC`, and `maat.PackRows` in
+  the API. At k = 1 and a refill of 32 bytes, on four processors, in MB of
+  1,048,576 bytes:
+
+  | rows | columns | MB, `go/v0.5.1` | MB |
+  |---:|---:|---:|---:|
+  | 9,903 | 26 | 85 | 40 |
+  | 12,800 | 24 | 124 | 49 |
+  | 98,304 | 29 | 764 | 361 |
+
+- **`maat.RowPacking` packs the same file in rounds of jobs**, for a
+  caller that runs the jobs in several programs. The jobs of a round are
+  independent. A program reads the state of the packing as bytes and
+  returns the output of a job as bytes. Both have a checksum: a damaged
+  one, and the output of another job, is an error that leaves the packing
+  as it was. In WebAssembly, where a program has one processor, a page can
+  run the jobs in its workers.
+- The packers in Java and C#, the format, the readers, the 68000 decoders
+  and the files of versions 1 to 4 are those of `go/v0.5.1`.
+
 ### go/v0.5.1, 2026-12-23
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.1>, built from the
