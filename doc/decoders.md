@@ -212,8 +212,8 @@ build of another refill returns the same rows at other cycles.
 
 | reader | `MAAT_REFILL` | k = 1 | k = 2 | calls |
 |---|---:|---:|---:|---|
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1804 B | 1454 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2220 B | 1712 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1874 B | 1518 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2290 B | 1776 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
 
 A build is the same size at each `MAAT_WIDTH`.
 
@@ -238,7 +238,8 @@ of up to 16 bytes a row, and 32 bytes one of up to 32.
 
 The state of a column begins with the address of the path of its token in
 hand, so a turn is one jump: a refill inside one token runs a path without
-a test of the token. A token is read where the one in hand has ended.
+a test of the token. A token is read where the one in hand has ended. The
+second long is the address of the state of the next turn.
 
 A stream with a loop point ends in a go to, which the turn reads as a
 token, so a caller plays a loop by calling on. A caller of a table that
@@ -246,14 +247,26 @@ ends stops at its last row.
 
 ### The state
 
-The state is on an even address, and is at most
+The state is on an even address. It has these parts:
 
-    16 + 26C + 4E + 8CD + 254 + 256(C - 1) + N
+| part | bytes | place |
+|---|---|---|
+| the fields | 16 | the start of the state |
+| the rings | N each | on boundaries of 256, the first of them behind the fields |
+| the turns behind the last column | I | before the first ring where they fit, otherwise behind the last one |
+| a block for each column | 30 + 8D, and 4 more in C - P of them where C is above P | the first space with room for it, behind the block before: before the first ring, behind each ring, or behind the last one |
 
-bytes, with E = P - C where C is below P, and C - P + 1 otherwise: 16
-bytes, the turns of a period, the frames of the columns, and the rings,
-each on a boundary of 256. A table of 14 columns of bytes at D = 3 and a
-ring of 256 bytes has a state of 4562 bytes.
+I is 4(P - C + 1) where C is below P, and 8 otherwise. A block has the
+state of the column and its frames. A ring of N bytes has 256 - N bytes
+behind it up to the next ring, and the blocks are there where they fit.
+The state is at most
+
+    16 + 256(C - 1) + N + max(254, I + S + b - 2)
+
+bytes, with b the bytes of the largest block, and S those of one block where
+b is at most 256 - N, and of all blocks otherwise. A table of 14 columns of
+bytes at D = 3 and a refill of 16 bytes has a state of 3790 bytes with a
+ring of 192 bytes, and 4420 with one of 256.
 
 test_maat_rows.py checks that every write is in these bytes, and that the
 cycles of every file are those the packer counts.
