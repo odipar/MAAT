@@ -66,13 +66,29 @@ func (r *RowPacking) loop() int {
 func (r *RowPacking) rings() int     { return (RowRingMost-rowRingLeast)/r.o.Refill + 1 }
 func (r *RowPacking) ring(i int) int { return rowRingLeast + i*r.o.Refill }
 func (r *RowPacking) leastRing(prices []int) int {
-	best := 0
-	for i := range prices {
-		if prices[i] < prices[best] {
-			best = i
+	best, least := 0, never
+	for i, price := range prices {
+		if r.o.Pairs {
+			price = r.withState(price, r.ring(i))
+		}
+		if price < least {
+			best, least = i, price
 		}
 	}
 	return r.ring(best)
+}
+
+// withState is the price of a table with its state, from the one without
+// calls. Calls lower the price of the file and not that of the state, so a
+// byte of the state counts twice, and once where the packer does not write
+// calls. The state is that of four calls open at once: the passes behind
+// define D, 2 to 4 for most tables.
+func (r *RowPacking) withState(price, ring int) int {
+	depth, weight := 0, r.o.Weight
+	if !r.o.Plain {
+		depth, weight = min(r.o.Depth, 4), 2*weight
+	}
+	return price + weight*RowStateBytes(len(r.columns), depth, r.o.Refill, ring, r.o.stride(ring))
 }
 
 // rowRingJobs is the jobs of a column in the round of the ring lengths, each
@@ -129,13 +145,13 @@ func (r *RowPacking) run(job int) []byte {
 	units, loop := r.units(j), r.loop()
 	if r.o.Ring == 0 {
 		for i := job % rowRingJobs; i < r.rings(); i += rowRingJobs {
-			c := newRowParser(r.o, r.ring(i))
+			c := newRowParser(r.o, r.ring(i)).columnAt(j)
 			price := c.planned(c.column(units, loop))
 			number(out, &price)
 		}
 		return out.b
 	}
-	c := newRowParser(r.o, r.o.Ring)
+	c := newRowParser(r.o, r.o.Ring).columnAt(j)
 	l := c.column(units, loop)
 	out.plans(l, r.plan(c, l, j), c.refill)
 	return out.b
@@ -231,7 +247,7 @@ func (r *RowPacking) write(column func(c *rowParser, j int) error) error {
 	starts := make([]int, len(r.columns))
 	for j := range starts {
 		starts[j] = len(c.stream)
-		if err := column(c, j); err != nil {
+		if err := column(c.columnAt(j), j); err != nil {
 			return err
 		}
 	}
@@ -268,12 +284,13 @@ func (r *RowPacking) Result() (RowResult, error) {
 		return RowResult{}, err
 	}
 	return RowResult{File: file, Unit: o.Unit, Ring: o.Ring, Refill: o.Refill, Size: f.Size,
-		Stream: len(p.stream), Tokens: p.tokens, Calls: p.calls, Depth: p.depth, Cycles: p.cycles}, nil
+		Stream: len(p.stream), Tokens: p.tokens, Calls: p.calls, Depth: p.depth, Cycles: p.cycles,
+		Stride: o.stride(o.Ring)}, nil
 }
 
 // rowStateVersion is the version of the state, the first number in it. It
 // goes up with each change of the fields below.
-const rowStateVersion = 1
+const rowStateVersion = 2
 
 // MarshalBinary returns the state between two rounds, for a program of the
 // same version.
@@ -359,13 +376,13 @@ func (s *rowState) bytes(b *[]byte) {
 
 // options is the options of a packing.
 func (s *rowState) options(o *RowOptions) {
-	plain := when(o.Plain, 1)
+	plain, pairs := when(o.Plain, 1), when(o.Pairs, 1)
 	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
-		&o.Passes, &plain} {
+		&o.Passes, &plain, &pairs} {
 		number(s, n)
 	}
 	if s.reads {
-		o.Plain = plain == 1
+		o.Plain, o.Pairs = plain == 1, pairs == 1
 	}
 }
 

@@ -24,10 +24,22 @@ public static class RowPacker
     /// of the reader. Depth is the most calls inside calls, Tries the tokens a
     /// call is tried at, and Passes the passes of the parse, each planned with
     /// the calls the pass before found. Plain leaves the calls out.
+    ///
+    /// Pairs is for a table whose reader has a state for it alone: a ring of
+    /// up to RowFile.PairMost bytes is one of two in a page, which is the
+    /// reader's build of MAAT_STRIDE = 128, and for a Ring of 0 the bytes of
+    /// the state are in the price of each length. Every reader of version 5
+    /// reads the file.
     /// </summary>
     public sealed record Options(int Unit = 1, int Ring = 0, int Refill = 16, int Loop = -1,
-            int Weight = 160, int Depth = 6, int Tries = 64, int Passes = 4, bool Plain = false)
+            int Weight = 160, int Depth = 6, int Tries = 64, int Passes = 4, bool Plain = false,
+            bool Pairs = false)
     {
+        /// <summary>The bytes from one ring to the next in the reader of a
+        /// file, at a ring of so many bytes.</summary>
+        internal int Stride(int ring) =>
+                Pairs && ring <= RowFile.PairMost ? RowFile.PairMost : RowFile.RingMost;
+
         /// <summary>The reason the options are an error for columns of size
         /// bytes, or null.</summary>
         internal string? Check(int size)
@@ -55,10 +67,11 @@ public static class RowPacker
     /// A packed file and its figures: k, the ring and the refill in bytes, the
     /// bytes of a column and of the streams, the tokens, the calls among them,
     /// D, and the cycles of the turns of the columns, from the first refill to
-    /// the last one a table without a loop has.
+    /// the last one a table without a loop has. Stride is the MAAT_STRIDE of
+    /// the reader these are the cycles of.
     /// </summary>
     public sealed record Result(byte[] File, int Unit, int Ring, int Refill, int Size, int Stream,
-            int Tokens, int Calls, int Depth, long Cycles);
+            int Tokens, int Calls, int Depth, long Cycles, int Stride);
 
     /// <summary>Packs the columns of a table, all of one length, reads the
     /// file back, and returns it. A column is padded with zeros to a whole
@@ -96,20 +109,25 @@ public static class RowPacker
                 p.Stream);
         Check(file, columns);
         return new Result(file, o.Unit, ring, o.Refill, padded, p.Stream.Length, p.Tokens, p.Calls,
-                p.Depth, p.Cycles);
+                p.Depth, p.Cycles, o.Stride(ring));
     }
 
-    /// <summary>The ring length of the least price without calls, the
-    /// shortest of equal ones.</summary>
+    /// <summary>The ring length of the least price, the shortest of equal
+    /// ones.</summary>
     private static int BestRing(uint[][] units, Options o, int loop)
     {
         long[] prices = new long[(RowFile.RingMost - RingLeast) / o.Refill + 1];
         Parallel.For(0, prices.Length, new ParallelOptions { MaxDegreeOfParallelism = Plans }, i =>
         {
-            RowParser parser = new(o, RingLeast + i * o.Refill);
-            foreach (uint[] column in units)
+            int ring = RingLeast + i * o.Refill;
+            RowParser parser = new(o, ring);
+            for (int j = 0; j < units.Length; j++)
             {
-                prices[i] += parser.Planned(parser.Matched(column, loop), null);
+                prices[i] += parser.ColumnAt(j).Planned(parser.Matched(units[j], loop), null);
+            }
+            if (o.Pairs)
+            {
+                prices[i] = WithState(prices[i], units.Length, o, ring);
             }
         });
         int best = 0;
@@ -121,6 +139,19 @@ public static class RowPacker
             }
         }
         return RingLeast + best * o.Refill;
+    }
+
+    /// <summary>The price of a table with its state, from the one without
+    /// calls. Calls lower the price of the file and not that of the state, so
+    /// a byte of the state counts twice, and once where the packer does not
+    /// write calls. The state is that of four calls open at once: the passes
+    /// behind define D, 2 to 4 for most tables.</summary>
+    private static long WithState(long price, int columns, Options o, int ring)
+    {
+        int depth = o.Plain ? 0 : Math.Min(o.Depth, 4);
+        long weight = o.Plain ? o.Weight : 2L * o.Weight;
+        return price + weight
+                * RowFile.StateBytes(columns, depth, o.Refill, ring, o.Stride(ring));
     }
 
     /// <summary>Plans a column while others are planned and
@@ -158,7 +189,8 @@ public static class RowPacker
                     plans.Enqueue(Plan(o, ring, before, columns[next], next));
                 }
                 starts[j] = parser.Stream.Count;
-                parser.WritePlanned(columns[j], plans.Dequeue().GetAwaiter().GetResult());
+                parser.ColumnAt(j).WritePlanned(columns[j],
+                        plans.Dequeue().GetAwaiter().GetResult());
             }
             before = parser;
             if (kept != null && parser.Price >= kept.Price)

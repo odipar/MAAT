@@ -20,11 +20,23 @@ final class RowCost {
     /** Between two sections, where a span ends. */
     static final int SECTION = 8;
 
+    /** Where in its page a ring is: with one ring a page, or the first or the second one of two. */
+    enum Half {
+        WHOLE, FIRST, SECOND;
+
+        /** The longest ring there, in bytes. */
+        int most() {
+            return this == WHOLE ? RowFile.RING_MOST : RowFile.PAIR_MOST;
+        }
+    }
+
     final int unit;
     final int refill;     // in units
     final int ring;       // in units
+    final Half half;
     final boolean bytes;  // k = 1
-    private final boolean below; // a ring below 256 bytes
+    private final boolean below; // a ring that ends before its page, or its half of one
+    private final int near;      // the second test of a source in the ring: 0, or 8 with two rings a page
 
     /** By offset, the cycles of whole refills over two rounds of the ring. */
     private final int[][] rounds;
@@ -39,12 +51,14 @@ final class RowCost {
     /** The units in hand behind a refill, or -1 where the token ends in it. */
     int left;
 
-    RowCost(int unit, int refill, int ring) {
+    RowCost(int unit, int refill, int ring, Half half) {
         this.unit = unit;
         this.refill = refill;
         this.ring = ring;
+        this.half = half;
         bytes = unit == 1;
-        below = ring * unit < 256;
+        below = ring * unit < half.most();
+        near = half == Half.WHOLE ? 0 : 8;
         int turns = ring / refill;
         rounds = new int[ring][2 * turns + 1];
         for (int off = 1; off < ring; off++) {
@@ -75,18 +89,47 @@ final class RowCost {
         }
         int size = refill * unit;
         if (off * unit == 1) {
-            return 228 + 3 * size + (p == 0 ? 10 : 0);
+            return 228 + 3 * size + fills(p);
         }
         if (off * unit == 2) {
-            return 198 + 3 * size + (p == 0 ? 10 : 0);
+            return 198 + 3 * size + fills(p);
         }
         if (p >= off) {
-            return 180 + 5 * size;
+            return 180 + 5 * size + near;
         }
         if (p - off + refill <= 0) {
-            return 216 + 5 * size;
+            return 216 + 5 * size + far(p, refill) + near;
         }
-        return 300 + 6 * size; // maat_match_split
+        return 300 + 6 * size + far(p, refill) + near; // maat_match_split
+    }
+
+    /**
+     * The tests of maat_fill1 and maat_fill2 for a source before the refill,
+     * beside those in the ring with one ring a page.
+     */
+    private int fills(int p) {
+        if (p > 0) {
+            return near;
+        }
+        return switch (half) {
+            case WHOLE -> 10;
+            case FIRST -> 12;
+            case SECOND -> 18;
+        };
+    }
+
+    /**
+     * The second test for a source behind the ring's first byte, of a token
+     * at unit q with a budget of g. The first test finds it in the first half
+     * of a page, and the second one in the second half. A token at the end of
+     * a ring of a half has its address in the other half.
+     */
+    private int far(int q, int g) {
+        boolean second = half == Half.SECOND;
+        if (q % ring == 0 && g == 0 && half != Half.WHOLE && !below) {
+            second = !second;
+        }
+        return second ? 8 : 0;
     }
 
     /** Whether a match in hand reads its bytes one by one, at maat_match_odd. */
@@ -117,8 +160,9 @@ final class RowCost {
 
     /**
      * The place in the ring where a token writes unit q. A token read with no
-     * budget left at the end of a ring below 256 bytes writes at that end:
-     * the address wraps in the next refill.
+     * budget left at the end of a ring that ends before its page, or before
+     * its half of one, writes at that end: the address wraps in the next
+     * refill.
      */
     private int at(int q, int g) {
         int p = q % ring;
@@ -135,21 +179,23 @@ final class RowCost {
         if (g <= end) {
             return cycles + 26 + in(off, n, g);
         }
-        return cycles + 66 + 12 * end + in(off, n - end, g - end);
+        // and maat_from, for the units at the ring's first byte
+        return cycles + 66 + 12 * end + near + in(off, n - end, g - end);
     }
 
     /** maat_from. */
     int from(int q, int off, int n, int g) {
-        return at(q, g) >= off ? 20 + in(off, n, g) : 32 + low(q, off, n, g);
+        return at(q, g) >= off ? 20 + near + in(off, n, g)
+                : 32 + far(q, g) + low(q, off, n, g);
     }
 
     /** maat_add. */
     private int add(int q, int off, int n, int g, int by) {
         int p = at(q, g);
-        int cycles = 16;
+        int cycles = 16 + near;
         if (p < off) {
             int end = off - p;
-            cycles = bytes ? 58 : 54;
+            cycles = (bytes ? 58 : 54) + far(q, g);
             if (n <= end) {
                 cycles += 10;
             } else if (g <= end) {
@@ -209,11 +255,11 @@ final class RowCost {
         } else if (kind == LITERALS) {
             cycles += 158 + 12 * units;
         } else if (q % ring >= off) {
-            cycles += 176 + 12 * units;
+            cycles += 176 + 12 * units + near;
         } else if (units == 0) {
-            cycles += 174;
+            cycles += 174 + far(q, r);
         } else {
-            cycles += 194 + low(q, off, units, r);
+            cycles += 194 + far(q, r) + low(q, off, units, r);
         }
         return to(cycles, q + units, units == 0 ? 1 : 0);
     }
@@ -236,12 +282,12 @@ final class RowCost {
             int p = q % ring;
             if (words && units >= r) {
                 if (p >= off || p + r <= off) {
-                    cycles += 192 + 10 * r * unit + (p < off ? 36 : 0);
+                    cycles += 192 + 10 * r * unit + (p < off ? 36 + far(q, r) : 0) + near;
                     q += r;
                     units -= r;
                     continue;
                 }
-                cycles += 152;
+                cycles += 152 + far(q, r) + near;
             } else {
                 cycles += 58;
             }
@@ -283,6 +329,7 @@ final class RowCost {
             g = refill;
         }
         boolean inside = at(q, g) >= off;
+        int test = inside ? near : far(q, g);
         switch (kind) {
             case ADDED -> {
                 int cycles = (bytes ? 134 : 94) + add(q, off, n, g, by);
@@ -293,14 +340,14 @@ final class RowCost {
             }
             case MATCH -> {
                 if (n > RowFile.MATCH_MOST) {
-                    int cycles = (bytes ? 120 : 100) + (inside ? 36 : 0);
+                    int cycles = (bytes ? 120 : 100) + (inside ? 36 : 0) + test;
                     return after(cycles + from(q, off, n, g), MATCH, off, q, n, g);
                 }
                 if (!inside) {
-                    return after(94 + low(q, off, n, g), MATCH, off, q, n, g);
+                    return after(94 + test + low(q, off, n, g), MATCH, off, q, n, g);
                 }
-                return n <= g ? to(80 + 12 * n, q + n, 0)
-                        : 232 + 12 * g + cut(off) + inHand(MATCH, off, q + g, n - g);
+                return n <= g ? to(80 + test + 12 * n, q + n, 0)
+                        : 232 + test + 12 * g + cut(off) + inHand(MATCH, off, q + g, n - g);
             }
             case REPEAT -> {
                 return after(118 + from(q, 1, n, g), MATCH, 1, q, n, g);
@@ -325,10 +372,11 @@ final class RowCost {
         }
         if (n <= g) {
             if (off > 0 && (q + 1) % ring >= off) {
-                return to(128 + 12 * n, q + n, 0);
+                return to(128 + near + 12 * n, q + n, 0);
             }
             return off == 0 ? skipped(150, q + 1, n - 1, g - 1)
-                    : after(152 + low(q + 1, off, n - 1, g - 1), MATCH, off, q + 1, n - 1, g - 1);
+                    : after(152 + far(q + 1, g - 1) + low(q + 1, off, n - 1, g - 1), MATCH, off,
+                            q + 1, n - 1, g - 1);
         }
         return off == 0 ? skipped(160, q + 1, n - 1, g - 1) // maat_lmcut
                 : after(130 + from(q + 1, off, n - 1, g - 1), MATCH, off, q + 1, n - 1, g - 1);

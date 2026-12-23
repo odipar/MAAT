@@ -17,12 +17,32 @@ const (
 	rowSection // between two sections, where a span ends
 )
 
+// rowHalf is where in its page a ring is: with one ring a page, or the first
+// or the second one of two.
+type rowHalf uint8
+
+const (
+	rowWhole rowHalf = iota
+	rowFirst
+	rowSecond
+)
+
+// most is the longest ring there, in bytes.
+func (h rowHalf) most() int {
+	if h == rowWhole {
+		return RowRingMost
+	}
+	return RowPairMost
+}
+
 // rowCost is the cycles of the reader at a unit size, for a refill and a ring
 // in units.
 type rowCost struct {
 	unit, refill, ring int
+	half               rowHalf
 	bytes              bool    // k = 1
-	short              bool    // a ring below 256 bytes
+	short              bool    // a ring that ends before its page, or its half of one
+	near               int     // the second test of a source in the ring: 0, or 8 with two rings a page
 	rounds             [][]int // by offset, the cycles of whole refills over two rounds of the ring
 	last               int     // the refills of the section end here
 }
@@ -34,8 +54,9 @@ func when(b bool, n int) int {
 	return 0
 }
 
-func newRowCost(unit, refill, ring int) *rowCost {
-	c := &rowCost{unit: unit, refill: refill, ring: ring, bytes: unit == 1, short: ring*unit < 256}
+func newRowCost(unit, refill, ring int, half rowHalf) *rowCost {
+	c := &rowCost{unit: unit, refill: refill, ring: ring, half: half, bytes: unit == 1,
+		short: ring*unit < half.most(), near: when(half != rowWhole, 8)}
 	c.rounds = make([][]int, ring)
 	turns := ring / refill
 	for off := 1; off < ring; off++ {
@@ -65,15 +86,36 @@ func (c *rowCost) whole(off, p int) int {
 		v, _ := c.from(p, off, c.ring+c.refill, c.refill)
 		return 166 + v
 	case off*c.unit == 1:
-		return 228 + 3*size + when(p == 0, 10)
+		return 228 + 3*size + c.fills(p)
 	case off*c.unit == 2:
-		return 198 + 3*size + when(p == 0, 10)
+		return 198 + 3*size + c.fills(p)
 	case p >= off:
-		return 180 + 5*size
+		return 180 + 5*size + c.near
 	case p-off+c.refill <= 0:
-		return 216 + 5*size
+		return 216 + 5*size + c.far(p, c.refill) + c.near
 	}
-	return 300 + 6*size // maat_match_split
+	return 300 + 6*size + c.far(p, c.refill) + c.near // maat_match_split
+}
+
+// fills is the tests of maat_fill1 and maat_fill2 for a source before the
+// refill, beside those in the ring with one ring a page.
+func (c *rowCost) fills(p int) int {
+	if p == 0 {
+		return 10 + when(c.half == rowFirst, 2) + when(c.half == rowSecond, 8)
+	}
+	return c.near
+}
+
+// far is the second test for a source behind the ring's first byte, of a
+// token at unit q with a budget of g. The first test finds it in the first
+// half of a page, and the second one in the second half. A token at the end of
+// a ring of a half has its address in the other half.
+func (c *rowCost) far(q, g int) int {
+	second := c.half == rowSecond
+	if q%c.ring == 0 && g == 0 && c.half != rowWhole && !c.short {
+		second = !second
+	}
+	return when(second, 8)
 }
 
 // slow is whether a match in hand reads its bytes one by one, at
@@ -103,8 +145,8 @@ func (c *rowCost) in(off, n, g int) (cycles, left int) {
 }
 
 // at is the place in the ring where a token writes unit q. A token read with
-// no budget left at the end of a ring below 256 bytes writes at that end: the
-// address wraps in the next refill.
+// no budget left at the end of a ring that ends before its page, or before its
+// half of one, writes at that end: the address wraps in the next refill.
 func (c *rowCost) at(q, g int) int {
 	p := q % c.ring
 	if p == 0 && g == 0 && c.short {
@@ -122,8 +164,8 @@ func (c *rowCost) low(q, off, n, g int) (cycles, left int) {
 		cycles += 10
 	case g <= end:
 		cycles += 26
-	default:
-		cycles += 66 + 12*end
+	default: // and maat_from, for the units at the ring's first byte
+		cycles += 66 + 12*end + c.near
 		n -= end
 		g -= end
 	}
@@ -135,19 +177,19 @@ func (c *rowCost) low(q, off, n, g int) (cycles, left int) {
 func (c *rowCost) from(q, off, n, g int) (cycles, left int) {
 	if c.at(q, g) >= off {
 		cycles, left = c.in(off, n, g)
-		return cycles + 20, left
+		return cycles + 20 + c.near, left
 	}
 	cycles, left = c.low(q, off, n, g)
-	return cycles + 32, left
+	return cycles + 32 + c.far(q, g), left
 }
 
 // add is maat_add.
 func (c *rowCost) add(q, off, n, g int, by int32) (cycles, left int) {
 	if p := c.at(q, g); p >= off {
-		cycles = 16
+		cycles = 16 + c.near
 	} else {
 		end := off - p
-		cycles = 54 + when(c.bytes, 4)
+		cycles = 54 + when(c.bytes, 4) + c.far(q, g)
 		switch {
 		case n <= end:
 			cycles += 10
@@ -208,12 +250,12 @@ func (c *rowCost) inHand(k rowKind, off, q, left int) (cycles, next, fresh int) 
 	case k == rowLiterals:
 		cycles += 158 + 12*left
 	case q%c.ring >= off:
-		cycles += 176 + 12*left
+		cycles += 176 + 12*left + c.near
 	case left == 0:
-		cycles += 174
+		cycles += 174 + c.far(q, r)
 	default:
 		v, _ := c.low(q, off, left, r)
-		cycles += 194 + v
+		cycles += 194 + v + c.far(q, r)
 	}
 	return cycles, q + left, when(left == 0, 1)
 }
@@ -229,12 +271,12 @@ func (c *rowCost) addInHand(off, q, left int, by int32) (cycles, next, fresh int
 		case left == 0:
 			return cycles + 144, q, 1
 		case words && left >= r && (p >= off || p+r <= off):
-			cycles += 192 + 10*size + when(p < off, 36)
+			cycles += 192 + 10*size + when(p < off, 36+c.far(q, r)) + c.near
 			q += r
 			left -= r
 			continue
 		case words && left >= r:
-			cycles += 152
+			cycles += 152 + c.far(q, r) + c.near
 		default:
 			cycles += 58
 		}
@@ -281,6 +323,10 @@ func (c *rowCost) step(q, fresh int, t *rowToken) (cycles, next, then int) {
 	}
 	n, off := int(t.n), int(t.off)
 	inside := c.at(q, g) >= off
+	test := c.near
+	if !inside {
+		test = c.far(q, g)
+	}
 	switch t.kind {
 	case rowAdded:
 		v, left := c.add(q, off, n, g, t.add)
@@ -298,16 +344,17 @@ func (c *rowCost) step(q, fresh int, t *rowToken) (cycles, next, then int) {
 	case rowMatch:
 		if n > RowMatchMost {
 			v, left := c.from(q, off, n, g)
-			return c.after(100+when(inside, 36)+when(c.bytes, 20)+v, left, rowMatch, off, q, n, g)
+			return c.after(100+when(inside, 36)+when(c.bytes, 20)+test+v, left, rowMatch, off, q, n,
+				g)
 		}
 		if !inside {
 			v, left := c.low(q, off, n, g)
-			return c.after(94+v, left, rowMatch, off, q, n, g)
+			return c.after(94+test+v, left, rowMatch, off, q, n, g)
 		}
 		if n <= g {
-			return 80 + 12*n, q + n, 0
+			return 80 + test + 12*n, q + n, 0
 		}
-		return c.after(232+12*g+c.cut(off), n-g, rowMatch, off, q, n, g)
+		return c.after(232+test+12*g+c.cut(off), n-g, rowMatch, off, q, n, g)
 	case rowRepeat:
 		v, left := c.from(q, 1, n, g)
 		return c.after(118+v, left, rowMatch, 1, q, n, g)
@@ -334,13 +381,13 @@ func (c *rowCost) literal(q, n, off, g int, t *rowToken) (cycles, next, then int
 		return cycles + 256 + c.readsFirst(), next, then
 	case n <= g:
 		if off > 0 && (q+1)%c.ring >= off {
-			return 128 + 12*n, q + n, 0
+			return 128 + c.near + 12*n, q + n, 0
 		}
 		if off == 0 {
 			return c.skipped(150, q+1, n-1, g-1)
 		}
 		v, left := c.low(q+1, off, n-1, g-1)
-		return c.after(152+v, left, rowMatch, off, q+1, n-1, g-1)
+		return c.after(152+c.far(q+1, g-1)+v, left, rowMatch, off, q+1, n-1, g-1)
 	case off == 0: // maat_lmcut
 		return c.skipped(160, q+1, n-1, g-1)
 	}

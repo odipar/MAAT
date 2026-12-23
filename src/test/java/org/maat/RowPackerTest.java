@@ -107,6 +107,60 @@ final class RowPackerTest {
     }
 
     /**
+     * Two rings a page: a ring of up to 128 bytes has the cycles of that
+     * reader, which are more, a longer one packs to the same file, and the
+     * bytes of the state lead to a short ring for many columns of a few rows.
+     * A long table whose rows never repeat keeps a long ring, where the file
+     * is smaller by more than the state is larger.
+     */
+    @Test
+    void aShortRingIsOneOfTwoInAPage() {
+        Random random = new Random(29);
+        byte[][] table = RowFiles.columns(RowFiles.table(random, 5, 700), 5);
+        for (int unit = 1; unit <= 2; unit++) {
+            for (int ring : new int[] {64, 96, 128, 160, 256}) {
+                RowPacker.Options o = DEFAULT.at(unit, ring, 32, -1);
+                reads(table, o.withPairs(true));
+                RowPacker.Result one = RowPacker.pack(table, o);
+                RowPacker.Result two = RowPacker.pack(table, o.withPairs(true));
+                assertEquals(256, one.stride());
+                assertEquals(ring <= 128 ? 128 : 256, two.stride());
+                if (ring <= 128) {
+                    assertTrue(two.cycles() > one.cycles(), "the cycles at a ring of " + ring);
+                } else {
+                    assertArrayEquals(one.file(), two.file(), "the files at a ring of " + ring);
+                }
+            }
+        }
+        byte[][] wide = RowFiles.columns(RowFiles.table(random, 40, 64), 40);
+        assertTrue(RowPacker.pack(wide, DEFAULT.at(1, 0, 32, -1).withPairs(true)).ring() <= 128,
+                "40 columns of 64 rows");
+        byte[][] single = new byte[5][8192];
+        for (byte[] column : single) {
+            for (int i = 0; i < column.length; i++) {
+                column[i] = (byte) random.nextInt(8);
+            }
+        }
+        RowPacker.Result result = RowPacker.pack(single, DEFAULT.at(1, 0, 32, -1).withPairs(true));
+        assertEquals(0, result.calls());
+        assertTrue(result.ring() > 128, "5 columns without a repeat, a ring of " + result.ring());
+    }
+
+    /** Sizes of the state against those of 68k/test/emu/test_maat_rows.py. */
+    @Test
+    void theStateHasTheSizeOfTheRig() {
+        int[][] sizes = {
+            {1, 0, 16, 32, 256, 302}, {25, 3, 32, 192, 256, 6606}, {33, 4, 32, 256, 256, 10586},
+            {40, 255, 8, 64, 256, 95072}, {1, 0, 16, 32, 128, 398}, {25, 3, 32, 64, 128, 3470},
+            {25, 3, 32, 96, 128, 3878}, {25, 3, 32, 128, 128, 4628}, {33, 4, 32, 96, 128, 5370},
+            {40, 2, 8, 96, 128, 6904}, {40, 255, 8, 128, 128, 90110}};
+        for (int[] c : sizes) {
+            assertEquals(c[5], RowFile.stateBytes(c[0], c[1], c[2], c[3], c[4]),
+                    Arrays.toString(c));
+        }
+    }
+
+    /**
      * Of the calls at a unit to one place the cheapest is kept, and a call at
      * the next unit is separate.
      */

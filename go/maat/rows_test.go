@@ -3,6 +3,7 @@ package maat
 import (
 	"bytes"
 	"math/rand"
+	"reflect"
 	"testing"
 )
 
@@ -116,20 +117,20 @@ func leastPrice(c *rowParser, l *rowColumn) int {
 
 // TestTheRowParseIsNearTheLeastPrice compares the plan of a column with a
 // search over every token, at both units and refills, rings from two refills
-// to 256 bytes, and weights from the cycles alone to mostly bytes. The plan
-// tries the longest token of a class, not each offset, and its prices are
-// within 0.1% of the least in sum. The tokens it writes have the price it
-// plans.
+// to 256 bytes, one a page and either one of two, and weights from the cycles
+// alone to mostly bytes. The plan tries the longest token of a class, not each
+// offset, and its prices are within 0.1% of the least in sum. The tokens it
+// writes have the price it plans.
 func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 	rnd := rand.New(rand.NewSource(3))
 	planned, least := 0, 0
 	for range 60 {
 		o := DefaultRowOptions()
-		o.Unit, o.Refill, o.Plain = 1+rnd.Intn(2), 16<<rnd.Intn(2), true
+		o.Unit, o.Refill, o.Plain, o.Pairs = 1+rnd.Intn(2), 16<<rnd.Intn(2), true, rnd.Intn(2) == 0
 		o.Weight = []int{0, 40, 160, 160, 1000}[rnd.Intn(5)]
 		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		for _, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
-			c := newRowParser(o, o.Ring)
+		for j, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
+			c := newRowParser(o, o.Ring).columnAt(j)
 			l := c.column(Split(column, o.Unit), -1)
 			got, want := c.planned(l), leastPrice(c, l)
 			if got < want {
@@ -150,15 +151,16 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 
 // TestASpanIsEachOfItsLengths compares span, which counts the first length on a
 // path, with a count of every length: every kind of token, at units in every
-// place of a ring, up and down in the order of equal prices.
+// place of a ring in either half of a page, up and down in the order of equal
+// prices.
 func TestASpanIsEachOfItsLengths(t *testing.T) {
 	rnd := rand.New(rand.NewSource(7))
 	kinds := []rowKind{rowLiterals, rowMatch, rowSkip, rowRepeat, rowLiteralMatch, rowAdded}
 	for range 20000 {
 		o := DefaultRowOptions()
 		o.Unit, o.Refill, o.Weight = 1+rnd.Intn(2), 16<<rnd.Intn(2), []int{0, 12, 160}[rnd.Intn(3)]
-		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		c := newRowParser(o, o.Ring)
+		o.Ring, o.Pairs = o.Refill*(2+rnd.Intn(256/o.Refill-1)), rnd.Intn(2) == 0
+		c := newRowParser(o, o.Ring).columnAt(rnd.Intn(2))
 		q, token := rnd.Intn(3*c.ring), rowToken{kind: kinds[rnd.Intn(len(kinds))]}
 		most := RowMatchMost
 		switch token.kind {
@@ -219,9 +221,15 @@ func TestASpanIsEachOfItsLengths(t *testing.T) {
 // its bytes one by one with those of its first refill and of the rest: the
 // refills with a round of the ring behind them come from a table.
 func TestAMatchInHandIsEachOfItsRefills(t *testing.T) {
+	for _, half := range []rowHalf{rowWhole, rowFirst, rowSecond} {
+		inHandByRefills(t, half)
+	}
+}
+
+func inHandByRefills(t *testing.T, half rowHalf) {
 	for _, refill := range []int{16, 32} {
-		for ring := 2 * refill; ring <= RowRingMost; ring += refill {
-			c := newRowCost(1, refill, ring)
+		for ring := 2 * refill; ring <= half.most(); ring += refill {
+			c := newRowCost(1, refill, ring, half)
 			c.last = never
 			for off := 3; off < ring; off += 2 {
 				for q := 0; q < ring; q += refill {
@@ -262,6 +270,71 @@ func TestEveryTableReadsBackInRows(t *testing.T) {
 					readsBackInRows(t, table, o)
 				}
 			}
+		}
+	}
+}
+
+// TestTwoRingsAPage packs tables for two rings a page: a ring of up to 128
+// bytes costs more cycles than one ring a page, a longer one packs to the same
+// file, and the bytes of the state lead to a short ring for many columns of a
+// few rows. A long table whose rows never repeat keeps a long ring, where the
+// file is smaller by more than the state is larger.
+func TestTwoRingsAPage(t *testing.T) {
+	rnd := rand.New(rand.NewSource(29))
+	for _, unit := range []int{1, 2} {
+		table := rowTable(rnd, 5, 700)
+		for _, ring := range []int{64, 96, 128, 160, 256} {
+			o := DefaultRowOptions()
+			o.Unit, o.Refill, o.Ring = unit, 32, ring
+			one, err := PackRows(table, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Pairs = true
+			readsBackInRows(t, table, o)
+			two, err := PackRows(table, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case ring > RowPairMost:
+				if one.Stride != RowRingMost || !reflect.DeepEqual(one, two) {
+					t.Errorf("a ring of %d bytes packs in another way with Pairs", ring)
+				}
+			case one.Stride != RowRingMost || two.Stride != RowPairMost || two.Cycles <= one.Cycles:
+				t.Errorf("a ring of %d bytes: %d cycles at a stride of %d, and %d at %d", ring, two.Cycles,
+					two.Stride, one.Cycles, one.Stride)
+			}
+		}
+	}
+	table := rowTable(rnd, 40, 64)
+	o := DefaultRowOptions()
+	o.Refill, o.Pairs = 32, true
+	if r, err := PackRows(table, o); err != nil || r.Ring > RowPairMost {
+		t.Errorf("40 short columns have a ring of %d bytes: %v", r.Ring, err)
+	}
+	table = make([][]byte, 5)
+	for j := range table {
+		table[j] = make([]byte, 8192)
+		for i := range table[j] {
+			table[j][i] = byte(rnd.Intn(8))
+		}
+	}
+	if r, err := PackRows(table, o); err != nil || r.Calls > 0 || r.Ring <= RowPairMost {
+		t.Errorf("5 columns without a repeat have %d calls and a ring of %d bytes: %v", r.Calls, r.Ring, err)
+	}
+}
+
+// TestRowStateBytes compares sizes of the state with those of the reader's
+// rig (68k/test/emu/test_maat_rows.py).
+func TestRowStateBytes(t *testing.T) {
+	for _, c := range []struct{ columns, depth, period, ring, stride, bytes int }{
+		{1, 0, 16, 32, 256, 302}, {25, 3, 32, 192, 256, 6606}, {33, 4, 32, 256, 256, 10586}, {40, 255, 8, 64, 256, 95072},
+		{1, 0, 16, 32, 128, 398}, {25, 3, 32, 64, 128, 3470}, {25, 3, 32, 96, 128, 3878}, {25, 3, 32, 128, 128, 4628},
+		{33, 4, 32, 96, 128, 5370}, {40, 2, 8, 96, 128, 6904}, {40, 255, 8, 128, 128, 90110},
+	} {
+		if got := RowStateBytes(c.columns, c.depth, c.period, c.ring, c.stride); got != c.bytes {
+			t.Errorf("%+v: %d bytes", c, got)
 		}
 	}
 }

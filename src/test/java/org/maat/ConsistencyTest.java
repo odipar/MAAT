@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -23,7 +24,7 @@ final class ConsistencyTest {
             "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
 
     private static final Pattern READER = Pattern.compile(
-            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
+            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
 
     /**
      * The bytes of 68k/{@code name} at {@code unit}, built at MAAT_DEPTH
@@ -70,30 +71,74 @@ final class ConsistencyTest {
                 "MAAT_ring.S 1", "MAAT_ring.S 6", "MAAT_fast.S 6"), rows);
     }
 
-    /** The sizes of the reader of version 5, at each refill and width of a value. */
+    /** The sizes of the reader of version 5, at each refill, stride and width of a value. */
     @Test
     void theReaderIsTheSizeDecodersMdRecords() throws IOException, InterruptedException {
-        List<Integer> refills = new ArrayList<>();
+        List<List<Integer>> builds = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of("doc/decoders.md"))) {
             Matcher row = READER.matcher(line);
             if (row.find()) {
                 int refill = Integer.parseInt(row.group(1));
-                refills.add(refill);
+                int stride = Integer.parseInt(row.group(2));
+                builds.add(List.of(refill, stride));
                 for (int unit : new int[] {1, 2}) {
                     for (int width : new int[] {1, 2, 4}) {
-                        assertEquals(Integer.parseInt(row.group(1 + unit)),
+                        assertEquals(Integer.parseInt(row.group(2 + unit)),
                                 assembled("MAAT_rows.S", unit, "MAAT_REFILL equ " + refill
-                                        + "\nMAAT_WIDTH equ " + width + "\n"),
-                                "k = " + unit + ", a refill of " + refill + ", a width of " + width);
+                                        + "\nMAAT_WIDTH equ " + width + "\nMAAT_STRIDE equ "
+                                        + stride + "\n"),
+                                "k = " + unit + ", a refill of " + refill + ", a stride of "
+                                        + stride + ", a width of " + width);
                     }
                 }
             }
         }
-        assertEquals(List.of(16, 32), refills);
+        assertEquals(List.of(List.of(16, 256), List.of(32, 256), List.of(16, 128),
+                List.of(32, 128)), builds);
         String line = String.format("MAAT_ROWS_SIGNATURE equ $%08X+MAAT_UNIT",
                 MaatFormat.signatureOf(0, RowFile.VERSION));
         assertTrue(Files.readString(Path.of("68k/MAAT_rows.S")).contains(line),
                 "MAAT_rows.S lacks " + line);
+    }
+
+    /**
+     * doc/decoders.md records where a state for two rings a page needs more
+     * bytes than one for one ring a page: at one column, and at the depths of
+     * some tables.
+     */
+    @Test
+    void theDepthsWhereTwoRingsNeedMoreAreThoseDecodersMdRecords() throws IOException {
+        Matcher said = Pattern.compile("From two columns on, a table with a D of at most (\\d+) needs"
+                + " at most the bytes of one ring a page at the same N\\. Some tables with a D of"
+                + " (\\d+) to (\\d+) need more, and so does one column: (\\d+) bytes in place of"
+                + " (\\d+) at D = 0 and a ring of (\\d+) bytes").matcher(
+                Files.readString(Path.of("doc/decoders.md")).replaceAll("\\s+", " "));
+        assertTrue(said.find(), "doc/decoders.md has another sentence");
+        int[] of = IntStream.rangeClosed(1, 6).map(i -> Integer.parseInt(said.group(i))).toArray();
+        int least = 256;
+        int most = -1;
+        for (int refill : new int[] {16, 32}) {
+            for (int width : new int[] {1, 2, 4}) {
+                int period = refill / width;
+                assertEquals(of[3], RowFile.stateBytes(1, 0, period, of[5], RowFile.PAIR_MOST));
+                assertEquals(of[4], RowFile.stateBytes(1, 0, period, of[5], RowFile.RING_MOST));
+                for (int ring = 2 * refill; ring <= RowFile.PAIR_MOST; ring += refill) {
+                    for (int columns = 2; columns <= 256; columns++) {
+                        for (int depth = 0; depth <= 255; depth++) {
+                            if (RowFile.stateBytes(columns, depth, period, ring, RowFile.PAIR_MOST)
+                                    > RowFile.stateBytes(columns, depth, period, ring,
+                                            RowFile.RING_MOST)) {
+                                least = Math.min(least, depth);
+                                most = Math.max(most, depth);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(of[0] + 1, of[1], "the depths of the sentence");
+        assertEquals(of[1], least, "the least depth that needs more");
+        assertEquals(of[2], most, "the deepest that needs more");
     }
 
     /**

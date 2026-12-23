@@ -5,8 +5,8 @@ using System.Globalization;
 using Maat;
 
 const string usage = """
-Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
-            < input > output.maat
+Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
+            [-silent] < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -28,6 +28,9 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silen
   -dD     Depth: at most D calls open at once; a span may
           contain calls where D is above 1 (default 6)
   -plain  Leave out copies and calls
+  -pairs  Two rings a page (with -c): a ring of up to 128 bytes
+          is for the reader of MAAT_STRIDE = 128, and without
+          -m the best ring is that of the file with its state
   -silent Leave the report off standard error
 """;
 
@@ -37,7 +40,7 @@ const int UnitSize = 2, Ring = 256;
 
 int unit = 0, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
 int refill = 0, columns = 0;
-bool plain = false, silent = false;
+bool plain = false, pairs = false, silent = false;
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
 {
@@ -49,6 +52,10 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     else if (arg == "-plain")
     {
         plain = true;
+    }
+    else if (arg == "-pairs")
+    {
+        pairs = true;
     }
     else if (arg.StartsWith("-k", StringComparison.Ordinal))
     {
@@ -99,6 +106,10 @@ if ((period == 0) != (capped == 0))
 if ((refill > 0 || columns > 0) && period > 0)
 {
     return Fail("-f and -c go without -p and -t");
+}
+if (pairs && columns == 0)
+{
+    return Fail("-pairs goes with -c");
 }
 if (columns > 0)
 {
@@ -175,7 +186,7 @@ int Rows()
     }
     RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? reach * k : 0,
             Refill: refill > 0 ? refill * k : 16, Loop: loop >= 0 ? loop * k : -1, Depth: depth,
-            Plain: plain);
+            Plain: plain, Pairs: pairs);
     if (!silent)
     {
         Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {RowFile.Version}, by Robbert van Dalen");
@@ -207,10 +218,11 @@ int Rows()
         string pads = packed.Size != size ? $" padded to {packed.Size}" : "";
         string share = (100.0 * packed.File.Length / table.Length)
                 .ToString("F1", CultureInfo.InvariantCulture);
+        string pair = packed.Stride == RowFile.PairMost ? ", two a page" : "";
         string loops = loop >= 0 ? $", loops from unit {loop}" : "";
         Console.Error.WriteLine($"Packed {Count(columns, "column", "columns")} of"
                 + $" {Count(size, "byte", "bytes")}{pads} into {packed.File.Length} ({share}%):"
-                + $" a ring of {packed.Ring} bytes, {Count(packed.Tokens, "token", "tokens")},"
+                + $" a ring of {packed.Ring} bytes{pair}, {Count(packed.Tokens, "token", "tokens")},"
                 + $" {packed.Calls} calls {packed.Depth} deep{loops}");
     }
     return 0;

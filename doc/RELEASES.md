@@ -35,6 +35,49 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.4, 2026-12-23
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.4>, built from the
+commit tagged `go/v0.5.4`.
+
+- **`MAAT_rows.S` has a build with two rings a page**, `MAAT_STRIDE` = 128,
+  for files with a ring of at most 128 bytes. Its state is smaller, and the
+  code is 60 bytes larger at k = 1 and 58 at k = 2. At values of 1 byte and a
+  refill of 32, in bytes:
+
+  | columns | ring | D | one ring a page | two |
+  |---:|---:|---:|---:|---:|
+  | 13 | 96 | 3 | 3,438 | 2,150 |
+  | 26 | 96 | 4 | 6,766 | 4,234 |
+  | 40 | 96 | 3 | 10,350 | 6,408 |
+  | 26 | 64 | 3 | 6,734 | 3,598 |
+
+- **`maat -cC -pairs` packs for it**: the packer has the cycles of that build
+  at a ring of at most 128 bytes, and the bytes of the state in the price of
+  each ring length, where they count twice ([tools.md](tools.md)). `Pairs` is
+  the option of the API, and `maat.RowStateBytes` returns the size of a
+  state. Nine tunes of YMXR of 13 to 29 columns, each file with its state,
+  and the mean cycles of a row:
+
+  | | k = 1 | k = 2 |
+  |---|---:|---:|
+  | without `-pairs` | 158,151 bytes, 317 cycles | 167,122 bytes, 272 cycles |
+  | with `-pairs` | 148,369 bytes, 322 cycles | 158,236 bytes, 276 cycles |
+
+  Four of the nine have two rings a page, and 7 to 27% less in total each. The
+  file of each of the other five is the same.
+- From two columns on, a state for two rings a page needs at most the bytes of
+  one ring a page at the same ring up to a D of 11. Some tables with a D of 12
+  to 24 need more, and so does one column.
+- The same file with a ring of 96 bytes plays at 2.6 to 11.8 cycles a row
+  more with two rings a page, 5.2 on average over the nine tunes, and the
+  start costs 3,346 to 7,602 cycles more.
+- In Java the records `RowPacker.Options` and `RowPacker.Result` have one
+  component more, `pairs` and `stride`. A call of `new RowPacker.Options` with
+  `false` for it packs the files of `go/v0.5.3`.
+- The format, the files without `-pairs`, and the bytes of `MAAT_rows.S`
+  without `MAAT_STRIDE` are those of `go/v0.5.3`.
+
 ### go/v0.5.3, 2026-12-23
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.3>, built from the

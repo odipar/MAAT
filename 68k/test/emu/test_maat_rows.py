@@ -15,6 +15,10 @@ with the state at an even address, from the first row on:
 - the cycles of the turns of the columns are those the packer counts, for a
   table without a loop, and of a go to: the parse weighs the cycles of
   go/maat/rowcost.go;
+- the rings, the blocks and the frames of the columns are apart from each
+  other in every state;
+- the tables are packed for two rings a page as well, and played by the build
+  of MAAT_STRIDE = 128 where the ring is at most 128 bytes;
 - every write is in the state, of the bytes MAAT_rows.S defines, or in the
   stack, and every read of the file is before its end, for some tables with
   the state on every even address of a page;
@@ -53,7 +57,7 @@ SIGNATURE = int(re.search(r"^MAAT_ROWS_SIGNATURE equ \$([0-9A-F]{8})\+MAAT_UNIT$
 # The labels whose cycles are beside the turns of the columns.
 BESIDE = ("MAAT_rows_init", "MAAT_rows_seek", "maat_more", "maat_last256",
           "maat_idle", "maat_last", "maat_period", "maat_period256",
-          "maat_first")
+          "maat_first", "maat_outside")
 TURN = 32               # the jump into a turn, at MAAT_rows_next
 ROW = 8                 # where a state has the row's address
 
@@ -77,8 +81,10 @@ def packer(into):
     return pack
 
 
-def state_bytes(columns, depth, turns, ring):
+def state_bytes(columns, depth, turns, ring, stride=256):
     """The bytes of a state, as MAAT_rows.S defines them."""
+    if stride == 128:
+        return two_rings_a_page(columns, depth, turns, ring)
     block, more = 30 + 8 * depth, max(0, columns - turns)
     largest = block + 4 * (more > 0)
     idle = 4 * (turns - columns + 1) if columns < turns else 8
@@ -87,9 +93,32 @@ def state_bytes(columns, depth, turns, ring):
             + max(254, idle + outside + largest - 2))
 
 
+def two_rings_a_page(columns, depth, turns, ring):
+    """The bytes of a state at a MAAT_STRIDE of 128."""
+    beside, row = [4 * (turns - columns + 1) if columns < turns else 8], 0
+    for _ in range(columns):
+        row, block = row + turns - columns, 30
+        if row < 0:
+            row, block = row + columns, 34
+        if ring + block > 128:
+            beside += [block, 8 * depth]
+        elif ring + block + 8 * depth > 128:
+            beside.append(8 * depth)
+    return 16 + 128 * columns + max(254, sum(beside) + max(beside) - 2)
+
+
 def state_in_the_document():
-    """The example of doc/decoders.md is the state of that table."""
+    """The examples of doc/decoders.md have the size of the state of those
+    tables, with one ring a page and with two."""
     text = " ".join((m.ROOT / "doc" / "decoders.md").read_text().split())
+    found = re.search(r"A table of (\d+) columns of bytes at D = (\d+), a refill of (\d+) bytes "
+                      r"and a ring of (\d+) bytes has a state of (\d+) bytes, and (\d+) with one "
+                      r"ring a page\.", text)
+    assert found, "decoders.md lacks the example of two rings a page"
+    *table_, two, one_ = map(int, found.groups())
+    for size, stride in ((two, 128), (one_, 256)):
+        assert size == state_bytes(*table_, stride), "a state of %d bytes at a stride of %d, " \
+            "and decoders.md has %d" % (state_bytes(*table_, stride), stride, size)
     found = re.search(r"A table of (\d+) columns of bytes at D = (\d+) and a refill of (\d+) "
                       r"bytes has a state of (\d+) bytes with a ring of (\d+) bytes, and (\d+) "
                       r"with one of (\d+)\.", text)
@@ -104,15 +133,15 @@ def state_in_the_document():
 class Player:
     """A file of version 5 under MAAT_rows.S, before its first row."""
 
-    def __init__(self, file, width=1, offset=0):
+    def __init__(self, file, width=1, offset=0, stride=256):
         signature, self.size, self.loop = struct.unpack(">IIi", file[:12])
         self.ring, self.refill, self.columns, self.depth = struct.unpack(">4H", file[12:20])
-        self.unit, self.width = signature & 0xFF, width
+        self.unit, self.width, self.stride = signature & 0xFF, width, stride
         assert signature == SIGNATURE + self.unit, "the signature differs"
         self.turns = self.refill // width
-        self.code, labels = m.assemble("MAAT_rows.S", self.unit,
-                                       MAAT_REFILL=self.refill, MAAT_WIDTH=width)
-        if self.refill == 16 and width == 1 and self.unit == 1:
+        self.code, labels = m.assemble("MAAT_rows.S", self.unit, MAAT_REFILL=self.refill,
+                                       MAAT_WIDTH=width, MAAT_STRIDE=stride)
+        if self.refill == 16 and width == 1 and self.unit == 1 and stride == 256:
             assert self.code == m.assemble("MAAT_rows.S", None)[0], \
                 "the symbols at their defaults differ from the default"
         self.at = {n: a for n, a in labels.items()
@@ -123,7 +152,8 @@ class Player:
         for address, size in SIZES:
             self.mu.mem_map(address, size)
         self.state = STATE + offset
-        self.state_end = self.state + state_bytes(self.columns, self.depth, self.turns, self.ring)
+        self.state_end = self.state + state_bytes(self.columns, self.depth, self.turns, self.ring,
+                                                  stride)
         self.file_end = FILE + len(file)
         self.wrong = []
         self.mu.mem_write(CODE, self.code)
@@ -133,6 +163,7 @@ class Player:
         for register, value in SURVIVE.items():
             self.mu.reg_write(register, value)
         self.init = self.call("MAAT_rows_init", a1=FILE)
+        self.apart()
         self.rows = 0
 
     def _access(self, mu, access, address, size, value, data):
@@ -141,6 +172,27 @@ class Player:
                         or STACK <= address < TOP
                         or access != UC_MEM_WRITE and FILE <= address < self.file_end)):
             self.wrong.append((access == UC_MEM_WRITE, hex(address), size))
+
+    def apart(self):
+        """Behind a start, the rings, the blocks and the frames of every
+        column without an open call are parts of the state that do not
+        overlap."""
+        def long(at):
+            return struct.unpack(">I", self.mu.mem_read(at, 4))[0]
+        at, parts = long(long(self.state) + 4), []
+        for _ in range(self.columns):
+            block = at + 4 * (long(at) == CODE + self.at["maat_more"])
+            ring, frames = long(block + 12), long(block + 24)
+            parts += [(at, block + 30, "a block"), (ring, ring + self.ring, "a ring")]
+            if self.depth and long(block + 20) == 0:
+                parts.append((frames - 8 * self.depth, frames, "a stack of frames"))
+            at = long(block + 4)
+        parts.sort()
+        assert self.state + 16 <= parts[0][0] and parts[-1][1] <= self.state_end, \
+            "a part is outside the state"
+        for one, other in zip(parts, parts[1:]):
+            assert one[1] <= other[0], "%s at %x overlaps %s at %x" % (
+                one[2], one[0], other[2], other[0])
 
     def call(self, label, **registers):
         """A call with registers named d0..a1: its cycles."""
@@ -173,8 +225,9 @@ class Player:
         kept, = struct.unpack(">I", self.mu.mem_read(self.state + ROW, 4))
         assert kept == a1, "the state has the row at %x, and a1 is %x at row %d" % (
             kept, a1, row)
-        got = self.mu.mem_read(a1, 256 * (self.columns - 1) + self.width)
-        return [bytes(got[256 * j:256 * j + self.width]) for j in range(self.columns)]
+        got = self.mu.mem_read(a1, self.stride * (self.columns - 1) + self.width)
+        return [bytes(got[self.stride * j:self.stride * j + self.width])
+                for j in range(self.columns)]
 
     def counted(self):
         """The cycles of the turns of the columns so far."""
@@ -184,10 +237,10 @@ class Player:
         return self.counter.cycles - sum(beside[n] for n in BESIDE) - TURN * idles
 
 
-def play(file, columns, width=1, offset=0, passes=3, seeks=()):
+def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256):
     """The player of a file at the end of its table, or of `passes` passes of
     its loop, with the cycles of every row, and every row compared."""
-    p = Player(file, width, offset)
+    p = Player(file, width, offset, stride)
     padded = [m.padded(c, p.unit) for c in columns]
     if p.loop >= 0:
         padded = [c + (passes - 1) * c[p.loop:] for c in padded]
@@ -216,18 +269,21 @@ def every_place(pack, rnd):
     """Tables played for two periods with the state on every even address of
     a page: with the blocks of the columns between the rings, two of them
     between two rings, behind them at a ring of 256 bytes, and with more
-    columns than rows in a refill. How many of these it played."""
+    columns than rows in a refill, then with two rings a page. How many of
+    these it played."""
     played = 0
-    for columns, ring in ((13, 160), (13, 192), (26, 64), (26, 256), (33, 96), (40, 256)):
+    for columns, ring, stride in ((13, 160, 256), (13, 192, 256), (26, 64, 256), (26, 256, 256),
+                                  (33, 96, 256), (40, 256, 256), (13, 128, 128), (26, 64, 128),
+                                  (26, 96, 128), (40, 96, 128)):
         data = table(rnd, columns, 640)
         file, _ = pack(data, "-k1", "-f32", "-n%d" % ring)
         want = [[c[r:r + 1] for c in data] for r in range(64)]
         for offset in range(0, 256, 2):
-            p = Player(file, 1, offset)
+            p = Player(file, 1, offset, stride)
             for r in range(64):
                 p.next()
-                assert p.row(r) == want[r], "row %d of %d columns at %d differs" % (
-                    r, columns, offset)
+                assert p.row(r) == want[r], "row %d of %d columns at %d differs, a ring " \
+                    "every %d bytes" % (r, columns, offset, stride)
             played += 1
             del p
         gc.collect()
@@ -277,10 +333,33 @@ def table(rnd, columns, rows):
     return out
 
 
+def one(pack, data, flags, width, rnd):
+    """A table packed under the flags and played by the build the packer
+    reports, with a seek to the first row and one to any row: the player and
+    the cycles of every row."""
+    file, figures = pack(data, *flags)
+    name = "%d columns of %d bytes, %s, width %d" % (
+        len(data), len(data[0]), " ".join(flags), width)
+    try:
+        p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
+                                 seeks=(0, rnd.randrange(len(data[0]) // width)),
+                                 stride=figures["stride"])
+    except AssertionError as problem:
+        raise SystemExit("%s: %s" % (name, problem))
+    if p.loop < 0 and counted != figures["cycles"]:
+        raise SystemExit("%s: %d cycles, and the packer counts %d" % (
+            name, counted, figures["cycles"]))
+    assert p.depth == figures["depth"], name
+    state = state_bytes(p.columns, p.depth, p.refill, p.ring, p.stride)
+    assert state == figures["state"], "%s: a state of %d bytes, and the packer has %d" % (
+        name, state, figures["state"])
+    return p, costs
+
+
 def main():
     state_in_the_document()
     rnd = random.Random(5)
-    files = loops = rows = wide = 0
+    files = loops = rows = wide = halves = 0
     deepest = 0
     with tempfile.TemporaryDirectory() as work:
         pack = packer(work)
@@ -303,32 +382,25 @@ def main():
                             flags += ["-r%d" % begin]
                         if rnd.randrange(8) == 0:
                             flags += ["-plain"]
-                        file, figures = pack(data, *flags)
-                        name = "%d columns of %d bytes, %s, width %d" % (
-                            columns, size, " ".join(flags), width)
-                        last = size // width - 1
-                        try:
-                            p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
-                                                     seeks=(0, rnd.randrange(last + 1)))
-                        except AssertionError as problem:
-                            raise SystemExit("%s: %s" % (name, problem))
-                        if begin < 0 and counted != figures["cycles"]:
-                            raise SystemExit("%s: %d cycles, and the packer counts %d" % (
-                                name, counted, figures["cycles"]))
-                        assert ring in (0, p.ring) and p.depth == figures["depth"], name
-                        files, rows = files + 1, rows + len(costs)
-                        loops += begin >= 0
-                        wide += p.columns > p.turns
-                        deepest = max(deepest, p.depth)
-                        del p
-                        gc.collect()  # the emulator, before the next pack5 is forked
+                        for pairs in ([], ["-pairs"]) if ring <= 128 else ([],):
+                            p, costs = one(pack, data, flags + pairs, width, rnd)
+                            assert ring in (0, p.ring) and (p.stride == 128) == (
+                                p.ring <= 128 and pairs != []), "a stride of %d" % p.stride
+                            files, rows = files + 1, rows + len(costs)
+                            loops += begin >= 0
+                            wide += p.columns > p.turns
+                            halves += p.stride == 128
+                            deepest = max(deepest, p.depth)
+                            del p
+                            gc.collect()  # the emulator, before the next pack5 is forked
             print("  %2d columns of %4d bytes at k = 1 and 2" % (columns, size), flush=True)
         places = every_place(pack, rnd)
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
-          "%d with more columns than rows in a refill: %d rows, and %d with the state on every "
-          "even address of a page" % (files, loops, wide, rows, places))
+          "%d with more columns than rows in a refill, and %d with two rings a page: %d rows, "
+          "and %d with the state on every even address of a page" % (
+              files, loops, wide, halves, rows, places))
     return 0
 
 

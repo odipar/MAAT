@@ -12,12 +12,13 @@
 ;       MAAT_UNIT       equ     1       ; k, 1 or 2
 ;       MAAT_REFILL     equ     16      ; the bytes of a refill, 16 or 32
 ;       MAAT_WIDTH      equ     1       ; the bytes of a value, 1, 2 or 4
+;       MAAT_STRIDE     equ     256     ; from one ring to the next, or 128
 ;               include "MAAT_rows.S"
 ;
-; A symbol that is not set is the default: the three above. The ring length
+; A symbol that is not set is the default: the four above. The ring length
 ; N and the number of columns are fields of the file, so one build reads
-; files of any N and any number of columns. The code is PC relative and is
-; not written, so it may be in ROM.
+; files of any N up to MAAT_STRIDE and any number of columns. The code is PC
+; relative and is not written, so it may be in ROM.
 ;
 ; THE CALLS, a6 the state at each. d6, d7 and a6 survive, and d0-d5 and
 ; a0-a5 do not:
@@ -26,8 +27,8 @@
 ;                   fills the first refill of every ring
 ;   MAAT_rows_next  steps to the next row, row 0 at the first call: a1 is
 ;                   the address of the value of column 0, and the value of
-;                   column j is 256j bytes behind it. The long at 8(a6) is
-;                   that address up to the next call
+;                   column j is MAAT_STRIDE times j bytes behind it. The long
+;                   at 8(a6) is that address up to the next call
 ;   MAAT_rows_seek  d0.l a row: starts again, and steps up to that row
 ;
 ; A value is in its ring until the next call. No call checks the file.
@@ -48,6 +49,16 @@
 ;
 ; with b the bytes of the largest block, and S those of one block where b is
 ; at most 256 - N, and of all blocks otherwise.
+;
+; TWO RINGS A PAGE. At a MAAT_STRIDE of 128 the rings are of at most 128
+; bytes, every second one in the second half of a page. The first 30 bytes of
+; a block, or 34, are behind the ring of its column where there is room, and
+; so are its frames, 8D bytes. The I bytes and the parts without room there
+; are before the first ring, up to the first part that does not fit, and
+; behind the last ring from that part on. With O the bytes of these parts and
+; m those of the largest one, the state is at most
+;
+;       16 + 128C + max(254, O + m - 2) bytes
 ;
 ; THE TURNS. A period is P rows, and each row has the turn of the next
 ; column: the refill of its ring for the next period. Where C is below P the
@@ -78,6 +89,7 @@
 ; jump into a ladder of moves of 2 bytes each. The offset byte is added to
 ; the low byte of the write address: a carry marks a source in the ring, and
 ; without one the source is behind the ring's first byte, N bytes further on.
+; In the second half of a page an overflow marks such a source.
 ;
 ; The cycles beside the code are a 68000's with no wait state. The packer
 ; weighs the sum of each path (go/maat/rowcost.go), and test_maat_rows.py
@@ -96,6 +108,10 @@ MAAT_REFILL     equ     16
         .else
 MAAT_WIDTH      equ     1
         .endif
+        .if ^^defined MAAT_STRIDE
+        .else
+MAAT_STRIDE     equ     256
+        .endif
 
         .if MAAT_UNIT<>1
         .if MAAT_UNIT<>2
@@ -112,6 +128,12 @@ MAAT_WIDTH      equ     1
         .if MAAT_WIDTH<>4
         .error "MAAT_WIDTH is 1, 2 or 4"
         .endif
+        .endif
+        .endif
+
+        .if MAAT_STRIDE<>256
+        .if MAAT_STRIDE<>128
+        .error "MAAT_STRIDE is 128 or 256"
         .endif
         .endif
 
@@ -186,6 +208,37 @@ MAAT_F_ADD      equ     MAAT_C_ADD-MAAT_C_LEFT
         .endif
         .endm
 
+; The first byte of the refill in hand, from the address of the ring in \into.
+        .macro  MAAT_AT into
+        .if MAAT_STRIDE=256
+        move.b  MAAT_PHASE(a6),\into    ; 12
+        .else
+        or.b    MAAT_PHASE(a6),\into    ; 12    bit 7 is that of the ring
+        .endif
+        .endm
+
+; The place in its ring of the address \from, as a word in \into.
+        .macro  MAAT_PLACE from,into
+        .if MAAT_STRIDE=256
+        moveq   #0,\into                ; 4
+        move.b  \from,\into             ; 4
+        .else
+        moveq   #127,\into              ; 4
+        and.b   \from,\into             ; 4
+        .endif
+        .endm
+
+; Behind the addition of an offset byte to the low byte of a write address: to
+; \to where the source is behind the ring's first byte, or for a skip. In the
+; second half of a page both bytes are negative, and their sum overflows for
+; such a source.
+        .macro  MAAT_BEHIND to
+        bcc.s   \to                     ; 8, 10
+        .if MAAT_STRIDE=128
+        bvs.s   \to                     ; 8, 10
+        .endif
+        .endm
+
 ; The word of a token at any address into \into, whose high word is kept.
         .macro  MAAT_WORD into
         .if MAAT_UNIT=1
@@ -215,7 +268,7 @@ MAAT_F_ADD      equ     MAAT_C_ADD-MAAT_C_LEFT
         .macro  MAAT_LOAD               ; 64
         move.w  (a3),d3                 ; 8
         movem.l MAAT_F_RING(a3),d5/a0/a4 ; 40
-        move.b  MAAT_PHASE(a6),d5       ; 12
+        MAAT_AT d5                      ; 12
         moveq   #-1,d1                  ; 4
         .endm
 
@@ -236,6 +289,7 @@ MAAT_rows_init:
         move.l  d0,MAAT_ROW(a6)
         moveq   #0,d3
         move.w  MAAT_H_COLUMNS(a1),d3   ; C
+        .if MAAT_STRIDE=256
         move.l  d3,d0
         subq.l  #1,d0
         lsl.l   #8,d0
@@ -258,17 +312,38 @@ MAAT_rows_init:
         suba.w  d1,a0                   ; where they do not fit there
         clr.l   (sp)
 .blocks:
+        .else
+        move.l  d3,d0
+        lsl.l   #7,d0
+        add.l   d4,d0
+        movea.l d0,a5                   ; behind the last ring
+        moveq   #MAAT_C_SIZE,d2         ; the bytes of a block without frames
+        moveq   #MAAT_PERIOD,d0
+        sub.w   d3,d0                   ; the idle turns
+        bgt.s   .turns
+        moveq   #1,d0                   ; the path of the next period
+.turns:
+        addq.w  #1,d0                   ; and the link behind it
+        lsl.w   #2,d0
+        bsr     maat_outside
+        move.l  d0,-(sp)
+        .endif
         lea     MAAT_H_STARTS(a1),a2
         lea     MAAT_TURN+MAAT_C_ADD-MAAT_C_NEXT(a6),a3 ; the first link
         moveq   #0,d5                   ; the rows less the turns so far, as
         move.w  d3,d1                   ; a sum of P less C where it is below 0
+        .if MAAT_STRIDE=256
         bra.s   .test
+        .else
+        bra.w   .test
+        .endif
 .column:
         addi.w  #MAAT_PERIOD,d5
         sub.w   d3,d5
         bge.s   .place
         add.w   d3,d5                   ; the row has a turn more behind this,
         addq.w  #4,d2                   ; and the block begins with maat_more
+        .if MAAT_STRIDE=256
         bra.s   .place
 .space:
         movea.l a4,a0                   ; the space behind the ring at a4
@@ -282,6 +357,22 @@ MAAT_rows_init:
         adda.w  d2,a0
         cmpa.l  a4,a0
         bhi.s   .space
+        .else
+.place:
+        moveq   #0,d0                   ; behind the ring where there is room
+        move.w  MAAT_N(a6),d0
+        add.l   d4,d0
+        move.l  d0,-(sp)
+        add.w   d2,d0
+        sub.w   d4,d0
+        cmpi.w  #MAAT_STRIDE,d0
+        bls.s   .room
+        move.w  d2,d0
+        bsr     maat_outside
+        move.l  d0,(sp)
+.room:
+        move.l  (sp)+,d0
+        .endif
         move.l  d0,MAAT_C_NEXT-MAAT_C_ADD(a3) ; the link of the block before
         movea.l d0,a3
         btst    #2,d2                   ; 1 in 30 + 8D, and 0 with 4 more
@@ -295,16 +386,41 @@ MAAT_rows_init:
         addq.l  #4,a3
         clr.l   (a3)+
         move.l  d4,(a3)+
+        .if MAAT_STRIDE=256
         addi.l  #256,d4
         move.l  (a2)+,d0
         add.l   a1,d0
         move.l  d0,(a3)+
         clr.l   (a3)+
         move.l  a0,(a3)+                ; the frames end where the block ends
+        .else
+        move.w  MAAT_H_DEPTH(a1),d0
+        lsl.w   #3,d0                   ; the frames
+        pea     MAAT_C_SIZE-MAAT_C_A0(a3,d0.w) ; their end behind the block
+        cmp.l   a3,d4
+        bhi.s   .far
+        move.l  (sp),d0
+        sub.l   d4,d0
+        cmpi.l  #MAAT_STRIDE,d0         ; where the block is behind the ring
+        bls.s   .near                   ; and they end before the next one
+.far:
+        move.w  MAAT_H_DEPTH(a1),d0
+        lsl.w   #3,d0
+        bsr     maat_outside
+        move.l  a0,(sp)
+.near:
+        addi.l  #MAAT_STRIDE,d4
+        move.l  (a2)+,d0
+        add.l   a1,d0
+        move.l  d0,(a3)+
+        clr.l   (a3)+
+        move.l  (sp)+,(a3)+             ; the end of the frames
+        .endif
         clr.w   (a3)
 .test:
         dbra    d1,.column
         move.l  (sp)+,d0
+        .if MAAT_STRIDE=256
         bne.s   .linked
         adda.w  MAAT_N(a6),a5           ; the idle turns behind the last ring
         cmpa.l  a5,a0
@@ -313,6 +429,7 @@ MAAT_rows_init:
 .behind:
         move.l  a5,d0
 .linked:
+        .endif
         move.l  d0,MAAT_C_NEXT-MAAT_C_ADD(a3)
         movea.l d0,a3
         moveq   #MAAT_PERIOD-1,d1
@@ -347,6 +464,23 @@ MAAT_rows_init:
         addq.l  #2,sp
         move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; the next row is row 0
         rts
+
+        .if MAAT_STRIDE=128
+; d0 bytes beside the rings, before the first one or behind the last one: d0
+; their address, and a0 their end.
+maat_outside:
+        move.l  a0,-(sp)
+        adda.w  d0,a0
+        cmpa.l  a4,a0
+        bls.s   .fits
+        movea.l a5,a0
+        movea.w #-1,a4                  ; without an end behind the last ring
+        move.l  a0,(sp)
+        adda.w  d0,a0
+.fits:
+        move.l  (sp)+,d0
+        rts
+        .endif
 
 MAAT_rows_seek:
         move.l  d0,-(sp)
@@ -446,7 +580,7 @@ maat_literals:                          ; whole 32 + 156 + 12 MAAT_MOVES
         bgt.s   maat_literals_end       ; 8
         movea.l MAAT_F_A0(a3),a0        ; 16
         move.l  MAAT_F_RING(a3),d5      ; 16
-        move.b  MAAT_PHASE(a6),d5       ; 12
+        MAAT_AT d5                      ; 12
         movea.l d5,a1                   ; 4
         .rept   MAAT_MOVES
         MAAT_LITERAL
@@ -542,7 +676,7 @@ maat_added:
 maat_add:
         move.l  a1,d5                   ; 4
         add.b   d2,d5                   ; 4
-        bcc.s   maat_add_low            ; 8, 10
+        MAAT_BEHIND maat_add_low
 maat_add_go:
         movea.l d5,a2                   ; 4
         move.w  d1,d4                   ; 4
@@ -558,8 +692,7 @@ maat_add_go:
 ; The source of an added match behind the ring's first byte.
 maat_add_low:                           ; 32, k = 1: 36
         add.b   MAAT_N+1(a6),d5         ; 12
-        moveq   #0,d4                   ; 4
-        move.b  d5,d4                   ; 4
+        MAAT_PLACE d5,d4                ; 8
         sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
         .if MAAT_UNIT=1
         add.w   d4,d4                   ; 4
@@ -604,10 +737,10 @@ maat_sum:                               ; whole 32 + 160 + 10 MAAT_REFILL
         addi.w  #MAAT_BUDGET,(a3)       ; 16
         bgt.s   maat_sum_ends           ; 8, 10
         move.l  MAAT_F_RING(a3),d0      ; 16
-        move.b  MAAT_PHASE(a6),d0       ; 12
+        MAAT_AT d0                      ; 12
         movea.l d0,a1                   ; 4
         add.b   MAAT_F_OFFSET(a3),d0    ; 12
-        bcc.s   .low                    ; 8, 10
+        MAAT_BEHIND .low
 .go:
         movea.l d0,a2                   ; 4
         move.w  MAAT_F_ADD(a3),d4       ; 12
@@ -619,7 +752,12 @@ maat_sum:                               ; whole 32 + 160 + 10 MAAT_REFILL
         MAAT_STEP                       ; 48
 .low:                                   ; + 36
         add.b   MAAT_N+1(a6),d0         ; 12
+        .if MAAT_STRIDE=256
         cmp.b   MAAT_LAST(a6),d0        ; 12
+        .else
+        MAAT_PLACE d0,d4                ; 8
+        cmp.b   MAAT_LAST(a6),d4        ; 12
+        .endif
         bls.s   .go                     ; 10, 8
         bra.w   maat_sum_ends           ; 10    the token path, 32 + 120
 
@@ -645,10 +783,16 @@ maat_fill1:                             ; whole 228 + 3 MAAT_REFILL, 10 more
         addi.w  #MAAT_BUDGET,(a3)       ; 16    at the ring's first byte
         bgt.w   maat_match_ends         ; 12
         move.l  MAAT_F_RING(a3),d0      ; 16
-        move.b  MAAT_PHASE(a6),d0       ; 12
+        MAAT_AT d0                      ; 12
         movea.l d0,a1                   ; 4
         subq.b  #1,d0                   ; 4
+        .if MAAT_STRIDE=256
         bcc.s   .in                     ; 10, 8
+        .else
+        bcs.s   .first                  ; 8, 10
+        bvc.s   .in                     ; 10, 8
+.first:
+        .endif
         add.b   MAAT_N+1(a6),d0         ; 12
 .in:
         movea.l d0,a2                   ; 4
@@ -665,10 +809,16 @@ maat_fill2:                             ; whole 198 + 3 MAAT_REFILL, 10 more
         addi.w  #MAAT_BUDGET,(a3)       ; 16    at the ring's first byte
         bgt.w   maat_match_ends         ; 12
         move.l  MAAT_F_RING(a3),d0      ; 16
-        move.b  MAAT_PHASE(a6),d0       ; 12
+        MAAT_AT d0                      ; 12
         movea.l d0,a1                   ; 4
         subq.b  #2,d0                   ; 4
+        .if MAAT_STRIDE=256
         bcc.s   .in                     ; 10, 8
+        .else
+        bcs.s   .first                  ; 8, 10
+        bvc.s   .in                     ; 10, 8
+.first:
+        .endif
         add.b   MAAT_N+1(a6),d0         ; 12
 .in:
         movea.l d0,a2                   ; 4
@@ -688,10 +838,10 @@ maat_match:                             ; whole 32 + 148 + 5 MAAT_REFILL
         addi.w  #MAAT_BUDGET,(a3)       ; 16
         bgt.s   maat_match_ends         ; 8
         move.l  MAAT_F_RING(a3),d0      ; 16
-        move.b  MAAT_PHASE(a6),d0       ; 12
+        MAAT_AT d0                      ; 12
         movea.l d0,a1                   ; 4
         add.b   MAAT_F_OFFSET(a3),d0    ; 12
-        bcc.s   maat_match_low          ; 8
+        MAAT_BEHIND maat_match_low
 maat_match_go:
         movea.l d0,a2                   ; 4
         .rept   MAAT_REFILL/4
@@ -700,7 +850,12 @@ maat_match_go:
         MAAT_STEP                       ; 48
 maat_match_low:                         ; + 36
         add.b   MAAT_N+1(a6),d0         ; 12    the source in the ring
+        .if MAAT_STRIDE=256
         cmp.b   MAAT_LAST(a6),d0        ; 12
+        .else
+        MAAT_PLACE d0,d4                ; 8
+        cmp.b   MAAT_LAST(a6),d4        ; 12
+        .endif
         bls.s   maat_match_go           ; 10    the refill ends before the ring
         bra.w   maat_match_split        ; 10
 
@@ -717,7 +872,7 @@ maat_match_ends:                        ; 32 + 46 + 122 + 10
         moveq   #-MAAT_BUDGET,d4        ; 4
         add.w   d3,d4                   ; 4     minus twice the units in hand
         add.b   d2,d5                   ; 4
-        bcc.s   maat_match_elow         ; 8
+        MAAT_BEHIND maat_match_elow
         movea.l d5,a2                   ; 4
         jmp     maat_mend(pc,d4.w)      ; 14
 
@@ -743,7 +898,7 @@ maat_read:
         bpl.s   maat_other              ; 8
         move.l  a1,d5                   ; 4
         add.b   (a0)+,d5                ; 8
-        bcc.s   maat_nocarry            ; 8
+        MAAT_BEHIND maat_nocarry
         movea.l d5,a2                   ; 4
         add.w   d1,d3                   ; 4
         blt.s   maat_newcut             ; 8
@@ -772,7 +927,7 @@ maat_other:
         MAAT_LITERAL                    ; 12
         move.l  a1,d5                   ; 4
         add.b   d2,d5                   ; 4
-        bcc.s   maat_lmlow              ; 8
+        MAAT_BEHIND maat_lmlow
         movea.l d5,a2                   ; 4
         jmp     maat_mend(pc,d1.w)      ; 14
 maat_lmcut:
@@ -823,8 +978,7 @@ maat_lowtest:
 maat_low:                               ; 40, k = 1: 44
         add.b   MAAT_N+1(a6),d5         ; 12
         movea.l d5,a2                   ; 4
-        moveq   #0,d4                   ; 4
-        move.b  d5,d4                   ; 4
+        MAAT_PLACE d5,d4                ; 8
         sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
         .if MAAT_UNIT=1
         add.w   d4,d4                   ; 4
@@ -845,7 +999,7 @@ maat_wend:
 maat_from:
         move.l  a1,d5                   ; 4
         add.b   d2,d5                   ; 4
-        bcc.s   maat_lowtest            ; 8
+        MAAT_BEHIND maat_lowtest
         movea.l d5,a2                   ; 4
 maat_in:
         add.w   d1,d3                   ; 4
@@ -900,8 +1054,8 @@ maat_repeat:
         .endif
 
 maat_match_split:                       ; 38, 42, 6 MAAT_REFILL and 48
-        moveq   #0,d4                   ; 4     the words up to the ring's end,
-        move.b  d0,d4                   ; 4     and the rest from its first byte
+        MAAT_PLACE d0,d4                ; 8     the words up to the ring's end,
+                                        ;       and the rest from its first byte
         sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
         movea.l d0,a2                   ; 4
         jmp     .first(pc,d4.w)         ; 14

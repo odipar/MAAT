@@ -59,10 +59,13 @@ cap runs only where a refill reads more. RoundTripTest.
 R2.7. The parse of version 5 prices a token at its bytes times a weight,
 plus its cycles on MAAT_rows.S, and is within 0.1% of the least price of a
 search over every token, without calls. TestTheRowParseIsNearTheLeastPrice.
-The cycles are those of the emulated 68000. test_maat_rows.py.
+The cycles are those of the emulated 68000, with one ring a page and with
+two. test_maat_rows.py.
 
 R2.8. A pack of version 5 without a ring length has the one of the least
-price without calls, from 64 to 256 bytes. RowPackerTest.
+price without calls, from 64 to 256 bytes. With `-pairs` the bytes of the
+state are in the price, a byte as two of the file, and as one under `-plain`.
+RowPackerTest, TestTwoRingsAPage.
 
 ## R3. The decoders
 
@@ -89,12 +92,12 @@ bytes, decodes every stream of version 4 the Go packer writes, byte for
 byte, in calls of a refill split at the ring's end, and for three passes
 of a loop. test_maat_fast.py, through RigsTest.
 
-R3.7. MAAT_rows.S, at k = 1 and 2, refills of 16 and 32 bytes and values
-of 1, 2 and 4 bytes, returns every row of the tables the Go packer writes,
-for three passes of a loop and behind a seek. It writes only the bytes of
-the state that decoders.md defines, with the state on any even address, and
-the long at 8 bytes into it is the address of the row until the next call.
-test_maat_rows.py, through RigsTest.
+R3.7. MAAT_rows.S, at k = 1 and 2, refills of 16 and 32 bytes, values of
+1, 2 and 4 bytes and one ring a page or two, returns every row of the tables
+the Go packer writes, for three passes of a loop and behind a seek. It
+writes only the bytes of the state that decoders.md defines, with the state
+on any even address, and the long at 8 bytes into it is the address of the
+row until the next call. test_maat_rows.py, through RigsTest.
 
 ## R4. The trees
 

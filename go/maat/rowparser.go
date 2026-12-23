@@ -134,6 +134,7 @@ func (p *rowPlan) fit(l *rowColumn) {
 // rowParser packs the columns of one table.
 type rowParser struct {
 	*rowCost
+	halves       [2]*rowCost // of the even columns and of the odd ones
 	codes        rowCodes
 	weight       int // cycles a byte
 	depth, tries int
@@ -157,11 +158,27 @@ type rowParser struct {
 	ends []rowEnd
 }
 
-// newRowParser is a parser for the options, at a ring of so many bytes.
+// newRowParser is a parser for the options, at a ring of so many bytes, before
+// column 0.
 func newRowParser(o RowOptions, ring int) *rowParser {
-	return &rowParser{rowCost: newRowCost(o.Unit, o.Refill/o.Unit, ring/o.Unit),
-		codes: rowCodesAt(o.Unit), weight: o.Weight, depth: o.Depth, tries: o.Tries, calls: !o.Plain,
-		index: map[uint32][]int32{}}
+	at := func(half rowHalf) *rowCost {
+		return newRowCost(o.Unit, o.Refill/o.Unit, ring/o.Unit, half)
+	}
+	c := &rowParser{codes: rowCodesAt(o.Unit), weight: o.Weight, depth: o.Depth, tries: o.Tries,
+		calls: !o.Plain, index: map[uint32][]int32{}}
+	if o.stride(ring) == RowPairMost {
+		c.halves = [2]*rowCost{at(rowFirst), at(rowSecond)}
+	} else {
+		whole := at(rowWhole)
+		c.halves = [2]*rowCost{whole, whole}
+	}
+	return c.columnAt(0)
+}
+
+// columnAt sets the cycles to those of column j, and returns the parser.
+func (c *rowParser) columnAt(j int) *rowParser {
+	c.rowCost = c.halves[j&1]
+	return c
 }
 
 // column is a column with the matches of its units.

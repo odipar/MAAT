@@ -9,7 +9,8 @@ import (
 // columns, each a stream, for a reader that refills one column a row.
 const (
 	RowVersion     = 5     // the version of a file of columns
-	RowRingMost    = 256   // the longest ring, in bytes
+	RowRingMost    = 256   // the longest ring, in bytes, and a page
+	RowPairMost    = 128   // the longest ring of two in a page, and half a page
 	RowColumnsMost = 256   // the most columns of a file
 	RowDepthMost   = 255   // the largest D, the most frames open at once
 	RowMatchMost   = 63    // the longest match, skip and match of a literal match, in units
@@ -69,6 +70,42 @@ func writeRows(f RowFile, streams []byte) []byte {
 		binary.BigEndian.PutUint32(out[rowHeader+4*j:], uint32(head+start))
 	}
 	return append(out, streams...)
+}
+
+// RowStateBytes returns the bytes of a state of 68k/MAAT_rows.S, enough at
+// any even address (doc/decoders.md): for a number of columns, D, the rows of
+// a refill and a ring in bytes, with one ring a page at a stride of
+// RowRingMost and two at RowPairMost.
+func RowStateBytes(columns, depth, period, ring, stride int) int {
+	const fields, block, frame, address = 16, 30, 8, 4
+	turns := address * (max(period-columns, 1) + 1)
+	longer := max(columns-period, 0) // the blocks with an address more
+	if stride == RowRingMost {
+		largest := block + frame*depth + when(longer > 0, address)
+		beside := largest
+		if largest > RowRingMost-ring {
+			beside = columns*(block+frame*depth) + address*longer
+		}
+		return fields + RowRingMost*(columns-1) + ring +
+			max(RowRingMost-2, turns+beside+largest-2)
+	}
+	beside, largest := turns, turns // the parts that are not behind a ring
+	apart := func(parts, size int) {
+		if parts > 0 {
+			beside += parts * size
+			largest = max(largest, size)
+		}
+	}
+	for _, b := range [][2]int{{columns - longer, block}, {longer, block + address}} {
+		parts, size := b[0], b[1]
+		if ring+size > RowPairMost {
+			apart(parts, size)
+		}
+		if ring+size+frame*depth > RowPairMost {
+			apart(parts, frame*depth)
+		}
+	}
+	return fields + RowPairMost*columns + max(RowRingMost-2, beside+largest-2)
 }
 
 // IsRows reports whether the bytes begin with the signature of version 5.

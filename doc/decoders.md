@@ -197,7 +197,7 @@ pass, as for MAAT_wrap.S.
 ## MAAT_rows.S, version 5
 
 MAAT_rows.S reads files of version 5, the columns of a table (SPEC.md 9).
-A call returns one row, and refills the ring of one column. Three symbols
+A call returns one row, and refills the ring of one column. Four symbols
 set the build:
 
 | symbol | values | where it is not set |
@@ -205,15 +205,20 @@ set the build:
 | `MAAT_UNIT` | k, 1 or 2 | 1 |
 | `MAAT_REFILL` | the bytes of a refill, 16 or 32 | 16 |
 | `MAAT_WIDTH` | the bytes of a value, 1, 2 or 4 | 1 |
+| `MAAT_STRIDE` | the bytes from one ring to the next, 256 for one ring a page and 128 for two | 256 |
 
-The ring length N, the columns and D are fields of the file, and one build
-reads files with any of them. The refill is F of the file's header: a
-build of another refill returns the same rows at other cycles.
+The ring length N, the columns and D are fields of the file. One build reads
+files with any number of columns and any D, and with a ring of up to
+`MAAT_STRIDE` bytes: the reader does not check N. The refill is F of the
+file's header: a build of another refill returns the same rows at other
+cycles.
 
-| reader | `MAAT_REFILL` | k = 1 | k = 2 | calls |
-|---|---:|---:|---:|---|
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 1874 B | 1518 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 2290 B | 1776 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| reader | `MAAT_REFILL` | `MAAT_STRIDE` | k = 1 | k = 2 | calls |
+|---|---:|---:|---:|---:|---|
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 256 | 1874 B | 1518 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 256 | 2290 B | 1776 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 128 | 1934 B | 1576 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 128 | 2350 B | 1834 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
 
 A build is the same size at each `MAAT_WIDTH`.
 
@@ -224,9 +229,9 @@ A build is the same size at each `MAAT_WIDTH`.
 | `MAAT_rows_seek` | `d0.l` a row | starts each column again and steps to that row, and returns `a1` as `MAAT_rows_next` does |
 
 `a6` is the address of the state at each call. The value of column j is at
-`a1` + 256j until the next call, and the long at `a6` + 8 is the address
-`a1` returned. `d6`, `d7` and `a6` survive a call. The code is PC relative
-and is not written, so it may be in ROM.
+`a1` + `MAAT_STRIDE`·j until the next call, and the long at `a6` + 8 is the
+address `a1` returned. `d6`, `d7` and `a6` survive a call. The code is PC
+relative and is not written, so it may be in ROM.
 
 ### The turns
 
@@ -247,7 +252,7 @@ ends stops at its last row.
 
 ### The state
 
-The state is on an even address. It has these parts:
+The state is on an even address. With one ring a page it has these parts:
 
 | part | bytes | place |
 |---|---|---|
@@ -267,6 +272,32 @@ bytes, with b the bytes of the largest block, and S those of one block where
 b is at most 256 - N, and of all blocks otherwise. A table of 14 columns of
 bytes at D = 3 and a refill of 16 bytes has a state of 3790 bytes with a
 ring of 192 bytes, and 4420 with one of 256.
+
+### Two rings a page
+
+At a `MAAT_STRIDE` of 128 a ring has at most 128 bytes, and every second
+ring is in the second half of a page. The first 30 bytes of a block, or 34,
+are behind the ring of its column where N and they are at most 128 bytes.
+Its frames, 8D bytes, are behind them where there is room for these as well.
+The I bytes and the parts without room there are before the first ring, up
+to the first part that does not fit, and behind the last ring from that part
+on. The state is at most
+
+    16 + 128C + max(254, O + m - 2)
+
+bytes, with O the bytes of these parts, and m those of the largest one. A
+table of 25 columns of bytes at D = 3, a refill of 32 bytes and a ring of 96
+bytes has a state of 3878 bytes, and 6510 with one ring a page.
+
+From two columns on, a table with a D of at most 11 needs at most the bytes
+of one ring a page at the same N. Some tables with a D of 12 to 24 need
+more, and so does one column: 398 bytes in place of 334 at D = 0 and a ring
+of 64 bytes.
+
+The offset byte of a match is added to the low byte of the write address. In
+the first half of a page the carry marks a source in the ring, as with one
+ring a page, and in the second half the overflow marks a source behind the
+ring's first byte. This second test costs 8 cycles for most tokens.
 
 test_maat_rows.py checks that every write is in these bytes, and that the
 cycles of every file are those the packer counts.
