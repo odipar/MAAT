@@ -5,8 +5,7 @@ instruction of MAAT_rows.S and of proto/rows/rows.S costs the same cycles
 each time it runs, beside the branches, and a branch is the last instruction
 of a block. This counts a block once, with a branch that jumps and one that
 falls through, and adds the count at each run by where the machine went next:
-a callback a block. The cycles of a mulu depend on its operand, and it counts
-as the most, 70: only the init of MAAT_rows.S has one."""
+a callback a block."""
 
 import bisect
 import collections
@@ -27,10 +26,7 @@ class Block:
         at = before = 0
         while True:
             words = struct.unpack(">5H", code[at:at + 10])
-            if words[0] & 0xF1C0 == 0xC0C0:         # mulu, by a register or a word
-                cycles, length = 70, 1 if words[0] & 0x38 == 0 else 2
-            else:
-                cycles, length = m68k_cycles.cycles_of(words, 0, None, address + at, None)
+            cycles, length = m68k_cycles.cycles_of(words, 0, None, address + at, None)
             self.behind = address + at + 2 * length
             if at + 2 * length >= size:
                 break

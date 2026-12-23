@@ -92,9 +92,9 @@ of a loop. test_maat_fast.py, through RigsTest.
 R3.7. MAAT_rows.S, at k = 1 and 2, refills of 16 and 32 bytes and values
 of 1, 2 and 4 bytes, returns every row of the tables the Go packer writes,
 for three passes of a loop and behind a seek. It writes only the bytes of
-the state that decoders.md defines, and the long at 8 bytes into it is the
-address of the row until the next call. test_maat_rows.py, through
-RigsTest.
+the state that decoders.md defines, with the state on any even address, and
+the long at 8 bytes into it is the address of the row until the next call.
+test_maat_rows.py, through RigsTest.
 
 ## R4. The trees
 

@@ -35,6 +35,35 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.3, 2026-12-23
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.3>, built from the
+commit tagged `go/v0.5.3`.
+
+- **The state of `MAAT_rows.S` is smaller** at a ring of fewer than 256
+  bytes. Each ring is on a boundary of 256, and the state of a column is in
+  the free bytes behind a ring where it fits. At values of 1 byte and a
+  refill of 32, by the rule of each release, in bytes:
+
+  | columns | ring | D | state, `go/v0.5.2` | state |
+  |---:|---:|---:|---:|---:|
+  | 14 | 192 | 3 | 4,562 | 3,790 |
+  | 26 | 192 | 4 | 8,394 | 6,862 |
+  | 40 | 192 | 3 | 12,482 | 10,446 |
+  | 26 | 256 | 3 | 8,250 | 8,156 |
+
+- **The size of a state has another rule**, in [decoders.md](decoders.md).
+  At a D of up to 6, the rule of `go/v0.5.2` is still enough for up to 42
+  columns, and up to 854 bytes too small for a larger table.
+- A call costs the same cycles in a table with fewer columns than a refill
+  has rows. With as many columns or more, one call in each refill costs 4
+  cycles more. The start of a table of 26 columns costs 39,120 cycles, and
+  35,486 in `go/v0.5.2`.
+- The decoder is 70 bytes larger at k = 1 and 64 at k = 2: 2,290 and 1,776
+  bytes at a refill of 32.
+- The packers, the format, the files, the calls of `MAAT_rows.S` and the
+  other 68000 decoders are those of `go/v0.5.2`.
+
 ### go/v0.5.2, 2026-12-23
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.2>, built from the

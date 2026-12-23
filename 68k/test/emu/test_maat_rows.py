@@ -16,7 +16,8 @@ with the state at an even address, from the first row on:
   table without a loop, and of a go to: the parse weighs the cycles of
   go/maat/rowcost.go;
 - every write is in the state, of the bytes MAAT_rows.S defines, or in the
-  stack, and every read of the file is before its end;
+  stack, and every read of the file is before its end, for some tables with
+  the state on every even address of a page;
 - d6, d7 and a6 survive every call.
 
     python3 68k/test/emu/test_maat_rows.py
@@ -78,9 +79,26 @@ def packer(into):
 
 def state_bytes(columns, depth, turns, ring):
     """The bytes of a state, as MAAT_rows.S defines them."""
-    entries = turns - columns if columns < turns else columns - turns + 1
-    return (16 + 26 * columns + 4 * entries + 8 * columns * depth + 254
-            + 256 * (columns - 1) + ring)
+    block, more = 30 + 8 * depth, max(0, columns - turns)
+    largest = block + 4 * (more > 0)
+    idle = 4 * (turns - columns + 1) if columns < turns else 8
+    outside = largest if largest <= 256 - ring else columns * block + 4 * more
+    return (16 + 256 * (columns - 1) + ring
+            + max(254, idle + outside + largest - 2))
+
+
+def state_in_the_document():
+    """The example of doc/decoders.md is the state of that table."""
+    text = " ".join((m.ROOT / "doc" / "decoders.md").read_text().split())
+    found = re.search(r"A table of (\d+) columns of bytes at D = (\d+) and a refill of (\d+) "
+                      r"bytes has a state of (\d+) bytes with a ring of (\d+) bytes, and (\d+) "
+                      r"with one of (\d+)\.", text)
+    assert found, "decoders.md lacks the example of a state"
+    columns, depth, refill, *rings = map(int, found.groups())
+    for size, ring in (rings[:2], rings[2:]):
+        assert size == state_bytes(columns, depth, refill, ring), \
+            "a state of %d columns and a ring of %d bytes is %d bytes, and decoders.md " \
+            "has %d" % (columns, ring, state_bytes(columns, depth, refill, ring), size)
 
 
 class Player:
@@ -194,6 +212,28 @@ def play(file, columns, width=1, offset=0, passes=3, seeks=()):
     return p, costs[:rows], counted
 
 
+def every_place(pack, rnd):
+    """Tables played for two periods with the state on every even address of
+    a page: with the blocks of the columns between the rings, two of them
+    between two rings, behind them at a ring of 256 bytes, and with more
+    columns than rows in a refill. How many of these it played."""
+    played = 0
+    for columns, ring in ((13, 160), (13, 192), (26, 64), (26, 256), (33, 96), (40, 256)):
+        data = table(rnd, columns, 640)
+        file, _ = pack(data, "-k1", "-f32", "-n%d" % ring)
+        want = [[c[r:r + 1] for c in data] for r in range(64)]
+        for offset in range(0, 256, 2):
+            p = Player(file, 1, offset)
+            for r in range(64):
+                p.next()
+                assert p.row(r) == want[r], "row %d of %d columns at %d differs" % (
+                    r, columns, offset)
+            played += 1
+            del p
+        gc.collect()
+    return played
+
+
 def go_to(pack, unit):
     """The cycles of a go to: a column of one value whose loop is copies of
     it, up to the turn that reads the go to, against the packer's count, which
@@ -238,6 +278,7 @@ def table(rnd, columns, rows):
 
 
 def main():
+    state_in_the_document()
     rnd = random.Random(5)
     files = loops = rows = wide = 0
     deepest = 0
@@ -282,10 +323,12 @@ def main():
                         del p
                         gc.collect()  # the emulator, before the next pack5 is forked
             print("  %2d columns of %4d bytes at k = 1 and 2" % (columns, size), flush=True)
+        places = every_place(pack, rnd)
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
-          "%d with more columns than rows in a refill: %d rows" % (files, loops, wide, rows))
+          "%d with more columns than rows in a refill: %d rows, and %d with the state on every "
+          "even address of a page" % (files, loops, wide, rows, places))
     return 0
 
 
