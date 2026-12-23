@@ -108,8 +108,17 @@ def two_rings_a_page(columns, depth, turns, ring):
 
 
 def state_in_the_document():
-    """The example of doc/decoders.md is the state of that table."""
+    """The examples of doc/decoders.md have the size of the state of those
+    tables, with one ring a page and with two."""
     text = " ".join((m.ROOT / "doc" / "decoders.md").read_text().split())
+    found = re.search(r"A table of (\d+) columns of bytes at D = (\d+), a refill of (\d+) bytes "
+                      r"and a ring of (\d+) bytes has a state of (\d+) bytes, and (\d+) with one "
+                      r"ring a page\.", text)
+    assert found, "decoders.md lacks the example of two rings a page"
+    *table_, two, one_ = map(int, found.groups())
+    for size, stride in ((two, 128), (one_, 256)):
+        assert size == state_bytes(*table_, stride), "a state of %d bytes at a stride of %d, " \
+            "and decoders.md has %d" % (state_bytes(*table_, stride), stride, size)
     found = re.search(r"A table of (\d+) columns of bytes at D = (\d+) and a refill of (\d+) "
                       r"bytes has a state of (\d+) bytes with a ring of (\d+) bytes, and (\d+) "
                       r"with one of (\d+)\.", text)

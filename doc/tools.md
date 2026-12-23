@@ -2,7 +2,7 @@
 
 ## maat
 
-    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain] [-silent] < input > output.maat
 
 Packs standard input into a MAAT file on standard output. The report goes
 to standard error.
@@ -18,6 +18,7 @@ to standard error.
 | `-rR` | the loop point: after the last unit the output goes on from unit R, without an end |
 | `-dD` | the depth: at most D calls open at once, 1 to 255; the default is 6, and a file whose calls are 1 deep is version 1 |
 | `-plain` | leave copies and calls out |
+| `-pairs` | two rings a page, with `-c`: a ring of at most 128 bytes is for the build of MAAT_rows.S at a `MAAT_STRIDE` of 128 |
 | `-silent` | leave the report out |
 
 A loop of at most N units ends in the loop token. A longer loop is a rewind:
@@ -28,6 +29,12 @@ Under `-c` the unit size is 1 or 2, and 1 by default. The ring of `-m` is
 a multiple of the refill, from two refills to 256 bytes; without `-m` the
 packer selects a length from 64 bytes on. A refill of `-f` is 16 or 32
 bytes, and 16 by default. A loop does not need a rewind.
+
+`-pairs` is for a table whose reader has a state for it alone. A ring of at
+most 128 bytes is then one of two in a page, and the bytes of the state
+([decoders.md](decoders.md)) are in the price of each ring length the packer
+tries. The report has `two a page` behind the ring where the table is for the
+build of 128. Every build of 256 plays the file too.
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at
@@ -75,7 +82,9 @@ over the units of a column and whether a refill begins at the unit. The
 columns are written one after another, so a call replays tokens of the
 columns before, and the passes are those of `-f`. Without `-m` the program
 prices every ring length without calls, and the packer writes the one of
-the least price.
+the least price. Under `-pairs` it adds 160 times the bytes of the state,
+and subtracts what calls save, which is more at a short ring: on nine tunes
+22% of the price on average at 64 bytes and 11% at 256.
 
 A match is tried at the longest offset of each kind of path, not at each
 offset. The Go tests compare the program with a search over every token:
@@ -89,7 +98,8 @@ its prices are within 0.1% of the least.
 write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder`
 are the API, and `maat.JumpOptions` returns the options of `-f` at a unit
 size, a ring and a refill. `maat.PackRows`, `maat.ReadRows` and
-`maat.DecodeRows` are those of version 5, with `maat.DefaultRowOptions`.
+`maat.DecodeRows` are those of version 5, with `maat.DefaultRowOptions`, and
+`maat.RowStateBytes` returns the size of the state of MAAT_rows.S.
 A `maat.RowPacking` packs the file of `maat.PackRows` in rounds of jobs,
 for a caller that runs the jobs in several programs, as a page does with
 its workers. GoParityTest packs and unpacks its inputs under eighteen
@@ -97,7 +107,7 @@ sets of flags in both trees, the defaults and five sets of `-f` among
 them, and compares the files and the outputs. It packs the inputs with
 pack4 under eleven sets of switches, packs them again in the Java tree to
 the same bytes, and unpacks those files and the streams that break each
-rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks ten
+rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks fourteen
 tables, and unpacks files that break each rule of SPEC.md 9.6.
 
 ## The C# tree
@@ -107,12 +117,13 @@ tables, and unpacks files that break each rule of SPEC.md 9.6.
 `csharp/src/Maat.Cli` builds `maat` and `csharp/src/Dmaat.Cli` builds
 `dmaat`, with the flags of the Java tools and the same bytes;
 `MaatPacker.Pack`, `MaatDecoder.Decode` and `MaatFormat.Read` in
-`csharp/src/Maat` are the API, and `RowPacker.Pack`, `RowFile.Read` and
-`RowDecoder.Decode` that of version 5. CSharpParityTest packs and unpacks the
-inputs of GoParityTest under the sets of flags of GoParityTest and six of
-a D, in both trees, and compares the files and the outputs, and unpacks
-the files and streams of version 4 of GoParityTest in both trees. Its
-tables and files of version 5 are those of GoParityTest.
+`csharp/src/Maat` are the API, and `RowPacker.Pack`, `RowFile.Read`,
+`RowDecoder.Decode` and `RowFile.StateBytes` that of version 5.
+CSharpParityTest packs and unpacks the inputs of GoParityTest under the sets
+of flags of GoParityTest and six of a D, in both trees, and compares the
+files and the outputs, and unpacks the files and streams of version 4 of
+GoParityTest in both trees. Its tables and files of version 5 are those of
+GoParityTest.
 
 ## The Java API
 
@@ -120,7 +131,8 @@ tables and files of version 5 are those of GoParityTest.
 `MaatPacker.Options.jump` the options of `-f`; `MaatDecoder` decodes a
 refill at a time and saves and restores its registers for a rewind;
 `MaatFormat` reads and writes the header. At version 5 they are
-`RowPacker.pack(columns, options)`, `RowDecoder` and `RowFile`.
+`RowPacker.pack(columns, options)`, `RowDecoder` and `RowFile`, whose
+`stateBytes` returns the size of the state of MAAT_rows.S.
 
 ## release/publish.sh
 

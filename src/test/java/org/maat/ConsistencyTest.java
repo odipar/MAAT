@@ -23,7 +23,7 @@ final class ConsistencyTest {
             "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
 
     private static final Pattern READER = Pattern.compile(
-            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
+            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
 
     /**
      * The bytes of 68k/{@code name} at {@code unit}, built at MAAT_DEPTH
@@ -70,26 +70,30 @@ final class ConsistencyTest {
                 "MAAT_ring.S 1", "MAAT_ring.S 6", "MAAT_fast.S 6"), rows);
     }
 
-    /** The sizes of the reader of version 5, at each refill and width of a value. */
+    /** The sizes of the reader of version 5, at each refill, stride and width of a value. */
     @Test
     void theReaderIsTheSizeDecodersMdRecords() throws IOException, InterruptedException {
-        List<Integer> refills = new ArrayList<>();
+        List<List<Integer>> builds = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of("doc/decoders.md"))) {
             Matcher row = READER.matcher(line);
             if (row.find()) {
                 int refill = Integer.parseInt(row.group(1));
-                refills.add(refill);
+                int stride = Integer.parseInt(row.group(2));
+                builds.add(List.of(refill, stride));
                 for (int unit : new int[] {1, 2}) {
                     for (int width : new int[] {1, 2, 4}) {
-                        assertEquals(Integer.parseInt(row.group(1 + unit)),
+                        assertEquals(Integer.parseInt(row.group(2 + unit)),
                                 assembled("MAAT_rows.S", unit, "MAAT_REFILL equ " + refill
-                                        + "\nMAAT_WIDTH equ " + width + "\n"),
-                                "k = " + unit + ", a refill of " + refill + ", a width of " + width);
+                                        + "\nMAAT_WIDTH equ " + width + "\nMAAT_STRIDE equ "
+                                        + stride + "\n"),
+                                "k = " + unit + ", a refill of " + refill + ", a stride of "
+                                        + stride + ", a width of " + width);
                     }
                 }
             }
         }
-        assertEquals(List.of(16, 32), refills);
+        assertEquals(List.of(List.of(16, 256), List.of(32, 256), List.of(16, 128),
+                List.of(32, 128)), builds);
         String line = String.format("MAAT_ROWS_SIGNATURE equ $%08X+MAAT_UNIT",
                 MaatFormat.signatureOf(0, RowFile.VERSION));
         assertTrue(Files.readString(Path.of("68k/MAAT_rows.S")).contains(line),

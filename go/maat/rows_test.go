@@ -117,20 +117,20 @@ func leastPrice(c *rowParser, l *rowColumn) int {
 
 // TestTheRowParseIsNearTheLeastPrice compares the plan of a column with a
 // search over every token, at both units and refills, rings from two refills
-// to 256 bytes, and weights from the cycles alone to mostly bytes. The plan
-// tries the longest token of a class, not each offset, and its prices are
-// within 0.1% of the least in sum. The tokens it writes have the price it
-// plans.
+// to 256 bytes, one a page and either one of two, and weights from the cycles
+// alone to mostly bytes. The plan tries the longest token of a class, not each
+// offset, and its prices are within 0.1% of the least in sum. The tokens it
+// writes have the price it plans.
 func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 	rnd := rand.New(rand.NewSource(3))
 	planned, least := 0, 0
 	for range 60 {
 		o := DefaultRowOptions()
-		o.Unit, o.Refill, o.Plain = 1+rnd.Intn(2), 16<<rnd.Intn(2), true
+		o.Unit, o.Refill, o.Plain, o.Pairs = 1+rnd.Intn(2), 16<<rnd.Intn(2), true, rnd.Intn(2) == 0
 		o.Weight = []int{0, 40, 160, 160, 1000}[rnd.Intn(5)]
 		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		for _, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
-			c := newRowParser(o, o.Ring)
+		for j, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
+			c := newRowParser(o, o.Ring).columnAt(j)
 			l := c.column(Split(column, o.Unit), -1)
 			got, want := c.planned(l), leastPrice(c, l)
 			if got < want {
@@ -151,15 +151,16 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 
 // TestASpanIsEachOfItsLengths compares span, which counts the first length on a
 // path, with a count of every length: every kind of token, at units in every
-// place of a ring, up and down in the order of equal prices.
+// place of a ring in either half of a page, up and down in the order of equal
+// prices.
 func TestASpanIsEachOfItsLengths(t *testing.T) {
 	rnd := rand.New(rand.NewSource(7))
 	kinds := []rowKind{rowLiterals, rowMatch, rowSkip, rowRepeat, rowLiteralMatch, rowAdded}
 	for range 20000 {
 		o := DefaultRowOptions()
 		o.Unit, o.Refill, o.Weight = 1+rnd.Intn(2), 16<<rnd.Intn(2), []int{0, 12, 160}[rnd.Intn(3)]
-		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		c := newRowParser(o, o.Ring)
+		o.Ring, o.Pairs = o.Refill*(2+rnd.Intn(256/o.Refill-1)), rnd.Intn(2) == 0
+		c := newRowParser(o, o.Ring).columnAt(rnd.Intn(2))
 		q, token := rnd.Intn(3*c.ring), rowToken{kind: kinds[rnd.Intn(len(kinds))]}
 		most := RowMatchMost
 		switch token.kind {

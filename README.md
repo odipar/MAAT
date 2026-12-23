@@ -67,7 +67,8 @@ through a ring in counted calls, as DTX does, and
 [MAAT_ring.S](68k/MAAT_ring.S) through a ring in calls of any size.
 [MAAT_fast.S](68k/MAAT_fast.S) decodes version 4 through a ring of at most
 256 bytes on a boundary of 256, in counted calls.
-[MAAT_rows.S](68k/MAAT_rows.S) reads version 5, a row a call.
+[MAAT_rows.S](68k/MAAT_rows.S) reads version 5, a row a call, with one ring
+in a page of 256 bytes or two.
 [doc/decoders.md](doc/decoders.md) defines the state and the sizes.
 
 ## The repository
