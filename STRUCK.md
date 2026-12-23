@@ -30,6 +30,7 @@ and their strings are left out.
 names
     decoder states
     Decoder states
+    Windows
 
 carried
     /org/maat/style/
