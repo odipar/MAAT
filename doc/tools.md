@@ -86,17 +86,19 @@ its prices are within 0.1% of the least.
     cd go && go build ./cmd/maat ./cmd/dmaat
 
 `go/cmd/maat` and `go/cmd/dmaat` read the flags of the Java tools and
-write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder` are
-the API, and `maat.JumpOptions` returns the options of `-f` at a unit
+write the same bytes; `maat.Pack`, `maat.Decode` and `maat.NewDecoder`
+are the API, and `maat.JumpOptions` returns the options of `-f` at a unit
 size, a ring and a refill. `maat.PackRows`, `maat.ReadRows` and
 `maat.DecodeRows` are those of version 5, with `maat.DefaultRowOptions`.
-GoParityTest packs and unpacks its inputs
-under eighteen sets of flags in both trees, the defaults and five sets of
-`-f` among them, and compares the files and the outputs. It packs the
-inputs with pack4 under eleven sets of switches, packs them again in the
-Java tree to the same bytes, and unpacks those files and the streams
-that break each rule of SPEC.md 3.9 in both trees. Under `-c` it packs and
-unpacks ten tables, and unpacks files that break each rule of SPEC.md 9.6.
+A `maat.RowPacking` packs the file of `maat.PackRows` in rounds of jobs,
+for a caller that runs the jobs in several programs, as a page does with
+its workers. GoParityTest packs and unpacks its inputs under eighteen
+sets of flags in both trees, the defaults and five sets of `-f` among
+them, and compares the files and the outputs. It packs the inputs with
+pack4 under eleven sets of switches, packs them again in the Java tree to
+the same bytes, and unpacks those files and the streams that break each
+rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks ten
+tables, and unpacks files that break each rule of SPEC.md 9.6.
 
 ## The C# tree
 
