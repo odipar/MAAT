@@ -292,9 +292,7 @@ bytes has a state of 3878 bytes, and 6510 with one ring a page.
 The offset byte of a match is added to the low byte of the write address. In
 the first half of a page the carry marks a source in the ring, as with one
 ring a page, and in the second half the overflow marks a source behind the
-ring's first byte. This second test costs 8 cycles for most tokens. Nine
-tunes with a ring of 96 bytes play at 2.6 to 11.8 cycles a row more than
-with one ring a page, 5.2 on average.
+ring's first byte. This second test costs 8 cycles for most tokens.
 
 test_maat_rows.py checks that every write is in these bytes, and that the
 cycles of every file are those the packer counts.

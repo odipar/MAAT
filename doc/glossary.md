@@ -29,6 +29,8 @@ The terms of this repository, in prose and in code.
 | refill | the units a reader writes at a time; at version 5, F bytes of one column |
 | turn | at version 5, the refill of one column, in the call that returns a row |
 | ring | the memory the output is written through, N bytes |
+| page | 256 bytes from a boundary of 256, with one ring of version 5 in it, or two of at most 128 bytes |
+| stride | at version 5, the bytes from one ring to the next: 256 with one ring a page, and 128 with two |
 | reach | M, the furthest a match goes back, in units |
 | period | P, the units a reader refills at a time |
 | cap | the most tokens that begin in one period |
