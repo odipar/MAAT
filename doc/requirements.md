@@ -64,8 +64,8 @@ two. test_maat_rows.py.
 
 R2.8. A pack of version 5 without a ring length has the one of the least
 price without calls, from 64 to 256 bytes. With `-pairs` the bytes of the
-state, and what calls save, are in the price. RowPackerTest,
-TestTwoRingsAPage.
+state are in the price, a byte as two of the file, and as one under `-plain`.
+RowPackerTest, TestTwoRingsAPage.
 
 ## R3. The decoders
 

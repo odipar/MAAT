@@ -90,6 +90,7 @@ final class RowFiles {
         out.add(new Table(List.of("-c5", "-k2", "-pairs", "-r100"), table(random, 5, 800)));
         out.add(new Table(List.of("-c11", "-k2", "-f16", "-m48", "-pairs", "-plain"),
                 table(random, 11, 500)));
+        out.add(new Table(List.of("-c9", "-pairs", "-plain"), table(random, 9, 900)));
         return out;
     }
 

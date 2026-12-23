@@ -33,10 +33,8 @@ bytes, and 16 by default. A loop does not need a rewind.
 `-pairs` is for a table of two columns or more, whose reader has a state for
 it alone. A ring of at most 128 bytes is then one of two in a page, and the
 bytes of the state ([decoders.md](decoders.md)) are in the price of each ring
-length the packer tries. That price is without calls, which save bytes of the
-file and not of the state, so the bytes of the state count twice in it, and
-once under `-plain`. The report has `two a page` behind the ring where the
-table is for the build of 128. Every build of 256 plays the file too.
+length the packer tries. The report has `two a page` behind the ring where
+the table is for the build of 128. Every build of 256 plays the file too.
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at
@@ -84,9 +82,10 @@ over the units of a column and whether a refill begins at the unit. The
 columns are written one after another, so a call replays tokens of the
 columns before, and the passes are those of `-f`. Without `-m` the program
 prices every ring length without calls, and the packer writes the one of
-the least price. Under `-pairs` it adds 160 times the bytes of the state,
-and subtracts what calls save, which is more at a short ring: on nine tunes
-22% of the price on average at 64 bytes and 11% at 256.
+the least price. Under `-pairs` it adds 320 times the bytes of the state: a
+byte of the state counts as two of the file, because calls lower the price of
+the file and not that of the state. Under `-plain`, without calls, it adds
+160 times those bytes.
 
 A match is tried at the longest offset of each kind of path, not at each
 offset. The Go tests compare the program with a search over every token:
@@ -109,7 +108,7 @@ sets of flags in both trees, the defaults and five sets of `-f` among
 them, and compares the files and the outputs. It packs the inputs with
 pack4 under eleven sets of switches, packs them again in the Java tree to
 the same bytes, and unpacks those files and the streams that break each
-rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks fourteen
+rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks fifteen
 tables, and unpacks files that break each rule of SPEC.md 9.6.
 
 ## The C# tree
