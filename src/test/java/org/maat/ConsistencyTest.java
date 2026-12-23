@@ -8,6 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -99,6 +102,59 @@ final class ConsistencyTest {
                 MaatFormat.signatureOf(0, RowFile.VERSION));
         assertTrue(Files.readString(Path.of("68k/MAAT_rows.S")).contains(line),
                 "MAAT_rows.S lacks " + line);
+    }
+
+    /** The code sizes README.md lists for a unit of 1 byte, a row a version. */
+    @Test
+    void everyDecoderIsTheSizeReadmeMdRecords() throws IOException, InterruptedException {
+        Matcher row = Pattern.compile("(?m)^\\| \\**(\\d)\\** \\|.*\\| \\[(MAAT_\\w+\\.S)\\]"
+                + "\\(68k/\\2\\) \\| ([\\d,]+) \\|").matcher(Files.readString(Path.of("README.md")));
+        List<Integer> versions = new ArrayList<>();
+        while (row.find()) {
+            int version = Integer.parseInt(row.group(1));
+            versions.add(version);
+            assertEquals(count(row.group(3)),
+                    assembled(row.group(2), 1, version == 3 || version == 4 ? 6 : 1),
+                    row.group(2) + " of version " + version);
+        }
+        assertEquals(List.of(5, 4, 3, 1), versions);
+    }
+
+    /**
+     * The graph of README.md: in each of its two panels the bars are to one
+     * scale, and the savings of the text are those of its last row against its
+     * first one.
+     */
+    @Test
+    void theGraphOfReadmeMdIsToScale() throws IOException {
+        Matcher bar = Pattern.compile("<path class=\"\\w+\" d=\"M(\\d+) \\d+h([\\d.]+)a4 4 .*\"/>\n"
+                + "<text[^>]*>([\\d,]+)</text>").matcher(Files.readString(Path.of("doc/ten-tunes.svg")));
+        Map<String, List<Integer>> panels = new TreeMap<>();
+        Map<String, Double> scales = new TreeMap<>();
+        while (bar.find()) {
+            int value = count(bar.group(3));
+            double wide = Double.parseDouble(bar.group(2)) + 4;
+            double scale = scales.computeIfAbsent(bar.group(1), at -> wide / value);
+            assertEquals(value * scale, wide, 0.11, "the bar of " + bar.group(3));
+            panels.computeIfAbsent(bar.group(1), at -> new ArrayList<>()).add(value);
+        }
+        String readme = Files.readString(Path.of("README.md")).replaceAll("\\s+", " ");
+        List<String> units = List.of(" less memory than with [ST4]", " fewer cycles. With one unit for both");
+        assertEquals(units.size(), panels.size(), "the panels of the graph");
+        int panel = 0;
+        for (List<Integer> values : panels.values()) {
+            assertEquals(5, values.size(), "the rows of the graph");
+            long saved = Math.round(100 - 100.0 * values.getLast() / values.getFirst());
+            assertTrue(readme.contains(saved + "%" + units.get(panel++)), "README.md lacks " + saved + "%");
+            for (int value : List.of(values.getFirst(), values.getLast())) {
+                assertTrue(readme.contains(String.format(Locale.ROOT, "%,d ", value)),
+                        "the text of the graph lacks " + value);
+            }
+        }
+    }
+
+    private static int count(String figure) {
+        return Integer.parseInt(figure.replace(",", ""));
     }
 
     /**
