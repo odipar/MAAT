@@ -68,9 +68,9 @@ final class RowFiles {
     /**
      * Tables for the parity tests, whose switches reach every branch of the
      * parse: both units and refills, a ring of the switches and one the packer
-     * selects, a loop longer than the ring and one that fits in it, calls to a
-     * depth of 1 and 6 and none, one column and the most, and columns whose
-     * last added match ends at its last row.
+     * selects, one ring a page and two, a loop longer than the ring and one
+     * that fits in it, calls to a depth of 1 and 6 and none, one column and the
+     * most, and columns whose last added match ends at its last row.
      */
     static List<Table> tables() {
         Random random = new Random(5);
@@ -85,6 +85,11 @@ final class RowFiles {
         out.add(new Table(List.of("-c18", "-k2", "-f16", "-m48", "-r296"), table(random, 18, 600)));
         out.add(new Table(List.of("-c256", "-f32", "-m64"), table(random, 256, 40)));
         out.add(new Table(List.of("-c2", "-m64"), ends(random)));
+        out.add(new Table(List.of("-c25", "-f32", "-pairs"), table(random, 25, 700)));
+        out.add(new Table(List.of("-c7", "-m128", "-pairs"), table(random, 7, 1100)));
+        out.add(new Table(List.of("-c5", "-k2", "-pairs", "-r100"), table(random, 5, 800)));
+        out.add(new Table(List.of("-c11", "-k2", "-f16", "-m48", "-pairs", "-plain"),
+                table(random, 11, 500)));
         return out;
     }
 

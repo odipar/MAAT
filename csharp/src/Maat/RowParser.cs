@@ -230,7 +230,8 @@ internal sealed class RowParser
         }
     }
 
-    private readonly RowCost cost;
+    private readonly RowCost[] halves; // of the even columns and of the odd ones
+    private RowCost cost;              // of the column in hand
     private readonly RowFile.Codes codes;
     private readonly int weight; // cycles a byte
     private readonly int depth;
@@ -264,14 +265,25 @@ internal sealed class RowParser
     private int replayFresh;
     private int replayCycles;
 
-    /// <summary>A parser for the options, at a ring of ring bytes. With the
-    /// parser of a pass it has the tokens of that pass.</summary>
+    /// <summary>A parser for the options, at a ring of ring bytes, before
+    /// column 0. With the parser of a pass it has the tokens of that
+    /// pass.</summary>
     internal RowParser(RowPacker.Options o, int ring, RowParser? before = null)
     {
         tokens = before?.tokens ?? [];
         firsts = before?.firsts ?? [];
         index = before?.index ?? [];
-        cost = new RowCost(o.Unit, o.Refill / o.Unit, ring / o.Unit);
+        RowCost At(RowHalf half) => new(o.Unit, o.Refill / o.Unit, ring / o.Unit, half);
+        if (o.Stride(ring) == RowFile.PairMost)
+        {
+            halves = [At(RowHalf.First), At(RowHalf.Second)];
+        }
+        else
+        {
+            RowCost whole = At(RowHalf.Whole);
+            halves = [whole, whole];
+        }
+        cost = halves[0];
         codes = RowFile.Codes.At(o.Unit);
         weight = o.Weight;
         depth = o.Depth;
@@ -285,9 +297,17 @@ internal sealed class RowParser
     internal static RowParser Planner(RowPacker.Options o, int ring, RowParser? before,
             Column column, int j)
     {
-        RowParser parser = new(o, ring, before);
+        RowParser parser = new RowParser(o, ring, before).ColumnAt(j);
         parser.Planned(column, before == null ? null : parser.FindCalls(column, j));
         return parser;
+    }
+
+    /// <summary>Sets the cycles to those of column j, and returns the
+    /// parser.</summary>
+    internal RowParser ColumnAt(int j)
+    {
+        cost = halves[j & 1];
+        return this;
     }
 
     /// <summary>A column with the matches of its units.</summary>

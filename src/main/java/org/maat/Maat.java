@@ -25,6 +25,7 @@ public final class Maat {
         int refill = 0;
         int columns = 0;
         boolean plain = false;
+        boolean pairs = false;
         boolean silent = false;
         int i = 0;
         for (; i < args.length && args[i].startsWith("-"); i++) {
@@ -33,6 +34,8 @@ public final class Maat {
                 silent = true;
             } else if (arg.equals("-plain")) {
                 plain = true;
+            } else if (arg.equals("-pairs")) {
+                pairs = true;
             } else if (arg.startsWith("-k")) {
                 unit = number(arg.substring(2), 1);
             } else if (arg.startsWith("-m")) {
@@ -55,8 +58,8 @@ public final class Maat {
         }
         if (i != args.length) {
             usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
-                                < input > output.maat
+                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
+                                [-silent] < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
                               whole number of them
@@ -78,6 +81,9 @@ public final class Maat {
                       -dD     Depth: at most D calls open at once; a span may
                               contain calls where D is above 1 (default 6)
                       -plain  Leave out copies and calls
+                      -pairs  Two rings a page (with -c): a ring of up to 128 bytes
+                              is for the reader of MAAT_STRIDE = 128, and without
+                              -m the best ring is that of the file with its state
                       -silent Leave the report off standard error""");
             return;
         }
@@ -87,8 +93,11 @@ public final class Maat {
         if ((refill > 0 || columns > 0) && period > 0) {
             throw error("-f and -c go without -p and -t");
         }
+        if (pairs && columns == 0) {
+            throw error("-pairs goes with -c");
+        }
         if (columns > 0) {
-            rows(columns, unit, reach, refill, loop, depth, plain, silent);
+            rows(columns, unit, reach, refill, loop, depth, plain, pairs, silent);
             return;
         }
         if (unit == 0) {
@@ -154,14 +163,14 @@ public final class Maat {
      * and a refill that are not set are 0, -1 and 0.
      */
     private static void rows(int columns, int unit, int reach, int refill, int loop, int depth,
-                             boolean plain, boolean silent) {
+                             boolean plain, boolean pairs, boolean silent) {
         RowPacker.Options o = RowPacker.Options.DEFAULT;
         int k = unit > 0 ? unit : o.unit();
         if (!RowFile.isUnitSize(k)) {
             throw error("unit size " + k + " is not 1 or 2");
         }
         o = o.at(k, reach > 0 ? reach * k : 0, refill > 0 ? refill * k : o.refill(),
-                loop >= 0 ? loop * k : -1).withDepth(depth).withPlain(plain);
+                loop >= 0 ? loop * k : -1).withDepth(depth).withPlain(plain).withPairs(pairs);
         if (!silent) {
             System.err.println("MAAT: a byte-coded LZ packer, format version " + RowFile.VERSION
                     + ", by Robbert van Dalen");
@@ -194,11 +203,12 @@ public final class Maat {
         }
         if (!silent) {
             System.err.printf(Locale.ROOT, "Packed %s of %s%s into %d (%.1f%%): a ring of %d"
-                    + " bytes, %s, %d calls %d deep%s%n", count(columns, "column", "columns"),
+                    + " bytes%s, %s, %d calls %d deep%s%n", count(columns, "column", "columns"),
                     count(size, "byte", "bytes"),
                     result.size() == size ? "" : " padded to " + result.size(),
                     result.file().length, 100.0 * result.file().length / input.length,
-                    result.ring(), count(result.tokens(), "token", "tokens"), result.calls(),
+                    result.ring(), result.stride() == RowFile.PAIR_MOST ? ", two a page" : "",
+                    count(result.tokens(), "token", "tokens"), result.calls(),
                     result.depth(), loop >= 0 ? ", loops from unit " + loop : "");
         }
     }

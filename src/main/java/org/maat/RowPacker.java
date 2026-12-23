@@ -37,6 +37,12 @@ public final class RowPacker {
      * <p>The parse finds the least price: {@code weight} cycles a byte, plus
      * the cycles of the reader.
      *
+     * <p>{@code pairs} is for a table whose reader has a state for it alone: a
+     * ring of up to {@link RowFile#PAIR_MOST} bytes is one of two in a page,
+     * which is the reader's build of MAAT_STRIDE = 128, and for a ring of 0
+     * the bytes of the state are in the price of each length. Every reader of
+     * version 5 reads the file.
+     *
      * @param unit   k, 1 or 2
      * @param ring   N in bytes, a multiple of the refill from two of them to
      *               256, or 0 for the ring length of the least price: each
@@ -51,29 +57,44 @@ public final class RowPacker {
      * @param passes the passes of the parse, each planned with the calls the
      *               pass before found
      * @param plain  whether the calls are left out
+     * @param pairs  whether a short ring is one of two in a page
      */
     public record Options(int unit, int ring, int refill, int loop, int weight, int depth,
-                          int tries, int passes, boolean plain) {
+                          int tries, int passes, boolean plain, boolean pairs) {
 
         /**
          * k = 1, a refill of 16 bytes and the ring length of the least price,
          * without a loop.
          */
         public static final Options DEFAULT =
-                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false);
+                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false);
 
         /** These options at a unit size, a ring, a refill and a loop point. */
         public Options at(int unit, int ring, int refill, int loop) {
-            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain);
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    pairs);
         }
 
         public Options withDepth(int value) {
-            return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain);
+            return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain,
+                    pairs);
         }
 
         /** These options without calls, where {@code value} is true. */
         public Options withPlain(boolean value) {
-            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value);
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value,
+                    pairs);
+        }
+
+        /** These options with two rings a page, where {@code value} is true. */
+        public Options withPairs(boolean value) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    value);
+        }
+
+        /** The bytes from one ring to the next in the reader of a file, at a ring of so many bytes. */
+        int stride(int ring) {
+            return pairs && ring <= RowFile.PAIR_MOST ? RowFile.PAIR_MOST : RowFile.RING_MOST;
         }
 
         /** The reason the options are an error for columns of {@code size} bytes, or an empty string. */
@@ -112,9 +133,10 @@ public final class RowPacker {
      * @param depth  D
      * @param cycles the cycles of the turns of the columns, from the first
      *               refill to the last one a table without a loop has
+     * @param stride the MAAT_STRIDE of the reader these are the cycles of
      */
     public record Result(byte[] file, int unit, int ring, int refill, int size, int stream,
-                         int tokens, int calls, int depth, long cycles) {}
+                         int tokens, int calls, int depth, long cycles, int stride) {}
 
     /**
      * Packs the columns of a table, all of one length, reads the file back,
@@ -155,19 +177,20 @@ public final class RowPacker {
                 p.starts(), p.stream());
         check(file, columns);
         return new Result(file, o.unit(), ring, o.refill(), padded, p.stream().length, p.tokens(),
-                p.calls(), p.depth(), p.cycles());
+                p.calls(), p.depth(), p.cycles(), o.stride(ring));
     }
 
-    /** The ring length of the least price without calls, the shortest of equal ones. */
+    /** The ring length of the least price, the shortest of equal ones. */
     private static int bestRing(int[][] units, Options o, int loop) {
         long[] prices = IntStream.rangeClosed(0, (RowFile.RING_MOST - RING_LEAST) / o.refill())
                 .parallel().mapToLong(i -> {
-                    RowParser parser = new RowParser(o, RING_LEAST + i * o.refill());
+                    int ring = RING_LEAST + i * o.refill();
+                    RowParser parser = new RowParser(o, ring);
                     long price = 0;
-                    for (int[] column : units) {
-                        price += parser.planned(parser.column(column, loop), null);
+                    for (int j = 0; j < units.length; j++) {
+                        price += parser.at(j).planned(parser.column(units[j], loop), null);
                     }
-                    return price;
+                    return o.pairs() ? withState(price, units.length, o, ring) : price;
                 }).toArray();
         int best = 0;
         for (int i = 0; i < prices.length; i++) {
@@ -176,6 +199,20 @@ public final class RowPacker {
             }
         }
         return RING_LEAST + best * o.refill();
+    }
+
+    /**
+     * The price of a table with its state, from the one without calls. Calls
+     * save more of it at a short ring, where a match reaches less far: on
+     * nine tunes 22% on average at 64 bytes and 11% at 256. The state is that
+     * of four calls open at once: the passes behind define D, 2 to 4 for most
+     * tables.
+     */
+    private static long withState(long price, int columns, Options o, int ring) {
+        int depth = o.plain() ? 0 : Math.min(o.depth(), 4);
+        long left = o.plain() ? price : price - price * (85 + 10500 / ring) / 1000;
+        return left + (long) o.weight()
+                * RowFile.stateBytes(columns, depth, o.refill(), ring, o.stride(ring));
     }
 
     /**
@@ -214,7 +251,7 @@ public final class RowPacker {
                     plans.add(plan(o, ring, before, columns[next], next));
                 }
                 starts[j] = parser.stream.size();
-                parser.written(columns[j], plans.remove().join());
+                parser.at(j).written(columns[j], plans.remove().join());
             }
             before = parser;
             if (kept != null && parser.price >= kept.price()) {

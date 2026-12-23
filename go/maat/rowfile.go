@@ -101,7 +101,7 @@ func RowStateBytes(columns, depth, period, ring, stride int) int {
 		if ring+size > RowPairMost {
 			apart(parts, size)
 		}
-		if ring+size > RowPairMost || ring+size+frame*depth > RowPairMost {
+		if ring+size+frame*depth > RowPairMost {
 			apart(parts, frame*depth)
 		}
 	}

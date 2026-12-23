@@ -62,17 +62,14 @@ func (r *RowPacking) loop() int {
 }
 
 // rings is the number of ring lengths that are tried, ring a length of them,
-// and leastRing the one of the least price, the shortest of equal ones. With
-// Pairs a price has the bytes of the state too. The prices are those of a
-// table without calls, and the state is that of rowRingDepth of them.
+// and leastRing the one of the least price, the shortest of equal ones.
 func (r *RowPacking) rings() int     { return (RowRingMost-rowRingLeast)/r.o.Refill + 1 }
 func (r *RowPacking) ring(i int) int { return rowRingLeast + i*r.o.Refill }
 func (r *RowPacking) leastRing(prices []int) int {
 	best, least := 0, never
 	for i, price := range prices {
-		if ring := r.ring(i); r.o.Pairs {
-			price += r.o.Weight * RowStateBytes(len(r.columns), r.stateDepth(), r.o.Refill, ring,
-				r.o.stride(ring))
+		if r.o.Pairs {
+			price = r.withState(price, r.ring(i))
 		}
 		if price < least {
 			best, least = i, price
@@ -81,15 +78,18 @@ func (r *RowPacking) leastRing(prices []int) int {
 	return r.ring(best)
 }
 
-// rowRingDepth is the calls open at once in the state leastRing prices: most
-// tables have 2 to 4.
-const rowRingDepth = 4
-
-func (r *RowPacking) stateDepth() int {
-	if r.o.Plain {
-		return 0
+// withState is the price of a table with its state, from the one without
+// calls. Calls save more of it at a short ring, where a match reaches less
+// far: on nine tunes 22% on average at 64 bytes and 11% at 256. The state is
+// that of four calls open at once: the passes behind define D, 2 to 4 for
+// most tables.
+func (r *RowPacking) withState(price, ring int) int {
+	depth := 0
+	if !r.o.Plain {
+		depth = min(r.o.Depth, 4)
+		price -= price * (85 + 10500/ring) / 1000
 	}
-	return min(r.o.Depth, rowRingDepth)
+	return price + r.o.Weight*RowStateBytes(len(r.columns), depth, r.o.Refill, ring, r.o.stride(ring))
 }
 
 // rowRingJobs is the jobs of a column in the round of the ring lengths, each

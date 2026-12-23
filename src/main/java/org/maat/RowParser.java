@@ -249,7 +249,8 @@ final class RowParser {
         }
     }
 
-    private final RowCost cost;
+    private final RowCost[] halves; // of the even columns and of the odd ones
+    private RowCost cost;           // of the column in hand
     private final RowFile.Codes codes;
     private final int weight; // cycles a byte
     private final int depth;
@@ -279,7 +280,7 @@ final class RowParser {
     private int replayFresh;
     private int replayCycles;
 
-    /** A parser for the options, at a ring of {@code ring} bytes. */
+    /** A parser for the options, at a ring of {@code ring} bytes, before column 0. */
     RowParser(RowPacker.Options o, int ring) {
         this(o, ring, new ArrayList<>(), new ArrayList<>(), new HashMap<>());
     }
@@ -289,7 +290,16 @@ final class RowParser {
         this.tokens = tokens;
         this.firsts = firsts;
         this.index = index;
-        cost = new RowCost(o.unit(), o.refill() / o.unit(), ring / o.unit());
+        int units = ring / o.unit();
+        int turn = o.refill() / o.unit();
+        if (o.stride(ring) == RowFile.PAIR_MOST) {
+            halves = new RowCost[] {new RowCost(o.unit(), turn, units, RowCost.Half.FIRST),
+                    new RowCost(o.unit(), turn, units, RowCost.Half.SECOND)};
+        } else {
+            RowCost whole = new RowCost(o.unit(), turn, units, RowCost.Half.WHOLE);
+            halves = new RowCost[] {whole, whole};
+        }
+        cost = halves[0];
         codes = RowFile.Codes.at(o.unit());
         weight = o.weight();
         depth = o.depth();
@@ -305,13 +315,19 @@ final class RowParser {
     static RowParser planner(RowPacker.Options o, int ring, @Nullable RowParser before,
                              Column column, int j) {
         if (before == null) {
-            RowParser parser = new RowParser(o, ring);
+            RowParser parser = new RowParser(o, ring).at(j);
             parser.planned(column, null);
             return parser;
         }
-        RowParser parser = new RowParser(o, ring, before.tokens, before.firsts, before.index);
+        RowParser parser = new RowParser(o, ring, before.tokens, before.firsts, before.index).at(j);
         parser.planned(column, parser.findCalls(column, j));
         return parser;
+    }
+
+    /** Sets the cycles to those of column {@code j}, and returns the parser. */
+    RowParser at(int j) {
+        cost = halves[j & 1];
+        return this;
     }
 
     /** A column with the matches of its units. */

@@ -16,8 +16,11 @@ public sealed record RowFile(int Unit, int Size, int Loop, int Ring, int Refill,
     /// <summary>The version of a file of columns.</summary>
     public const int Version = 5;
 
-    /// <summary>The longest ring, in bytes.</summary>
+    /// <summary>The longest ring, in bytes, and a page.</summary>
     public const int RingMost = 256;
+
+    /// <summary>The longest ring of two in a page, and half a page.</summary>
+    public const int PairMost = 128;
 
     /// <summary>The most columns of a file.</summary>
     public const int ColumnsMost = 256;
@@ -45,6 +48,42 @@ public sealed record RowFile(int Unit, int Size, int Loop, int Ring, int Refill,
     /// <summary>Whether refill is the bytes of a refill of version 5, 16 or
     /// 32.</summary>
     public static bool IsRefill(int refill) => refill is 16 or 32;
+
+    /// <summary>The bytes of a state of 68k/MAAT_rows.S, enough at any even
+    /// address (doc/decoders.md): for a number of columns, D, the rows of a
+    /// refill and a ring in bytes, with one ring a page at a stride of
+    /// RingMost and two at PairMost.</summary>
+    public static int StateBytes(int columns, int depth, int period, int ring, int stride)
+    {
+        const int Fields = 16, Block = 30, Address = 4;
+        int frames = 8 * depth;
+        int turns = Address * (Math.Max(period - columns, 1) + 1);
+        int longer = Math.Max(columns - period, 0); // the blocks with an address more
+        int largest, beside;
+        if (stride == RingMost)
+        {
+            largest = Block + frames + (longer > 0 ? Address : 0);
+            beside = largest > RingMost - ring
+                    ? columns * (Block + frames) + Address * longer : largest;
+            return Fields + RingMost * (columns - 1) + ring
+                    + Math.Max(RingMost - 2, turns + beside + largest - 2);
+        }
+        largest = beside = turns; // the parts that are not behind a ring
+        foreach ((int parts, int size) in new[] { (columns - longer, Block), (longer, Block + Address) })
+        {
+            if (parts > 0 && ring + size > PairMost)
+            {
+                beside += parts * size;
+                largest = Math.Max(largest, size);
+            }
+            if (parts > 0 && ring + size + frames > PairMost)
+            {
+                beside += parts * frames;
+                largest = Math.Max(largest, frames);
+            }
+        }
+        return Fields + PairMost * columns + Math.Max(RingMost - 2, beside + largest - 2);
+    }
 
     /// <summary>The lengths in units that the odd control bytes of version 5
     /// select at a unit size: a literal run of 1 to Literals, a repeat of 1 to

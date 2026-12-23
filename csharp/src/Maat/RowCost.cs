@@ -21,6 +21,15 @@ internal enum RowKind : byte
 /// token of its span in N and Off.</summary>
 internal readonly record struct RowToken(RowKind Kind, int N, int Off, int Add);
 
+/// <summary>Where in its page a ring is: with one ring a page, or the first or
+/// the second one of two.</summary>
+internal enum RowHalf : byte
+{
+    Whole,
+    First,
+    Second,
+}
+
 /// <summary>
 /// The cycles of 68k/MAAT_rows.S, path by path: the parse of version 5 weighs
 /// them with the bytes, and 68k/test/emu/test_maat_rows.py measures them. A
@@ -33,7 +42,9 @@ internal sealed class RowCost
     internal readonly int Refill;   // in units
     internal readonly int Ring;     // in units
     internal readonly bool Bytes;   // k = 1
-    private readonly bool below;    // a ring below 256 bytes
+    private readonly RowHalf half;
+    private readonly bool below;    // a ring that ends before its page, or its half of one
+    private readonly int near;      // the second test of a source in the ring: 0, or 8 with two rings a page
 
     /// <summary>By offset, the cycles of whole refills over two rounds of the
     /// ring.</summary>
@@ -42,13 +53,15 @@ internal sealed class RowCost
     /// <summary>The refills of the section in hand end here.</summary>
     internal int Last { get; set; }
 
-    internal RowCost(int unit, int refill, int ring)
+    internal RowCost(int unit, int refill, int ring, RowHalf half)
     {
         Unit = unit;
         Refill = refill;
         Ring = ring;
         Bytes = unit == 1;
-        below = ring * unit < 256;
+        this.half = half;
+        below = ring * unit < Most(half);
+        near = half == RowHalf.Whole ? 0 : 8;
         int turns = ring / refill;
         rounds = new int[ring][];
         for (int off = 0; off < ring; off++)
@@ -60,6 +73,10 @@ internal sealed class RowCost
             }
         }
     }
+
+    /// <summary>The longest ring at a place in its page, in bytes.</summary>
+    internal static int Most(RowHalf half) =>
+            half == RowHalf.Whole ? RowFile.RingMost : RowFile.PairMost;
 
     private int IfBytes(int cycles) => Bytes ? cycles : 0;
 
@@ -79,11 +96,31 @@ internal sealed class RowCost
         int size = Refill * Unit;
         // a match read byte by byte has a round of the ring or more in hand
         return Slow(off) ? 166 + From(p, off, Ring + Refill, Refill).Cycles
-                : off * Unit == 1 ? 228 + 3 * size + (p == 0 ? 10 : 0)
-                : off * Unit == 2 ? 198 + 3 * size + (p == 0 ? 10 : 0)
-                : p >= off ? 180 + 5 * size
-                : p - off + Refill <= 0 ? 216 + 5 * size
-                : 300 + 6 * size; // maat_match_split
+                : off * Unit == 1 ? 228 + 3 * size + Fills(p)
+                : off * Unit == 2 ? 198 + 3 * size + Fills(p)
+                : p >= off ? 180 + 5 * size + near
+                : p - off + Refill <= 0 ? 216 + 5 * size + Far(p, Refill) + near
+                : 300 + 6 * size + Far(p, Refill) + near; // maat_match_split
+    }
+
+    /// <summary>The tests of maat_fill1 and maat_fill2 for a source before the
+    /// refill, beside those in the ring with one ring a page.</summary>
+    private int Fills(int p) => p > 0 ? near
+            : half == RowHalf.Whole ? 10 : half == RowHalf.First ? 12 : 18;
+
+    /// <summary>The second test for a source behind the ring's first byte, of
+    /// a token at unit q with a budget of g. The first test finds it in the
+    /// first half of a page, and the second one in the second half. A token at
+    /// the end of a ring of a half has its address in the other
+    /// half.</summary>
+    private int Far(int q, int g)
+    {
+        bool second = half == RowHalf.Second;
+        if (q % Ring == 0 && g == 0 && half != RowHalf.Whole && !below)
+        {
+            second = !second;
+        }
+        return second ? 8 : 0;
     }
 
     /// <summary>Whether a match in hand reads its bytes one by one, at
@@ -102,8 +139,9 @@ internal sealed class RowCost
             n <= g ? (36 + 12 * n, -1) : (148 + 12 * g + Cut(off), n - g);
 
     /// <summary>The place in the ring where a token writes unit q. A token
-    /// read with no budget left at the end of a ring below 256 bytes writes at
-    /// that end: the address wraps in the next refill.</summary>
+    /// read with no budget left at the end of a ring that ends before its
+    /// page, or before its half of one, writes at that end: the address wraps
+    /// in the next refill.</summary>
     private int At(int q, int g)
     {
         int p = q % Ring;
@@ -123,9 +161,9 @@ internal sealed class RowCost
         {
             cycles += 26;
         }
-        else
+        else // and maat_from, for the units at the ring's first byte
         {
-            cycles += 66 + 12 * end;
+            cycles += 66 + 12 * end + near;
             n -= end;
             g -= end;
         }
@@ -138,17 +176,17 @@ internal sealed class RowCost
     {
         bool inside = At(q, g) >= off;
         (int cycles, int left) = inside ? In(off, n, g) : Low(q, off, n, g);
-        return (cycles + (inside ? 20 : 32), left);
+        return (cycles + (inside ? 20 + near : 32 + Far(q, g)), left);
     }
 
     /// <summary>maat_add.</summary>
     private (int Cycles, int Left) Add(int q, int off, int n, int g, int by)
     {
-        int p = At(q, g), cycles = 16;
+        int p = At(q, g), cycles = 16 + near;
         if (p < off)
         {
             int end = off - p;
-            cycles = 54 + IfBytes(4);
+            cycles = 54 + IfBytes(4) + Far(q, g);
             if (n <= end)
             {
                 cycles += 10;
@@ -211,9 +249,9 @@ internal sealed class RowCost
         }
         cycles += kind == RowKind.Skip ? ReadsFirst
                 : kind == RowKind.Literals ? 158 + 12 * left
-                : q % Ring >= off ? 176 + 12 * left
-                : left == 0 ? 174
-                : 194 + Low(q, off, left, r).Cycles;
+                : q % Ring >= off ? 176 + 12 * left + near
+                : left == 0 ? 174 + Far(q, r)
+                : 194 + Far(q, r) + Low(q, off, left, r).Cycles;
         return (cycles, q + left, fresh);
     }
 
@@ -234,12 +272,12 @@ internal sealed class RowCost
             {
                 if (p >= off || p + r <= off)
                 {
-                    cycles += 192 + 10 * r * Unit + (p < off ? 36 : 0);
+                    cycles += 192 + 10 * r * Unit + (p < off ? 36 + Far(q, r) : 0) + near;
                     q += r;
                     left -= r;
                     continue;
                 }
-                cycles += 152;
+                cycles += 152 + Far(q, r) + near;
             }
             else
             {
@@ -297,6 +335,7 @@ internal sealed class RowCost
         }
         int n = t.N, off = t.Off;
         bool inside = At(q, g) >= off;
+        int test = inside ? near : Far(q, g);
         switch (t.Kind)
         {
             case RowKind.Added:
@@ -313,13 +352,13 @@ internal sealed class RowCost
             case RowKind.Skip:
                 return Skipped(n > RowFile.MatchMost ? 130 + IfBytes(20) : 92, q, n, g);
             case RowKind.Match when n > RowFile.MatchMost:
-                return After(100 + (inside ? 36 : 0) + IfBytes(20), From(q, off, n, g), t.Kind,
-                        off, q, n, g);
+                return After(100 + (inside ? 36 : 0) + IfBytes(20) + test, From(q, off, n, g),
+                        t.Kind, off, q, n, g);
             case RowKind.Match when !inside:
-                return After(94, Low(q, off, n, g), t.Kind, off, q, n, g);
+                return After(94 + test, Low(q, off, n, g), t.Kind, off, q, n, g);
             case RowKind.Match:
-                return n <= g ? (80 + 12 * n, q + n, 0)
-                        : Cut(232 + 12 * g + Cut(off), t.Kind, off, q + g, n - g);
+                return n <= g ? (80 + test + 12 * n, q + n, 0)
+                        : Cut(232 + test + 12 * g + Cut(off), t.Kind, off, q + g, n - g);
             case RowKind.Repeat:
                 return After(118, From(q, 1, n, g), RowKind.Match, 1, q, n, g);
             case RowKind.Literals:
@@ -346,10 +385,10 @@ internal sealed class RowCost
         }
         if (n <= g)
         {
-            return off > 0 && (q + 1) % Ring >= off ? (128 + 12 * n, q + n, 0)
+            return off > 0 && (q + 1) % Ring >= off ? (128 + near + 12 * n, q + n, 0)
                     : off == 0 ? Skipped(150, q + 1, n - 1, g - 1)
-                    : After(152, Low(q + 1, off, n - 1, g - 1), RowKind.Match, off, q + 1, n - 1,
-                            g - 1);
+                    : After(152 + Far(q + 1, g - 1), Low(q + 1, off, n - 1, g - 1),
+                            RowKind.Match, off, q + 1, n - 1, g - 1);
         }
         return off == 0 ? Skipped(160, q + 1, n - 1, g - 1) // maat_lmcut
                 : After(130, From(q + 1, off, n - 1, g - 1), RowKind.Match, off, q + 1, n - 1,

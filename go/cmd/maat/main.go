@@ -12,8 +12,8 @@ import (
 	"github.com/odipar/maat/go/maat"
 )
 
-const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [-plain] [-silent]
-            < input > output.maat
+const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
+            [-silent] < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -35,6 +35,9 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF]] [-rR] [-dD] [
   -dD     Depth: at most D calls open at once; a span may
           contain calls where D is above 1 (default 6)
   -plain  Leave out copies and calls
+  -pairs  Two rings a page (with -c): a ring of up to 128 bytes
+          is for the reader of MAAT_STRIDE = 128, and without
+          -m the best ring is that of the file with its state
   -silent Leave the report off standard error`
 
 func fail(message string) {
@@ -64,7 +67,7 @@ const unitSize, ring = 2, 256
 func main() {
 	unit, reach, period, capped, loop := 0, -1, 0, 0, -1
 	depth, refill, columns := maat.Depth, 0, 0
-	plain, silent := false, false
+	plain, pairs, silent := false, false, false
 	args := os.Args[1:]
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
@@ -74,6 +77,8 @@ func main() {
 			silent = true
 		case arg == "-plain":
 			plain = true
+		case arg == "-pairs":
+			pairs = true
 		case strings.HasPrefix(arg, "-k"):
 			unit = number(arg[2:], 1)
 		case strings.HasPrefix(arg, "-m"):
@@ -104,8 +109,11 @@ func main() {
 	if (refill > 0 || columns > 0) && period > 0 {
 		fail("-f and -c go without -p and -t")
 	}
+	if pairs && columns == 0 {
+		fail("-pairs goes with -c")
+	}
 	if columns > 0 {
-		rows(columns, unit, reach, refill, loop, depth, plain, silent)
+		rows(columns, unit, reach, refill, loop, depth, plain, pairs, silent)
 		return
 	}
 	if unit == 0 {
@@ -174,9 +182,9 @@ func main() {
 
 // rows packs the columns of a table to a file of version 5. A unit, a reach
 // and a refill that are not set are 0, -1 and 0.
-func rows(columns, unit, reach, refill, loop, depth int, plain, silent bool) {
+func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bool) {
 	o := maat.DefaultRowOptions()
-	o.Depth, o.Plain = depth, plain
+	o.Depth, o.Plain, o.Pairs = depth, plain, pairs
 	if unit > 0 {
 		o.Unit = unit
 	}
@@ -218,15 +226,18 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, silent bool) {
 	if silent {
 		return
 	}
-	padded, looping := "", ""
+	padded, paired, looping := "", "", ""
+	if result.Stride == maat.RowPairMost {
+		paired = ", two a page"
+	}
 	if result.Size != size {
 		padded = fmt.Sprintf(" padded to %d", result.Size)
 	}
 	if loop >= 0 {
 		looping = fmt.Sprintf(", loops from unit %d", loop)
 	}
-	fmt.Fprintf(os.Stderr, "Packed %s of %s%s into %d (%.1f%%): a ring of %d bytes, %s, %d calls %d deep%s\n",
+	fmt.Fprintf(os.Stderr, "Packed %s of %s%s into %d (%.1f%%): a ring of %d bytes%s, %s, %d calls %d deep%s\n",
 		count(columns, "column", "columns"), count(size, "byte", "bytes"), padded, len(result.File),
-		100.0*float64(len(result.File))/float64(len(input)), result.Ring,
+		100.0*float64(len(result.File))/float64(len(input)), result.Ring, paired,
 		count(result.Tokens, "token", "tokens"), result.Calls, result.Depth, looping)
 }

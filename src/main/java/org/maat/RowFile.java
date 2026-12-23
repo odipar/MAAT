@@ -32,8 +32,11 @@ public record RowFile(int unit, int size, int loop, int ring, int refill, int de
     /** The version of a file of columns. */
     public static final int VERSION = 5;
 
-    /** The longest ring, in bytes. */
+    /** The longest ring, in bytes, and a page. */
     public static final int RING_MOST = 256;
+
+    /** The longest ring of two in a page, and half a page. */
+    public static final int PAIR_MOST = 128;
 
     /** The most columns of a file. */
     public static final int COLUMNS_MOST = 256;
@@ -61,6 +64,48 @@ public record RowFile(int unit, int size, int loop, int ring, int refill, int de
     /** Whether {@code refill} is the bytes of a refill of version 5, 16 or 32. */
     public static boolean isRefill(int refill) {
         return refill == 16 || refill == 32;
+    }
+
+    /**
+     * The bytes of a state of 68k/MAAT_rows.S, enough at any even address
+     * (doc/decoders.md), with one ring a page at a stride of {@link #RING_MOST}
+     * and two at {@link #PAIR_MOST}.
+     *
+     * @param columns the number of columns
+     * @param depth   D
+     * @param period  the rows of a refill
+     * @param ring    N in bytes
+     * @param stride  the bytes from one ring to the next
+     */
+    public static int stateBytes(int columns, int depth, int period, int ring, int stride) {
+        int fields = 16;
+        int block = 30;
+        int frames = 8 * depth;
+        int address = 4;
+        int turns = address * (Math.max(period - columns, 1) + 1);
+        int longer = Math.max(columns - period, 0); // the blocks with an address more
+        if (stride == RING_MOST) {
+            int largest = block + frames + (longer > 0 ? address : 0);
+            int beside = largest > RING_MOST - ring
+                    ? columns * (block + frames) + address * longer : largest;
+            return fields + RING_MOST * (columns - 1) + ring
+                    + Math.max(RING_MOST - 2, turns + beside + largest - 2);
+        }
+        int beside = turns; // the parts that are not behind a ring
+        int largest = turns;
+        for (int part = 0; part < 2; part++) {
+            int parts = part == 0 ? columns - longer : longer;
+            int size = part == 0 ? block : block + address;
+            if (parts > 0 && ring + size > PAIR_MOST) {
+                beside += parts * size;
+                largest = Math.max(largest, size);
+            }
+            if (parts > 0 && ring + size + frames > PAIR_MOST) {
+                beside += parts * frames;
+                largest = Math.max(largest, frames);
+            }
+        }
+        return fields + PAIR_MOST * columns + Math.max(RING_MOST - 2, beside + largest - 2);
     }
 
     /**

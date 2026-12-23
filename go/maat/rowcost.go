@@ -145,8 +145,8 @@ func (c *rowCost) in(off, n, g int) (cycles, left int) {
 }
 
 // at is the place in the ring where a token writes unit q. A token read with
-// no budget left at the end of a ring below 256 bytes writes at that end: the
-// address wraps in the next refill.
+// no budget left at the end of a ring that ends before its page, or before its
+// half of one, writes at that end: the address wraps in the next refill.
 func (c *rowCost) at(q, g int) int {
 	p := q % c.ring
 	if p == 0 && g == 0 && c.short {
