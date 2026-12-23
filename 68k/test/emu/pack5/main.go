@@ -3,10 +3,11 @@
 // the columns, one after another, and standard output the file. The cycles
 // the packer counts go to standard error.
 //
-//	pack5 [-cN] [-kK] [-nN] [-fF] [-rR] [-wW] [-dD] [-passesN] [-plain]
+//	pack5 [-cN] [-kK] [-nN] [-fF] [-rR] [-wW] [-dD] [-passesN] [-plain] [-pairs]
 //
 // -c is the number of columns, -k the unit size, -n the ring and -f the
-// refill in bytes, and -r the byte of a column where the loop begins.
+// refill in bytes, and -r the byte of a column where the loop begins. The
+// state on standard error is that of values of a byte.
 package main
 
 import (
@@ -28,8 +29,8 @@ func main() {
 		{"-r", &o.Loop}, {"-w", &o.Weight}, {"-d", &o.Depth}}
 arguments:
 	for _, arg := range os.Args[1:] {
-		if arg == "-plain" {
-			o.Plain = true
+		if arg == "-plain" || arg == "-pairs" {
+			o.Plain, o.Pairs = o.Plain || arg == "-plain", o.Pairs || arg == "-pairs"
 			continue
 		}
 		for _, field := range fields {
@@ -54,8 +55,9 @@ arguments:
 	}
 	result, err := maat.PackRows(table, o)
 	check(err)
-	fmt.Fprintf(os.Stderr, "ring %d stream %d tokens %d calls %d depth %d cycles %d\n", result.Ring,
-		result.Stream, result.Tokens, result.Calls, result.Depth, result.Cycles)
+	fmt.Fprintf(os.Stderr, "ring %d stream %d tokens %d calls %d depth %d cycles %d stride %d state %d\n",
+		result.Ring, result.Stream, result.Tokens, result.Calls, result.Depth, result.Cycles,
+		result.Stride, maat.RowStateBytes(columns, result.Depth, result.Refill, result.Ring, result.Stride))
 	_, err = os.Stdout.Write(result.File)
 	check(err)
 }

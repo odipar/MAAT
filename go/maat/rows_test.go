@@ -3,6 +3,7 @@ package maat
 import (
 	"bytes"
 	"math/rand"
+	"reflect"
 	"testing"
 )
 
@@ -219,9 +220,15 @@ func TestASpanIsEachOfItsLengths(t *testing.T) {
 // its bytes one by one with those of its first refill and of the rest: the
 // refills with a round of the ring behind them come from a table.
 func TestAMatchInHandIsEachOfItsRefills(t *testing.T) {
+	for _, half := range []rowHalf{rowWhole, rowFirst, rowSecond} {
+		inHandByRefills(t, half)
+	}
+}
+
+func inHandByRefills(t *testing.T, half rowHalf) {
 	for _, refill := range []int{16, 32} {
-		for ring := 2 * refill; ring <= RowRingMost; ring += refill {
-			c := newRowCost(1, refill, ring)
+		for ring := 2 * refill; ring <= half.most(); ring += refill {
+			c := newRowCost(1, refill, ring, half)
 			c.last = never
 			for off := 3; off < ring; off += 2 {
 				for q := 0; q < ring; q += refill {
@@ -262,6 +269,60 @@ func TestEveryTableReadsBackInRows(t *testing.T) {
 					readsBackInRows(t, table, o)
 				}
 			}
+		}
+	}
+}
+
+// TestTwoRingsAPage packs tables for two rings a page: a ring of up to 128
+// bytes costs more cycles than one ring a page, a longer one packs to the same
+// file, and the bytes of the state lead to a short ring for many columns of a
+// few rows.
+func TestTwoRingsAPage(t *testing.T) {
+	rnd := rand.New(rand.NewSource(29))
+	for _, unit := range []int{1, 2} {
+		table := rowTable(rnd, 5, 700)
+		for _, ring := range []int{64, 96, 128, 160, 256} {
+			o := DefaultRowOptions()
+			o.Unit, o.Refill, o.Ring = unit, 32, ring
+			one, err := PackRows(table, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Pairs = true
+			readsBackInRows(t, table, o)
+			two, err := PackRows(table, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case ring > RowPairMost:
+				if one.Stride != RowRingMost || !reflect.DeepEqual(one, two) {
+					t.Errorf("a ring of %d bytes packs in another way with Pairs", ring)
+				}
+			case one.Stride != RowRingMost || two.Stride != RowPairMost || two.Cycles <= one.Cycles:
+				t.Errorf("a ring of %d bytes: %d cycles at a stride of %d, and %d at %d", ring, two.Cycles,
+					two.Stride, one.Cycles, one.Stride)
+			}
+		}
+	}
+	table := rowTable(rnd, 40, 64)
+	o := DefaultRowOptions()
+	o.Refill, o.Pairs = 32, true
+	if r, err := PackRows(table, o); err != nil || r.Ring > RowPairMost {
+		t.Errorf("40 short columns have a ring of %d bytes: %v", r.Ring, err)
+	}
+}
+
+// TestRowStateBytes compares sizes of the state with those of the reader's
+// rig (68k/test/emu/test_maat_rows.py).
+func TestRowStateBytes(t *testing.T) {
+	for _, c := range []struct{ columns, depth, period, ring, stride, bytes int }{
+		{1, 0, 16, 32, 256, 302}, {25, 3, 32, 192, 256, 6606}, {33, 4, 32, 256, 256, 10586}, {40, 255, 8, 64, 256, 95072},
+		{1, 0, 16, 32, 128, 398}, {25, 3, 32, 64, 128, 3470}, {25, 3, 32, 96, 128, 3878}, {25, 3, 32, 128, 128, 4628},
+		{33, 4, 32, 96, 128, 5370}, {40, 2, 8, 96, 128, 6904}, {40, 255, 8, 128, 128, 90110},
+	} {
+		if got := RowStateBytes(c.columns, c.depth, c.period, c.ring, c.stride); got != c.bytes {
+			t.Errorf("%+v: %d bytes", c, got)
 		}
 	}
 }

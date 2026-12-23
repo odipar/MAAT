@@ -17,8 +17,8 @@ with the state at an even address, from the first row on:
   go/maat/rowcost.go;
 - the rings, the blocks and the frames of the columns are apart from each
   other in every state;
-- a file with a ring of at most 128 bytes is played with two rings a page as
-  well, by the build of MAAT_STRIDE = 128;
+- the tables are packed for two rings a page as well, and played by the build
+  of MAAT_STRIDE = 128 where the ring is at most 128 bytes;
 - every write is in the state, of the bytes MAAT_rows.S defines, or in the
   stack, and every read of the file is before its end, for some tables with
   the state on every even address of a page;
@@ -324,6 +324,29 @@ def table(rnd, columns, rows):
     return out
 
 
+def one(pack, data, flags, width, rnd):
+    """A table packed under the flags and played by the build the packer
+    reports, with a seek to the first row and one to any row: the player and
+    the cycles of every row."""
+    file, figures = pack(data, *flags)
+    name = "%d columns of %d bytes, %s, width %d" % (
+        len(data), len(data[0]), " ".join(flags), width)
+    try:
+        p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
+                                 seeks=(0, rnd.randrange(len(data[0]) // width)),
+                                 stride=figures["stride"])
+    except AssertionError as problem:
+        raise SystemExit("%s: %s" % (name, problem))
+    if p.loop < 0 and counted != figures["cycles"]:
+        raise SystemExit("%s: %d cycles, and the packer counts %d" % (
+            name, counted, figures["cycles"]))
+    assert p.depth == figures["depth"], name
+    state = state_bytes(p.columns, p.depth, p.refill, p.ring, p.stride)
+    assert state == figures["state"], "%s: a state of %d bytes, and the packer has %d" % (
+        name, state, figures["state"])
+    return p, costs
+
+
 def main():
     state_in_the_document()
     rnd = random.Random(5)
@@ -350,41 +373,24 @@ def main():
                             flags += ["-r%d" % begin]
                         if rnd.randrange(8) == 0:
                             flags += ["-plain"]
-                        file, figures = pack(data, *flags)
-                        name = "%d columns of %d bytes, %s, width %d" % (
-                            columns, size, " ".join(flags), width)
-                        last = size // width - 1
-                        try:
-                            p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
-                                                     seeks=(0, rnd.randrange(last + 1)))
-                        except AssertionError as problem:
-                            raise SystemExit("%s: %s" % (name, problem))
-                        if begin < 0 and counted != figures["cycles"]:
-                            raise SystemExit("%s: %d cycles, and the packer counts %d" % (
-                                name, counted, figures["cycles"]))
-                        assert ring in (0, p.ring) and p.depth == figures["depth"], name
-                        if p.ring <= 128:
-                            try:
-                                half, _, slower = play(file, data, width, 2 * rnd.randrange(130),
-                                                       seeks=(rnd.randrange(last + 1),), stride=128)
-                            except AssertionError as problem:
-                                raise SystemExit("%s, two rings a page: %s" % (name, problem))
-                            assert slower >= counted, name
-                            halves += 1
-                            del half
-                        files, rows = files + 1, rows + len(costs)
-                        loops += begin >= 0
-                        wide += p.columns > p.turns
-                        deepest = max(deepest, p.depth)
-                        del p
-                        gc.collect()  # the emulator, before the next pack5 is forked
+                        for pairs in ([], ["-pairs"]) if ring <= 128 else ([],):
+                            p, costs = one(pack, data, flags + pairs, width, rnd)
+                            assert ring in (0, p.ring) and (p.stride == 128) == (
+                                p.ring <= 128 and pairs != []), "a stride of %d" % p.stride
+                            files, rows = files + 1, rows + len(costs)
+                            loops += begin >= 0
+                            wide += p.columns > p.turns
+                            halves += p.stride == 128
+                            deepest = max(deepest, p.depth)
+                            del p
+                            gc.collect()  # the emulator, before the next pack5 is forked
             print("  %2d columns of %4d bytes at k = 1 and 2" % (columns, size), flush=True)
         places = every_place(pack, rnd)
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
-          "%d with more columns than rows in a refill, and %d with two rings a page as well: %d "
-          "rows, and %d with the state on every even address of a page" % (
+          "%d with more columns than rows in a refill, and %d with two rings a page: %d rows, "
+          "and %d with the state on every even address of a page" % (
               files, loops, wide, halves, rows, places))
     return 0
 

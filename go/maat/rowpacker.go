@@ -29,10 +29,24 @@ const (
 // the reader. Depth is the most calls inside calls, Tries the tokens a call
 // is tried at, and Passes the passes of the parse, each planned with the
 // calls the pass before found. Plain leaves the calls out.
+//
+// Pairs is for a table whose reader has a state for it alone: a ring of up to
+// RowPairMost bytes is one of two in a page, which is the reader's build of
+// MAAT_STRIDE = 128, and for a Ring of 0 the bytes of the state are in the
+// price of each length. Every reader of version 5 reads the file.
 type RowOptions struct {
 	Unit, Ring, Refill, Loop     int
 	Weight, Depth, Tries, Passes int
-	Plain                        bool
+	Plain, Pairs                 bool
+}
+
+// stride is the bytes from one ring to the next in the reader of a file, at a
+// ring of so many bytes.
+func (o *RowOptions) stride(ring int) int {
+	if o.Pairs && ring <= RowPairMost {
+		return RowPairMost
+	}
+	return RowRingMost
 }
 
 // DefaultRowOptions is k = 1, a refill of 16 bytes and the ring length of the
@@ -45,12 +59,13 @@ func DefaultRowOptions() RowOptions {
 // RowResult is a packed file and its figures: the ring, the refill and the
 // bytes of a column, the bytes of the streams, the tokens and the calls of
 // them, D, and the cycles of the turns of the columns, from the first refill
-// to the last one a table without a loop has.
+// to the last one a table without a loop has. Stride is the MAAT_STRIDE of the
+// reader these are the cycles of.
 type RowResult struct {
 	File                         []byte
 	Unit, Ring, Refill, Size     int
 	Stream, Tokens, Calls, Depth int
-	Cycles                       int
+	Cycles, Stride               int
 }
 
 // PackRows packs the columns of a table, all of one length, reads the file
@@ -137,7 +152,7 @@ func (r *RowPacking) bestRing() int {
 	onAll(len(prices), func(i int) {
 		c := newRowParser(r.o, r.ring(i))
 		for j := range r.columns {
-			prices[i] += c.planned(c.column(r.units(j), r.loop()))
+			prices[i] += c.columnAt(j).planned(c.column(r.units(j), r.loop()))
 		}
 	})
 	return r.leastRing(prices)
@@ -163,7 +178,7 @@ func (r *RowPacking) plans(columns []*rowColumn) (plans []chan *[2]rowPlan, done
 	go func() {
 		for j, l := range columns {
 			turns <- struct{}{}
-			go func() { plans[j] <- r.plan(newRowParser(r.o, r.o.Ring), l, j) }()
+			go func() { plans[j] <- r.plan(newRowParser(r.o, r.o.Ring).columnAt(j), l, j) }()
 		}
 	}()
 	return plans, func() { <-turns }

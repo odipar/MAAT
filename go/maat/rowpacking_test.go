@@ -72,15 +72,16 @@ func inRounds(t *testing.T, rnd *rand.Rand, table [][]byte, o RowOptions) RowRes
 }
 
 // TestRoundsPackTheSame packs tables in rounds and at once: both units and
-// refills, a ring of the options and the one of the least price, with and
-// without calls, and loops longer than the ring and in it.
+// refills, a ring of the options and the one of the least price, one ring a
+// page and two, with and without calls, and loops longer than the ring and in
+// it.
 func TestRoundsPackTheSame(t *testing.T) {
 	rnd := rand.New(rand.NewSource(11))
 	for i := range 48 {
 		rows := 1 + rnd.Intn(900)
 		table := rowTable(rnd, 1+rnd.Intn(9), rows)
 		o := DefaultRowOptions()
-		o.Unit, o.Refill, o.Plain = 1+i&1, 16<<(i>>1&1), i%11 == 5
+		o.Unit, o.Refill, o.Plain, o.Pairs = 1+i&1, 16<<(i>>1&1), i%11 == 5, i%3 == 1
 		if i&4 != 0 {
 			o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
 		}
