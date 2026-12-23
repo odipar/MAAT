@@ -37,7 +37,7 @@ final class RowCost {
     int fresh;
 
     /** The units in hand behind a refill, or -1 where the token ends in it. */
-    private int left;
+    int left;
 
     RowCost(int unit, int refill, int ring) {
         this.unit = unit;
@@ -55,10 +55,24 @@ final class RowCost {
     }
 
     /**
+     * The cycles of so many whole refills of a match, from the one at unit q
+     * on.
+     */
+    private int turns(int off, int q, int whole) {
+        int turns = ring / refill;
+        int i = q / refill % turns;
+        int[] sum = rounds[off];
+        return whole / turns * sum[turns] + sum[i + whole % turns] - sum[i];
+    }
+
+    /**
      * A refill that a match in hand covers, whose first unit is at p in the
      * ring: maat_fill1, maat_fill2 and maat_match.
      */
     private int whole(int off, int p) {
+        if (slow(off)) { // with a round of the ring or more in hand
+            return 166 + from(p, off, ring + refill, refill);
+        }
         int size = refill * unit;
         if (off * unit == 1) {
             return 228 + 3 * size + (p == 0 ? 10 : 0);
@@ -125,7 +139,7 @@ final class RowCost {
     }
 
     /** maat_from. */
-    private int from(int q, int off, int n, int g) {
+    int from(int q, int off, int n, int g) {
         return at(q, g) >= off ? 20 + in(off, n, g) : 32 + low(q, off, n, g);
     }
 
@@ -157,10 +171,16 @@ final class RowCost {
      * The refills of a token in hand, {@code units} of it, from the refill at
      * q on, up to the token's end.
      */
-    private int inHand(int kind, int off, int q, int units) {
+    int inHand(int kind, int off, int q, int units) {
         int r = refill;
         int cycles = 0;
         if (kind == MATCH && slow(off)) {
+            int whole = Math.min((units - ring) / r, (last - q) / r);
+            if (whole > 0) {
+                cycles = turns(off, q, whole);
+                q += whole * r;
+                units -= whole * r;
+            }
             while (units >= r && q < last) {
                 cycles += 166 + from(q, off, units, r);
                 q += r;
@@ -176,10 +196,7 @@ final class RowCost {
             } else if (kind == LITERALS) {
                 cycles = (188 + 12 * r) * whole;
             } else {
-                int turns = ring / r;
-                int i = q / r % turns;
-                int[] sum = rounds[off];
-                cycles = whole / turns * sum[turns] + sum[i + whole % turns] - sum[i];
+                cycles = turns(off, q, whole);
             }
             q += whole * r;
             units -= whole * r;
@@ -338,6 +355,27 @@ final class RowCost {
     /** A go to, whose first token is read without a test of a span. */
     int back() {
         return bytes ? 144 : 92;
+    }
+
+    /** The cycles that a token one unit longer adds on the same path. */
+    int more(int kind, int off) {
+        if (kind == SKIP || (kind == LITERAL_MATCH && off == 0)) {
+            return 0;
+        }
+        return kind == ADDED ? 20 : 12;
+    }
+
+    /**
+     * The units a token that ends at unit q can add on the same path: up to
+     * the end of the refill, and up to the unit whose source is the ring's
+     * first. A token that ends with a refill is on a path of one length.
+     */
+    int path(int q, int off) {
+        if (q % refill == 0) {
+            return 0;
+        }
+        int units = refill - 1 - q % refill;
+        return off == 0 ? units : Math.min(units, (off + ring - q % ring) % ring);
     }
 
     /** The bytes of a token. */

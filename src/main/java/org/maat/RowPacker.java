@@ -1,6 +1,10 @@
 package org.maat;
 
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 
@@ -21,6 +25,9 @@ public final class RowPacker {
 
     /** The shortest ring the search for a ring length tries, in bytes. */
     private static final int RING_LEAST = 64;
+
+    /** The plans of columns in memory at once, one a processor. */
+    private static final int PLANS = Math.max(1, ForkJoinPool.getCommonPoolParallelism());
 
     private RowPacker() {}
 
@@ -171,6 +178,15 @@ public final class RowPacker {
         return RING_LEAST + best * o.refill();
     }
 
+    /**
+     * Plans a column while others are planned and written. A join runs a plan
+     * that has not begun.
+     */
+    private static ForkJoinTask<RowParser> plan(Options o, int ring, @Nullable RowParser before,
+                                                RowParser.Column column, int j) {
+        return ForkJoinTask.adapt(() -> RowParser.planner(o, ring, before, column, j)).fork();
+    }
+
     /** The streams of a table, with the start of each column in them. */
     private record Packed(byte[] stream, int[] starts, int tokens, int calls, int depth,
                           long cycles, long price) {}
@@ -182,25 +198,25 @@ public final class RowPacker {
      * The end token follows the streams of a table without a loop.
      */
     private static Packed pack(int[][] units, Options o, int ring, int loop) {
-        RowParser.Column[] columns = new RowParser.Column[units.length];
-        RowParser first = new RowParser(o, ring);
-        for (int j = 0; j < units.length; j++) {
-            columns[j] = first.column(units[j], loop);
-        }
+        RowParser matcher = new RowParser(o, ring);
+        RowParser.Column[] columns = Arrays.stream(units).parallel()
+                .map(column -> matcher.column(column, loop)).toArray(RowParser.Column[]::new);
         int passes = o.plain() ? 1 : o.passes();
-        RowParser.@Nullable Edges[] calls = new RowParser.Edges[units.length];
         Packed kept = null;
+        RowParser before = null;
         for (int pass = 0; pass < passes; pass++) {
             RowParser parser = new RowParser(o, ring);
-            int[] starts = new int[units.length];
-            for (int j = 0; j < units.length; j++) {
-                RowParser.Edges found = pass + 1 < passes
-                        ? new RowParser.Edges(columns[j].whole()) : null;
+            int[] starts = new int[columns.length];
+            Deque<ForkJoinTask<RowParser>> plans = new ArrayDeque<>();
+            for (int j = 0; j < columns.length; j++) {
+                int most = Math.min(columns.length, j + PLANS);
+                for (int next = j + plans.size(); next < most; next++) {
+                    plans.add(plan(o, ring, before, columns[next], next));
+                }
                 starts[j] = parser.stream.size();
-                parser.planned(columns[j], calls[j]);
-                parser.written(columns[j], found);
-                calls[j] = found;
+                parser.written(columns[j], plans.remove().join());
             }
+            before = parser;
             if (kept != null && parser.price >= kept.price()) {
                 continue;
             }

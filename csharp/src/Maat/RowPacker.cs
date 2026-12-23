@@ -8,6 +8,10 @@ public static class RowPacker
     /// bytes.</summary>
     private const int RingLeast = 64;
 
+    /// <summary>The ring lengths, and the columns, that are planned at
+    /// once.</summary>
+    private const int Plans = 4;
+
     /// <summary>
     /// How the columns of a table are packed: Unit is k, 1 or 2, and Refill
     /// the bytes of a refill, 16 or 32: a reader refills one column a row, so
@@ -96,12 +100,11 @@ public static class RowPacker
     }
 
     /// <summary>The ring length of the least price without calls, the
-    /// shortest of equal ones. The ring lengths are priced four at a
-    /// time.</summary>
+    /// shortest of equal ones.</summary>
     private static int BestRing(uint[][] units, Options o, int loop)
     {
         long[] prices = new long[(RowFile.RingMost - RingLeast) / o.Refill + 1];
-        Parallel.For(0, prices.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+        Parallel.For(0, prices.Length, new ParallelOptions { MaxDegreeOfParallelism = Plans }, i =>
         {
             RowParser parser = new(o, RingLeast + i * o.Refill);
             foreach (uint[] column in units)
@@ -120,6 +123,12 @@ public static class RowPacker
         return RingLeast + best * o.Refill;
     }
 
+    /// <summary>Plans a column while others are planned and
+    /// written.</summary>
+    private static Task<RowParser> Plan(Options o, int ring, RowParser? before,
+            RowParser.Column column, int j) =>
+            Task.Run(() => RowParser.Planner(o, ring, before, column, j));
+
     /// <summary>The streams of a table, with the start of each column in
     /// them.</summary>
     private sealed record Packed(byte[] Stream, int[] Starts, int Tokens, int Calls, int Depth,
@@ -135,21 +144,23 @@ public static class RowPacker
         RowParser matcher = new(o, ring);
         RowParser.Column[] columns = [.. units.Select(column => matcher.Matched(column, loop))];
         int passes = o.Plain ? 1 : o.Passes;
-        List<RowParser.Edge>?[]?[] calls = new List<RowParser.Edge>?[]?[units.Length];
         Packed? kept = null;
+        RowParser? before = null;
         for (int pass = 0; pass < passes; pass++)
         {
             RowParser parser = new(o, ring);
-            int[] starts = new int[units.Length];
-            for (int j = 0; j < units.Length; j++)
+            int[] starts = new int[columns.Length];
+            Queue<Task<RowParser>> plans = [];
+            for (int j = 0; j < columns.Length; j++)
             {
-                List<RowParser.Edge>?[]? found = pass + 1 < passes
-                        ? new List<RowParser.Edge>?[2 * columns[j].Whole + 2] : null;
+                for (int next = j + plans.Count; next < Math.Min(columns.Length, j + Plans); next++)
+                {
+                    plans.Enqueue(Plan(o, ring, before, columns[next], next));
+                }
                 starts[j] = parser.Stream.Count;
-                parser.Planned(columns[j], calls[j]);
-                parser.WritePlanned(columns[j], found);
-                calls[j] = found;
+                parser.WritePlanned(columns[j], plans.Dequeue().GetAwaiter().GetResult());
             }
+            before = parser;
             if (kept != null && parser.Price >= kept.Price)
             {
                 continue;

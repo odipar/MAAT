@@ -63,12 +63,23 @@ internal sealed class RowCost
 
     private int IfBytes(int cycles) => Bytes ? cycles : 0;
 
+    /// <summary>The cycles of so many whole refills of a match, from the one
+    /// at unit q on.</summary>
+    private int Turns(int off, int q, int whole)
+    {
+        int turns = Ring / Refill, i = q / Refill % turns;
+        int[] sum = rounds[off];
+        return whole / turns * sum[turns] + sum[i + whole % turns] - sum[i];
+    }
+
     /// <summary>A refill that a match in hand covers, whose first unit is at p
     /// in the ring: maat_fill1, maat_fill2 and maat_match.</summary>
     private int Whole(int off, int p)
     {
         int size = Refill * Unit;
-        return off * Unit == 1 ? 228 + 3 * size + (p == 0 ? 10 : 0)
+        // a match read byte by byte has a round of the ring or more in hand
+        return Slow(off) ? 166 + From(p, off, Ring + Refill, Refill).Cycles
+                : off * Unit == 1 ? 228 + 3 * size + (p == 0 ? 10 : 0)
                 : off * Unit == 2 ? 198 + 3 * size + (p == 0 ? 10 : 0)
                 : p >= off ? 180 + 5 * size
                 : p - off + Refill <= 0 ? 216 + 5 * size
@@ -165,6 +176,13 @@ internal sealed class RowCost
         int r = Refill, cycles = 0;
         if (kind == RowKind.Match && Slow(off))
         {
+            int whole = Math.Min((left - Ring) / r, (Last - q) / r);
+            if (whole > 0)
+            {
+                cycles = Turns(off, q, whole);
+                q += whole * r;
+                left -= whole * r;
+            }
             while (left >= r && q < Last)
             {
                 (int v, int rest) = From(q, off, left, r);
@@ -180,20 +198,9 @@ internal sealed class RowCost
         else if (left >= r && q < Last)
         {
             int whole = Math.Min(left / r, (Last - q) / r);
-            if (kind == RowKind.Skip)
-            {
-                cycles = 124 * whole;
-            }
-            else if (kind == RowKind.Literals)
-            {
-                cycles = (188 + 12 * r) * whole;
-            }
-            else
-            {
-                int turns = Ring / r, i = q / r % turns;
-                int[] sum = rounds[off];
-                cycles = whole / turns * sum[turns] + sum[i + whole % turns] - sum[i];
-            }
+            cycles = kind == RowKind.Skip ? 124 * whole
+                    : kind == RowKind.Literals ? (188 + 12 * r) * whole
+                    : Turns(off, q, whole);
             q += whole * r;
             left -= whole * r;
         }
@@ -363,6 +370,26 @@ internal sealed class RowCost
     /// <summary>A go to, whose first token is read without a test of a
     /// span.</summary>
     internal int Back => 92 + IfBytes(52);
+
+    /// <summary>The cycles that a token one unit longer adds on the same
+    /// path.</summary>
+    internal static int More(in RowToken t) =>
+            t.Kind == RowKind.Skip || (t.Kind == RowKind.LiteralMatch && t.Off == 0) ? 0
+                    : t.Kind == RowKind.Added ? 20 : 12;
+
+    /// <summary>The units a token that ends at unit q can add on the same
+    /// path: up to the end of the refill, and up to the unit whose source is
+    /// the ring's first. A token that ends with a refill is on a path of one
+    /// length.</summary>
+    internal int Path(int q, int off)
+    {
+        if (q % Refill == 0)
+        {
+            return 0;
+        }
+        int units = Refill - 1 - q % Refill;
+        return off == 0 ? units : Math.Min(units, (off + Ring - q % Ring) % Ring);
+    }
 
     /// <summary>The bytes of a token.</summary>
     internal int Size(in RowToken t) => t.Kind switch
