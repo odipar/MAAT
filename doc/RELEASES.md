@@ -43,23 +43,24 @@ commit tagged `go/v0.5.1`.
 - **Packing version 5 needs less time and memory** in the three trees, and
   writes the bytes of `go/v0.5.0`: `maat -cC`, and in the API
   `maat.PackRows` in Go, `RowPacker.pack` in Java and `RowPacker.Pack` in
-  C#. The longest table measured has 98,304 rows and 29 columns. At k = 1,
-  on ten processors, it needs these seconds, and this memory at most, in MB
-  of 1,048,576 bytes:
+  C#. The longest table measured has 98,304 rows and 29 columns. At k = 1
+  and a refill of F bytes, on ten processors, it needs these seconds, and
+  this memory at most, in MB of 1,048,576 bytes:
 
-  | tree | seconds, `go/v0.5.0` | seconds | MB, `go/v0.5.0` | MB |
-  |---|---:|---:|---:|---:|
-  | Go, as in the zips | more than 600 | 14 | more than 6,000 | 1,195 |
-  | Java | 438 | 16 | 5,831 | 3,931 |
-  | C# | 441 | 29 | 7,010 | 1,777 |
+  | tree | F | seconds, `go/v0.5.0` | seconds | MB, `go/v0.5.0` | MB |
+  |---|---:|---:|---:|---:|---:|
+  | Go, as in the zips | 16 | 790 | 40 | 6,695 | 1,238 |
+  | Java | 32 | 438 | 16 | 5,831 | 3,931 |
+  | C# | 32 | 441 | 29 | 7,010 | 1,777 |
 
 - **The packers plan several columns at the same time**: one a processor in
   Go and Java, four in C#. On one processor they plan them one after
   another, to the same bytes.
 - **In WebAssembly the Go packer has one processor and 4 GB of memory at
-  most.** `go/v0.5.0` runs out of memory there on a table of 12,800 rows
-  and 24 columns. This release packs it in 59 seconds under Node, and the
-  longest table above in 459 seconds and 1,051 MB.
+  most.** At k = 1 and a refill of 32 bytes `go/v0.5.0` runs out of memory
+  there on a table of 12,800 rows and 24 columns. This release packs it in
+  59 seconds under Node, and the longest table above in 459 seconds and
+  1,051 MB.
 - The format, the readers, the 68000 decoders and the files of versions 1
   to 4 are those of `go/v0.5.0`.
 
