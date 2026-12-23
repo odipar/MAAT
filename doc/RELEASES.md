@@ -54,8 +54,8 @@ commit tagged `go/v0.5.1`.
   | C# | 32 | 441 | 29 | 7,010 | 1,777 |
 
 - **The packers plan several columns at the same time**: one a processor in
-  Go and Java, four in C#. On one processor they plan them one after
-  another, to the same bytes.
+  Go and Java, four in C#. On one processor the Go and Java packers plan
+  one column after another, to the same bytes.
 - **In WebAssembly the Go packer has one processor and 4 GB of memory at
   most.** At k = 1 and a refill of 32 bytes `go/v0.5.0` runs out of memory
   there on a table of 12,800 rows and 24 columns. This release packs it in
