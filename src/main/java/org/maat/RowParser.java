@@ -410,16 +410,39 @@ final class RowParser {
     }
 
     /**
-     * Prices a token at a unit, and keeps the cheapest, the first of equal
-     * ones.
+     * Prices a token at a unit, at every length from {@code from} to
+     * {@code to}, and keeps the cheapest, the first of equal ones. Of equal
+     * lengths it keeps the shortest, or with {@code even} at 1 the longest.
+     * The cost counts the first length on a path, and each length behind it
+     * on the path adds the same.
      */
-    private void attempt(Plan p, int q, int fresh, int kind, int n, int off, int add) {
-        int steps = cost.step(q, fresh, kind, n, off, add);
-        long v = (long) weight * cost.size(kind, n) + steps + p.value[cost.fresh][cost.next];
-        if (v < low) {
-            low = v;
+    private void attempt(Plan p, int q, int fresh, int kind, int off, int add, int from, int to,
+                         int even) {
+        int more = cost.more(kind, off) + (kind == RowCost.LITERALS ? weight * cost.unit : 0);
+        long least = NEVER;
+        int best = 0;
+        for (int n = from; n <= to; n++) {
+            long price = (long) weight * cost.size(kind, n)
+                    + cost.step(q, fresh, kind, n, off, add);
+            long v = price + p.value[cost.fresh][cost.next];
+            if (v < least + even) {
+                least = v;
+                best = n;
+            }
+            for (int path = Math.min(cost.path(q + n, off), to - n); path > 0; path--) {
+                n++;
+                price += more;
+                v = price + p.value[0][q + n];
+                if (v < least + even) {
+                    least = v;
+                    best = n;
+                }
+            }
+        }
+        if (least < low) {
+            low = least;
             pickKind = kind;
-            pickN = n;
+            pickN = best;
             pickOff = off;
             pickAdd = add;
         }
@@ -427,13 +450,9 @@ final class RowParser {
 
     /** Tries the tokens at a unit, but for the calls. */
     private void tokensAt(Column l, Plan p, int q, int fresh) {
-        for (int n = 1; n <= Math.min(codes.literals(), l.end - q); n++) {
-            attempt(p, q, fresh, RowCost.LITERALS, n, 0, 0);
-        }
+        attempt(p, q, fresh, RowCost.LITERALS, 0, 0, 1, Math.min(codes.literals(), l.end - q), 0);
         lengths(p, q, fresh, RowCost.SKIP, source(l.skips[q], 0), 1);
-        for (int n = 1; n <= Math.min(codes.repeats(), l.runs[q]); n++) {
-            attempt(p, q, fresh, RowCost.REPEAT, n, 1, 0);
-        }
+        attempt(p, q, fresh, RowCost.REPEAT, 1, 0, 1, Math.min(codes.repeats(), l.runs[q]), 0);
         // a class is tried at the lengths the cheaper ones leave
         for (int k = 0; k < 5; k++) {
             lengths(p, q, fresh, RowCost.MATCH, l.matches[5 * q + k], cheaper(l, q, k) + 1);
@@ -450,9 +469,8 @@ final class RowParser {
             literal(p, q, fresh, source(l.skips[q + 1], 0), 1);
         }
         for (int k = 4 * q; k < 4 * q + 4; k++) {
-            for (int n = 2; n <= Math.min(codes.addMost(), l.adds[k] >> 8); n++) {
-                attempt(p, q, fresh, RowCost.ADDED, n, l.adds[k] & 0xFF, l.sums[k]);
-            }
+            attempt(p, q, fresh, RowCost.ADDED, l.adds[k] & 0xFF, l.sums[k], 2,
+                    Math.min(codes.addMost(), l.adds[k] >> 8), 0);
         }
     }
 
@@ -475,19 +493,15 @@ final class RowParser {
      */
     private void lengths(Plan p, int q, int fresh, int kind, int m, int from) {
         int most = m >> 8;
-        for (int n = from; n <= Math.min(RowFile.MATCH_MOST, most); n++) {
-            attempt(p, q, fresh, kind, n, m & 0xFF, 0);
-        }
-        for (int n = most; n > Math.max(RowFile.MATCH_MOST, most - cost.refill); n--) {
-            attempt(p, q, fresh, kind, n, m & 0xFF, 0);
-        }
+        attempt(p, q, fresh, kind, m & 0xFF, 0, from, Math.min(RowFile.MATCH_MOST, most), 0);
+        attempt(p, q, fresh, kind, m & 0xFF, 0,
+                Math.max(RowFile.MATCH_MOST, most - cost.refill) + 1, most, 1);
     }
 
     /** Tries a literal match, at every length from {@code from} on. */
     private void literal(Plan p, int q, int fresh, int m, int from) {
-        for (int n = from; n <= Math.min(RowFile.MATCH_MOST, m >> 8); n++) {
-            attempt(p, q, fresh, RowCost.LITERAL_MATCH, n + 1, m & 0xFF, 0);
-        }
+        attempt(p, q, fresh, RowCost.LITERAL_MATCH, m & 0xFF, 0, from + 1,
+                Math.min(RowFile.MATCH_MOST, m >> 8) + 1, 0);
     }
 
     /**
@@ -549,21 +563,31 @@ final class RowParser {
                 }
                 return q + n <= l.rows || q + n - l.rows <= l.ahead(off, add, cost.bytes);
             }
-            case RowCost.SKIP -> {
-                return l.skips[q] >= n || same(l, q, q + n, cost.ring);
-            }
             case RowCost.LITERAL_MATCH -> {
                 return (q >= l.rows || l.units[q] == t.literals()[0])
-                        && same(l, q + 1, q + n, off == 0 ? cost.ring : off);
+                        && same(l, q + 1, n - 1, off);
             }
             default -> {
-                return same(l, q, q + n, off);
+                return same(l, q, n, off);
             }
         }
     }
 
-    private static boolean same(Column l, int from, int to, int off) {
-        for (int i = from; i < to; i++) {
+    /**
+     * Whether the n units at unit q are the ones {@code off} units before
+     * them, or a ring before them at an offset of 0. The longest match of the
+     * class is enough in most cases.
+     */
+    private boolean same(Column l, int q, int n, int off) {
+        if (off == 0) {
+            return l.skips[q] >= n;
+        }
+        boolean past = q % cost.ring < off;
+        int m = l.matches[5 * q + (cost.slow(off) ? past ? 4 : 3 : past ? 2 : 0)];
+        if (m >> 8 < n) {
+            return false;
+        }
+        for (int i = q; (m & 0xFF) != off && i < q + n; i++) {
             if (!l.same(i, off)) {
                 return false;
             }

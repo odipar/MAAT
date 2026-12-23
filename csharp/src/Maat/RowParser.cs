@@ -399,31 +399,52 @@ internal sealed class RowParser
         }
     }
 
-    /// <summary>Prices a token at a unit, and keeps the cheapest, the first of
-    /// equal ones.</summary>
-    private void Attempt(Plan p, int q, int fresh, RowToken t)
+    /// <summary>Prices a token at a unit, at every length from from to to, and
+    /// keeps the cheapest, the first of equal ones. Of equal lengths it keeps
+    /// the shortest, or with even at 1 the longest. The cost counts the first
+    /// length on a path, and each length behind it on the path adds the
+    /// same.</summary>
+    private void Attempt(Plan p, int q, int fresh, RowToken t, int from, int to, int even = 0)
     {
-        (int cycles, int next, int then) = cost.Step(q, fresh, t);
-        long v = (long)weight * cost.Size(t) + cycles + p.Value[then][next];
-        if (v < low)
+        int more = RowCost.More(t) + (t.Kind == RowKind.Literals ? weight * cost.Unit : 0);
+        long least = Never;
+        int best = 0;
+        for (int n = from; n <= to; n++)
         {
-            low = v;
-            pick = t;
+            t = t with { N = n };
+            (int cycles, int next, int then) = cost.Step(q, fresh, t);
+            long price = (long)weight * cost.Size(t) + cycles;
+            long v = price + p.Value[then][next];
+            if (v < least + even)
+            {
+                (least, best) = (v, n);
+            }
+            for (int path = Math.Min(cost.Path(q + n, t.Off), to - n); path > 0; path--)
+            {
+                n++;
+                price += more;
+                v = price + p.Value[0][q + n];
+                if (v < least + even)
+                {
+                    (least, best) = (v, n);
+                }
+            }
+        }
+        if (least < low)
+        {
+            low = least;
+            pick = t with { N = best };
         }
     }
 
     /// <summary>Tries the tokens at a unit, but for the calls.</summary>
     private void TokensAt(Column l, Plan p, int q, int fresh)
     {
-        for (int n = 1; n <= Math.Min(codes.Literals, l.End - q); n++)
-        {
-            Attempt(p, q, fresh, new RowToken(RowKind.Literals, n, 0, 0));
-        }
+        Attempt(p, q, fresh, new RowToken(RowKind.Literals, 0, 0, 0), 1,
+                Math.Min(codes.Literals, l.End - q));
         Lengths(p, q, fresh, RowKind.Skip, new Source(l.Skips[q], 0), 1);
-        for (int n = 1; n <= Math.Min(codes.Repeats, l.Runs[q]); n++)
-        {
-            Attempt(p, q, fresh, new RowToken(RowKind.Repeat, n, 1, 0));
-        }
+        Attempt(p, q, fresh, new RowToken(RowKind.Repeat, 0, 1, 0), 1,
+                Math.Min(codes.Repeats, l.Runs[q]));
         // a class is tried at the lengths the cheaper ones leave
         ReadOnlySpan<Source> m = l.Matches(q);
         for (int k = 0; k < 5; k++)
@@ -447,10 +468,8 @@ internal sealed class RowParser
         }
         foreach (Source s in l.Adds(q))
         {
-            for (int n = 2; n <= Math.Min(codes.AddMost, (int)s.N); n++)
-            {
-                Attempt(p, q, fresh, new RowToken(RowKind.Added, n, s.Off, s.Add));
-            }
+            Attempt(p, q, fresh, new RowToken(RowKind.Added, 0, s.Off, s.Add), 2,
+                    Math.Min(codes.AddMost, s.N));
         }
     }
 
@@ -473,25 +492,16 @@ internal sealed class RowParser
     /// refill.</summary>
     private void Lengths(Plan p, int q, int fresh, RowKind kind, Source m, int from)
     {
-        for (int n = from; n <= Math.Min(RowFile.MatchMost, (int)m.N); n++)
-        {
-            Attempt(p, q, fresh, new RowToken(kind, n, m.Off, 0));
-        }
-        for (int n = m.N; n > Math.Max(RowFile.MatchMost, m.N - cost.Refill); n--)
-        {
-            Attempt(p, q, fresh, new RowToken(kind, n, m.Off, 0));
-        }
+        RowToken t = new(kind, 0, m.Off, 0);
+        Attempt(p, q, fresh, t, from, Math.Min(RowFile.MatchMost, (int)m.N));
+        Attempt(p, q, fresh, t, Math.Max(RowFile.MatchMost, m.N - cost.Refill) + 1, m.N, 1);
     }
 
     /// <summary>Tries a literal match, at every length from from
     /// on.</summary>
-    private void Literal(Plan p, int q, int fresh, Source m, int from)
-    {
-        for (int n = from; n <= Math.Min(RowFile.MatchMost, (int)m.N); n++)
-        {
-            Attempt(p, q, fresh, new RowToken(RowKind.LiteralMatch, n + 1, m.Off, 0));
-        }
-    }
+    private void Literal(Plan p, int q, int fresh, Source m, int from) =>
+            Attempt(p, q, fresh, new RowToken(RowKind.LiteralMatch, 0, m.Off, 0), from + 1,
+                    Math.Min(RowFile.MatchMost, (int)m.N) + 1);
 
     /// <summary>The 4 bytes of the column at a unit, for the index of the
     /// tokens, or false behind the last of them.</summary>
@@ -558,19 +568,29 @@ internal sealed class RowParser
                     }
                 }
                 return q + n <= l.Rows || q + n - l.Rows <= l.Ahead(off, add, cost.Bytes);
-            case RowKind.Skip:
-                return l.Skips[q] >= n || Same(l, q, q + n, cost.Ring);
             case RowKind.LiteralMatch:
-                return (q >= l.Rows || l.Units[q] == t.Literals[0])
-                        && Same(l, q + 1, q + n, off == 0 ? cost.Ring : off);
+                return (q >= l.Rows || l.Units[q] == t.Literals[0]) && Same(l, q + 1, n - 1, off);
             default:
-                return Same(l, q, q + n, off);
+                return Same(l, q, n, off);
         }
     }
 
-    private static bool Same(Column l, int from, int to, int off)
+    /// <summary>Whether the n units at unit q are the ones off units before
+    /// them, or a ring before them at an offset of 0. The longest match of the
+    /// class is enough in most cases.</summary>
+    private bool Same(Column l, int q, int n, int off)
     {
-        for (int i = from; i < to; i++)
+        if (off == 0)
+        {
+            return l.Skips[q] >= n;
+        }
+        bool past = q % cost.Ring < off;
+        Source m = l.Matches(q)[cost.Slow(off) ? past ? 4 : 3 : past ? 2 : 0];
+        if (m.N < n)
+        {
+            return false;
+        }
+        for (int i = q; m.Off != off && i < q + n; i++)
         {
             if (!l.Same(i, off))
             {
