@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -98,6 +99,46 @@ final class ConsistencyTest {
                 MaatFormat.signatureOf(0, RowFile.VERSION));
         assertTrue(Files.readString(Path.of("68k/MAAT_rows.S")).contains(line),
                 "MAAT_rows.S lacks " + line);
+    }
+
+    /**
+     * doc/decoders.md records where a state for two rings a page needs more
+     * bytes than one for one ring a page: at one column, and at the depths of
+     * some tables.
+     */
+    @Test
+    void theDepthsWhereTwoRingsNeedMoreAreThoseDecodersMdRecords() throws IOException {
+        Matcher said = Pattern.compile("From two columns on, a table with a D of at most (\\d+) needs"
+                + " at most the bytes of one ring a page at the same N\\. Some tables with a D of"
+                + " (\\d+) to (\\d+) need more, and so does one column: (\\d+) bytes in place of"
+                + " (\\d+) at D = 0 and a ring of (\\d+) bytes").matcher(
+                Files.readString(Path.of("doc/decoders.md")).replaceAll("\\s+", " "));
+        assertTrue(said.find(), "doc/decoders.md has another sentence");
+        int[] of = IntStream.rangeClosed(1, 6).map(i -> Integer.parseInt(said.group(i))).toArray();
+        int least = 256;
+        int most = -1;
+        for (int refill : new int[] {16, 32}) {
+            for (int width : new int[] {1, 2, 4}) {
+                int period = refill / width;
+                assertEquals(of[3], RowFile.stateBytes(1, 0, period, of[5], RowFile.PAIR_MOST));
+                assertEquals(of[4], RowFile.stateBytes(1, 0, period, of[5], RowFile.RING_MOST));
+                for (int ring = 2 * refill; ring <= RowFile.PAIR_MOST; ring += refill) {
+                    for (int columns = 2; columns <= 256; columns++) {
+                        for (int depth = 0; depth <= 255; depth++) {
+                            if (RowFile.stateBytes(columns, depth, period, ring, RowFile.PAIR_MOST)
+                                    > RowFile.stateBytes(columns, depth, period, ring,
+                                            RowFile.RING_MOST)) {
+                                least = Math.min(least, depth);
+                                most = Math.max(most, depth);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(of[0] + 1, of[1], "the depths of the sentence");
+        assertEquals(of[1], least, "the least depth that needs more");
+        assertEquals(of[2], most, "the deepest that needs more");
     }
 
     /**

@@ -289,6 +289,11 @@ bytes, with O the bytes of these parts, and m those of the largest one. A
 table of 25 columns of bytes at D = 3, a refill of 32 bytes and a ring of 96
 bytes has a state of 3878 bytes, and 6510 with one ring a page.
 
+From two columns on, a table with a D of at most 11 needs at most the bytes
+of one ring a page at the same N. Some tables with a D of 12 to 24 need
+more, and so does one column: 398 bytes in place of 334 at D = 0 and a ring
+of 64 bytes.
+
 The offset byte of a match is added to the low byte of the write address. In
 the first half of a page the carry marks a source in the ring, as with one
 ring a page, and in the second half the overflow marks a source behind the
