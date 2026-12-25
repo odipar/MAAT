@@ -82,8 +82,8 @@
 ;   literal run   k = 1: 2n+95, the units, n 1 to 16
 ;                 k = 2: 2n-1, 0, the units, n 1 to 64
 ;   repeat        k = 1: 2n-1, n 1 to 16
-;   added match   k = 1: 2n+29, 256-o, c: n from o units back, with the
-;                 signed byte c added to each, n 2 to 33
+;   added match   k = 1: 2n+29, 256-o, c: n from o units back, ko below N,
+;                 with the signed byte c added to each, n 2 to 33
 ;                 k = 2: 2n-1, 256-2o, w: the same with the word w, n 1 to 64
 ;   call          0, m, w: the m bytes from w bytes before the token's end
 ;   go to         0, 0, then the bytes back in a long, or 0 at the end

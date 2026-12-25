@@ -1,4 +1,4 @@
-# MAAT format, versions 3 to 5
+# MAAT format, versions 1 to 5
 
 MAAT packs a sequence of units of k bytes, k being 1, 2 or 4, into one
 stream of tokens. Every token is a whole number of bytes, and a decoder
@@ -11,8 +11,9 @@ and 5 to 7 are of versions 1 to 4.
 
 ## 1. Terms
 
-- **unit**: k bytes, the size of every literal, match and copy. A length
-  or an offset counts units unless this document says bytes.
+- **unit**: k bytes: a literal is one unit, and a match and a copy are a
+  number of units. A length or an offset counts units unless this document
+  says bytes.
 - **output**: the units a stream decodes to, O bytes, a multiple of k.
 - **ring**: the memory the output is written through, N bytes, a multiple
   of k. A match reads the ring.
@@ -20,9 +21,10 @@ and 5 to 7 are of versions 1 to 4.
   M·k bytes or more decodes the stream.
 - **token**: one operation of the stream, from its control byte to the
   first byte of the next token.
-- **period** and **cap**: a reader that refills P units at a time reads at
-  most the cap of tokens a refill (section 6).
-- **open call**: a call from its token to the end of its span (3.5).
+- **period** and **cap**: at most the cap of tokens begin in every period
+  of P units of the first pass (section 6).
+- **open call**: a call from its token to the read of the next token behind
+  its span (3.5).
 - **frame**: the two stream positions a decoder keeps for open calls: where
   a span ends and where the stream goes on behind it (3.5).
 - **depth**: D, the most frames a decoder keeps at once.
@@ -35,12 +37,12 @@ big-endian.
 | offset | bytes | field |
 |---:|---:|---|
 | 0 | 4 | the signature: `M`, `A`, the version (section 8), and k |
-| 4 | 4 | O, the output in bytes |
-| 8 | 4 | the rewind point in bytes, or `$FFFFFFFF` where the stream does not rewind |
+| 4 | 4 | O, the output in bytes, a multiple of k above 0, at most `$7FFFFFFF` |
+| 8 | 4 | the rewind point in bytes, a multiple of k below O, or `$FFFFFFFF` where the stream does not rewind |
 | 12 | 2 | M, the reach in units, 1 to 32768/k |
 | 14 | 2 | P, the period in units, or 0 for a stream without a cap |
 | 16 | 2 | the cap, tokens a period, or 0 where P is 0 |
-| 18 | 2 | D, the depth, 1 to 255 |
+| 18 | 2 | D, the depth, 1 to 255, and 0 at version 1 |
 | 20 | .. | the stream |
 
 The stream runs to the end of the file. The stream begins at byte 20, a
@@ -102,16 +104,18 @@ this token. The span is whole tokens, each a literal run, a repeat, a
 match, a copy or a call. The span ends at or before the first byte of this
 token, so every span of a call is earlier in the stream than the call.
 
-A call opens where a decoder reads its token, and closes where the stream
-position reaches the end of its span. A call in a span opens while the
-call that reads the span is open, so calls nest. A call opens a frame:
-where its span ends, and the position behind its token. Where a call is
-the last token of a span, the position behind it is the end of that span,
-and the call does not open a frame: the frame of the innermost open call
-gets the end of the span of this call, and keeps the position behind the
-token of that call, so the stream goes on there once the span of this call
-ends. At most D frames are open at once. In a frame a call changes this
-way, the position behind is at most 32,767 bytes past the end of the span.
+A call opens where a decoder reads its token, and closes where the decoder
+reads the next token behind the end of its span (section 4). So a call
+whose last token ends where the output reaches R is open at R. A call in a
+span opens while the call that reads the span is open, so calls nest. A
+call opens a frame: where its span ends, and the position behind its token.
+Where a call is the last token of a span, the position behind it is the end
+of that span, and the call does not open a frame: the frame of the
+innermost open call gets the end of the span of this call, and keeps the
+position behind the token of that call, so the stream goes on there once
+the span of this call ends. At most D frames are open at once. At versions
+3 and 4 the position behind, in a frame a call changes this way, is at most
+32,767 bytes past the end of the span.
 
 A token of the span is decoded at the write position where the span reaches
 it, so a match in a span reads the ring as it is then.
@@ -241,18 +245,22 @@ soon as the token in hand ends; the output is the same.
 
 ## 5. What is an error
 
-A stream is an error where a decoder of section 4 would:
+A file is an error where a field is outside its range of section 2, or
+where a decoder of section 4 would:
 
 1. read a control byte the unit and the version do not define (3.8,
-   3.9), a `w` of 0 in a match, or a `w` of 1 to `$7FFF` with `m` = 0;
+   3.9), a `w` of 0 in a match, a `w` of 1 to `$7FFF` with `m` = 0, or a
+   `w` of 0 or above `$7FFF` in a call;
 2. read a token at an odd byte of the stream, or copy from an odd byte, at
    k = 2 or 4;
-3. read a byte past the end of the stream;
+3. read a byte before the first byte of the stream or past its end, the
+   bytes of a copy and of a span among them;
 4. read a match at an offset beyond the ring, or before the first byte of
    the output, or of part of a unit;
-5. read a call that opens a frame while D frames are open, a loop token or
-   the end code while a call is open, or a token that runs past the end of
-   the span of the innermost frame;
+5. read a call whose span ends behind the first byte of the call, a call
+   that opens a frame while D frames are open, a loop token or the end code
+   while a call is open, or a token that runs past the end of the span of
+   the innermost frame;
 6. read the end code, or a loop token, before the output has O bytes, a
    token that writes units behind O, or a token other than the end code or
    a loop token at O bytes;
@@ -264,7 +272,9 @@ A stream is an error where a decoder of section 4 would:
     define for it.
 
 A literal run of no units is an error. A packer writes each match at an
-offset of at most M units.
+offset of at most M units. The matches of a loop section are as section 7
+defines. A decoder does not verify that a token ends at R, or that a match
+behind R reaches back to R at the furthest.
 
 ## 6. The cap
 
@@ -272,12 +282,18 @@ Where P is above 0, the stream keeps a cap: in every period of P units of
 the first pass, units j·P to j·P + P - 1, at most the cap of tokens begin,
 calls counted, those in a span too, and a loop token counted in the period
 where the pass ends.
-A reader that refills a period at a time, reading tokens as section 4
-defines, reads at most the cap of tokens a refill.
+A reader that refills a period at a time, and reads a token only where
+units are still to write (section 4), reads at most the cap of tokens in a
+refill of the first pass, and the end code besides where O is not a multiple
+of P. A reader that reads the next token as soon as the one in hand ends
+reads the tokens at the first unit of the next period too.
 
 A pass replayed by rewind (section 7) begins at R, which may lie inside a
-period, so a refill there covers parts of two periods of the first pass and
-reads at most twice the cap.
+period, so a refill inside such a pass covers parts of two periods of the
+first pass and reads at most twice the cap. A refill in which a pass ends
+covers units before O and units from R on, each in up to two periods, and
+reads at most four times the cap where the loop is P units or longer. A
+shorter loop has more than one pass in a refill.
 
 ## 7. Loops
 
@@ -306,7 +322,7 @@ be open at R, and the caller saves it with the registers.
 
 ## 8. Versions
 
-The version is the third byte of the signature, 1 to 4. Version 2 adds
+The version is the third byte of the signature, 1 to 5. Version 2 adds
 calls in a span and D, at bytes 18 and 19, and every call opens a frame.
 Version 3 is version 2 with a call that is the last token of a span in the
 frame of the innermost open call (3.5). A file of version 1 has zero at
@@ -349,7 +365,7 @@ is big-endian.
 | offset | bytes | field |
 |---:|---:|---|
 | 0 | 4 | the signature: `M`, `A`, 5, and k, 1 or 2 |
-| 4 | 4 | O, the output of a column in bytes, a multiple of k above 0 |
+| 4 | 4 | O, the output of a column in bytes, a multiple of k above 0, at most `$7FFFFFFF` |
 | 8 | 4 | R, the loop point in bytes, a multiple of k below O, or `$FFFFFFFF` where the table ends |
 | 12 | 2 | N, the ring in bytes, a multiple of F from 2F to 256 |
 | 14 | 2 | F, the refill in bytes, 16 or 32 |
@@ -402,7 +418,7 @@ These are of k = 1:
 | Token | Bytes | n |
 |---|---|---|
 | repeat of n bytes | `2n - 1` | 1 to 16 |
-| added match of n bytes | `2n + 29`, the offset byte, then `a` in a byte | 2 to 33 |
+| added match of n bytes | `2n + 29`, the offset byte, above 0, then `a` in a byte | 2 to 33 |
 | literal run of n bytes | `2n + 95`, then the n bytes | 1 to 16 |
 
 And these of k = 2:
@@ -410,7 +426,7 @@ And these of k = 2:
 | Token | Bytes | n |
 |---|---|---|
 | literal run of n units | `2n - 1`, 0, then the n units | 1 to 64 |
-| added match of n units | `2n - 1`, the offset byte, then `a` in a word | 1 to 64 |
+| added match of n units | `2n - 1`, the offset byte, above 0, then `a` in a word | 1 to 64 |
 
 A match writes, n times, the unit its offset reaches back from the write
 position, and a repeat is the match at an offset of one unit. A literal
@@ -419,18 +435,21 @@ then the n units of a match or a skip from the write position behind that
 unit.
 
 An added match writes, n times, the unit its offset reaches back, plus
-`a`. At k = 1 `a` is a signed byte, and each sum is from 0 to 255. At k =
-2 a sum is modulo 65536.
+`a`. Its offset is below N bytes: a skip does not add. At k = 1 `a` is a
+signed byte, and each sum is from 0 to 255. At k = 2 a sum is modulo 65536.
 
 A call replays the m bytes, 1 to 255, from the offset in the file `w`
 bytes before the end of the call, `w` from 1 to `$7FFF`. The span is whole
 tokens before the call, and 3.5 defines how calls nest: a call that is the
-last token of a span goes on in the frame of the innermost open call.
+last token of a span goes on in the frame of the innermost open call. The
+position behind may be further past the end of the span than the 32,767
+bytes of versions 3 and 4, so a frame needs two offsets in the file.
 
 A go to moves the stream position to the byte `w` bytes before the end of
 the go to, the first byte of a token of its column. The end token comes
 behind the stream of the last column of a table that ends, so a reader
-that refills ahead reads a token there.
+that refills ahead reads a token there. It reads the end token again at
+every read after, and its output ends there.
 
 ### 9.4 The control byte of version 5
 
@@ -470,8 +489,9 @@ has a loop point, would:
    do not define;
 2. read a byte before the first stream or past the end of the file, or at
    k = 2 a token at an odd offset;
-3. read a match at an offset of N bytes or more, a unit before the first
-   byte of the output, or a skip in the first N bytes of it;
+3. read a match other than a skip at an offset of N bytes or more, a unit
+   before the first byte of the output, or a skip in the first N bytes of
+   it;
 4. write a sum below 0 or above 255 at k = 1;
 5. read a call that opens a frame while D frames are open, or whose span
    ends behind the first byte of the call;

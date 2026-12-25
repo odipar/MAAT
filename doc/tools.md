@@ -16,7 +16,7 @@ to standard error.
 | `-fF` | version 4 for MAAT_fast.S, refilled F units a call, 1 to 32 at k = 1 and to 16 at k = 2 or 4, through a ring of N·K bytes, at most 256; without `-p` and `-t` |
 | `-cC` | version 5 for MAAT_rows.S: the input is C columns of one length, 1 to 256, one after another; without `-p` and `-t` |
 | `-rR` | the loop point: after the last unit the output goes on from unit R, without an end |
-| `-dD` | the depth: at most D calls open at once, 1 to 255; the default is 6, and a file whose calls are 1 deep is version 1 |
+| `-dD` | the depth: at most D calls open at once, 1 to 255; the default is 6. Without -f and -c, a file whose spans do not contain a call is version 1 |
 | `-plain` | leave copies and calls out |
 | `-pairs` | two rings a page, with `-c`: a ring of at most 128 bytes is for the build of MAAT_rows.S at a `MAAT_STRIDE` of 128 |
 | `-silent` | leave the report out |

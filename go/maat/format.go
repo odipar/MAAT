@@ -196,7 +196,8 @@ func Read(b []byte) (File, error) {
 	}
 	size := int(int32(binary.BigEndian.Uint32(b[4:])))
 	if size <= 0 || size%unit != 0 {
-		return File{}, fmt.Errorf("output size %d is not a whole number of %d-byte units", size, unit)
+		return File{}, fmt.Errorf("an output of %d bytes is not a whole number of %d-byte units"+
+			" from 1 unit up to 2147483647 bytes", uint32(size), unit)
 	}
 	rewind := int(int32(binary.BigEndian.Uint32(b[offsetRewind:])))
 	if rewind != NoRewind && (rewind < 0 || rewind >= size || rewind%unit != 0) {

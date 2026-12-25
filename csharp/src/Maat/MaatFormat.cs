@@ -183,8 +183,8 @@ public static class MaatFormat
         int size = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(4));
         if (size <= 0 || size % unit != 0)
         {
-            throw new InvalidDataException($"output size {size} is not a whole number"
-                    + $" of {unit}-byte units");
+            throw new InvalidDataException($"an output of {(uint)size} bytes is not a whole number"
+                    + $" of {unit}-byte units from 1 unit up to 2147483647 bytes");
         }
         int rewind = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(OffsetRewind));
         if (rewind != NoRewind && (rewind < 0 || rewind >= size || rewind % unit != 0))

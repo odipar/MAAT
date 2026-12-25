@@ -92,6 +92,15 @@ final class Tools {
                 new Wrong("maat", List.of("-k1", "-p60000", "-t9000"), letters),
                 // an output of more than 2,147,483,647 bytes
                 new Wrong("dmaat", List.of("-r7000000"), loop),
+                // an O of 0, of $80000000 in versions 1 to 5, and of 3 at k = 2
+                new Wrong("dmaat", List.of(), HexFormat.of().parseHex(
+                        "4d41030100000000ffffffff000100000000000100000000")),
+                new Wrong("dmaat", List.of(), HexFormat.of().parseHex(
+                        "4d41030180000000ffffffff000100000000000100000000")),
+                new Wrong("dmaat", List.of(), HexFormat.of().parseHex(
+                        "4d41030200000003ffffffff000100000000000100000000")),
+                new Wrong("dmaat", List.of(), HexFormat.of().parseHex(
+                        "4d41050180000000ffffffff01000010000100000000001861411f00000000")),
                 // O is 2,147,483,647, and the stream has 7 bytes
                 new Wrong("dmaat", List.of(), HexFormat.of().parseHex(
                         "4d4105017fffffffffffffff01000010000100000000001861411f00000000")));
