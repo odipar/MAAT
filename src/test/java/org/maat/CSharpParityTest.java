@@ -146,9 +146,9 @@ final class CSharpParityTest {
     }
 
     /**
-     * Files of version 4 from the Go packer, which alone writes them: both
-     * trees unpack each to the input and the repeats of its loop section,
-     * and reject each stream that breaks a rule of doc/SPEC.md 3.9.
+     * Files of version 4 from the Go packer: both trees unpack each to the
+     * input and the repeats of its loop section, and reject each stream that
+     * breaks a rule of doc/SPEC.md 3.9.
      */
     @Test
     void everyFileOfVersion4UnpacksTheSameInBothTrees() throws Exception {

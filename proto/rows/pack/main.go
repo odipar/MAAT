@@ -32,7 +32,7 @@ func main() {
 	rows := flag.Int("p", 16, "the rows of a refill, a multiple of 4 up to 32")
 	rings := flag.String("n", "256", "the ring in bytes, or one for each table")
 	weight := flag.Int("w", 160, "the cycles a byte is priced at")
-	depth := flag.Int("d", 6, "the most calls inside calls")
+	depth := flag.Int("d", 6, "the most calls open at once")
 	passes := flag.Int("passes", 4, "the passes, each planned with the calls of the pass before")
 	adds := flag.Int("adds", 32, "k = 1: the control bytes of the added matches; 0 leaves them out at both k")
 	apart := flag.Bool("apart", false, "a stream for each column, in place of one for the table")

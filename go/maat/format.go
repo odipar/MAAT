@@ -17,7 +17,7 @@ const (
 	JumpVersion  = 4          // the jump form of doc/SPEC.md 3.9, with a repeat and a literal match
 	HeaderSize   = 20         // the bytes before the stream
 	NoRewind     = -1         // the rewind field of a stream without a rewind
-	MatchMost    = 127        // the longest match, copy or call of one token, in units
+	MatchMost    = 127        // the longest match or copy of one token, in units
 	RunMost      = 64         // the longest literal run at k = 1, and of a repeat
 	WideRunMost  = 255        // the longest literal run at k = 2 or 4, in units
 	NearMost     = 255        // the furthest offset of the one-byte form, in units

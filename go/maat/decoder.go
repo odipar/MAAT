@@ -292,12 +292,12 @@ func (d *Decoder) longForm(start int) {
 }
 
 // jumpForm reads a token of version 4 whose control byte is not 0: a
-// literal run, $01 and minus its moves, or 2n + 1 for a literal run or a
-// repeat of n units where the codes of the unit size have one; a literal
-// match, twice the units of its match, then minus the bytes of the offset,
-// then the unit; and a match, copy or repeat, minus its moves, then minus
-// the bytes of the offset, 0 and the word of the long form, or 1 for a
-// repeat. A move is two bytes of code, one a unit.
+// literal run, $01 and minus its moves, or 2j - 1 for a literal run or a
+// repeat where the unit size has codes of one byte; a literal match, twice
+// the units of its match, then minus the bytes of the offset, then the unit;
+// and a match, copy or repeat, minus its moves, then minus the bytes of the
+// offset, 0 and the word of the long form, or 1 for a repeat. A move is two
+// bytes of code, one a unit.
 func (d *Decoder) jumpForm(start, control int) {
 	if d.codes.repeats > 0 && control < 0x80 && control%2 != 0 {
 		j := (control + 1) / 2

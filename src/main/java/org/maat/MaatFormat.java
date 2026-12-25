@@ -54,7 +54,7 @@ public final class MaatFormat {
     /** The rewind field of a stream that ends or loops by itself. */
     public static final int NO_REWIND = -1;
 
-    /** The longest match, copy or call of one token, in units. */
+    /** The longest match or copy of one token, in units. */
     public static final int MATCH_MOST = 127;
 
     /** The longest literal run of one token at k = 1, and of a repeat. */

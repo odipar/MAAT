@@ -90,7 +90,7 @@ last token of a span goes on in the frame of the call around it.
 | `-p` | 16 | The rows of a refill, a multiple of 4 up to 32 |
 | `-n` | 256 | The ring in bytes, a multiple of the refill: one for all tables, or one for each with commas between them |
 | `-w` | 160 | The cycles that a stream byte weighs in the parse |
-| `-d` | 6 | The most frames open at once |
+| `-d` | 6 | The most calls open at once |
 | `-passes` | 4 | The passes of the parse, each planned with the calls of the pass before |
 | `-adds` | 32 | At k = 1, the control bytes of the added matches, out of the 48 of the repeats; 0 leaves the added matches out at both k |
 | `-loop` | -1 | The row where the loop begins, as a share of the table; at -1 the table ends |

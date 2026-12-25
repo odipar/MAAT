@@ -52,7 +52,7 @@ public final class RowPacker {
      *               bytes and 32 one of up to 32
      * @param loop   the byte of a column where the loop begins, or -1
      * @param weight cycles a byte
-     * @param depth  the most calls inside calls
+     * @param depth  the most calls open at once
      * @param tries  the tokens a call is tried at
      * @param passes the passes of the parse, each planned with the calls the
      *               pass before found

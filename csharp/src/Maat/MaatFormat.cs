@@ -35,7 +35,7 @@ public static class MaatFormat
     /// <summary>The rewind field of a stream without a rewind.</summary>
     public const int NoRewind = -1;
 
-    /// <summary>The longest match, copy or call of one token, in units.</summary>
+    /// <summary>The longest match or copy of one token, in units.</summary>
     public const int MatchMost = 127;
 
     /// <summary>The longest literal run at k = 1, and of a repeat.</summary>
