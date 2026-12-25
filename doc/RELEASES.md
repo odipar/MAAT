@@ -36,6 +36,28 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.5, 2026-12-25
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.5>, built from the
+commit tagged `go/v0.5.5`.
+
+The tools write the files of 0.5.4, and the decoders have the same code.
+
+- **Each zip has the licence**, `LICENSE.txt`, with the notice of the Go
+  runtime at its end. LICENSE now lists each source file, also those of
+  versions 4 and 5: the packers are under the BSD 3-Clause License, and a
+  program can use the decoders freely if its documentation mentions MAAT.
+- **A build of `MAAT_rows.S` for refills of 32 bytes** does not read each
+  file for 16. The ring of such a file must be a multiple of 32 bytes, from
+  64 on. With a ring of 32 the rows are wrong, and with one of 48 or 80 the
+  program crashes. Without `-f` the packer uses 16, so a table for that build
+  needs `-f32` at k = 1, or `-f16` at k = 2. The documents and the help text
+  of `maat` now have this rule, and the refill in bytes
+  ([decoders.md](decoders.md)).
+- **README.md** begins with a graph of ten tunes in YMXR, packed with ST4 and
+  with versions 1, 3, 4 and 5. A table lists the versions with their flag,
+  their decoder and its size.
+
 ### go/v0.5.4, 2026-12-23
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.4>, built from the
