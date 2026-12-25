@@ -50,10 +50,15 @@ final class Tools {
     }
 
     /**
-     * The shell command that runs {@code command} with a limit of 100 blocks
-     * on the size of a file, as on a full disk.
+     * The shell command that runs {@code command} as on a full disk: with
+     * /dev/full as its output, a device of Linux, or else with a limit of 100
+     * blocks on the size of a file. On Linux .NET does not start with that
+     * limit, because it makes a larger file in memory.
      */
     static List<String> onAFullDisk(String command) throws IOException {
+        if (Files.exists(Path.of("/dev/full"))) {
+            return List.of("sh", "-c", "exec " + command + " > /dev/full");
+        }
         Path out = Files.createTempFile("maat", ".out");
         out.toFile().deleteOnExit();
         return List.of("sh", "-c",

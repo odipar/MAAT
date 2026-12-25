@@ -316,7 +316,7 @@ final class RowFiles {
         header(out, "too short for the starts of 1 columns", Arrays.copyOf(file, 22));
         header(out, "unit size 4 is not 1 or 2", with(file, 3, 4));
         header(out, "a column of 0 bytes", with(file, 4, 0, 0, 0, 0));
-        header(out, "a column of -2 bytes", with(file, 4, 0xFF, 0xFF, 0xFF, 0xFE));
+        header(out, "a column of 4294967294 bytes", with(file, 4, 0xFF, 0xFF, 0xFF, 0xFE));
         header(out, "loop point 32 is not", with(file, 8, 0, 0, 0, 32));
         header(out, "loop point -2 is not", with(file, 8, 0xFF, 0xFF, 0xFF, 0xFE));
         header(out, "a ring of 16 bytes", with(file, 12, 0, 16));
