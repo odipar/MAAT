@@ -1,6 +1,7 @@
 #!/bin/sh
 # The standalone MAAT executables: one pair a platform, so a machine with
-# neither this repository nor a runtime can pack and unpack.
+# neither this repository nor a runtime can pack and unpack. Each zip also
+# has the LICENSE, with the notices of the packer and the Go runtime.
 #
 #   release/publish.sh [version]      # the six platforms below
 #   TARGETS="linux-x64" release/publish.sh
@@ -45,6 +46,7 @@ for target in $TARGETS; do
     esac
     rm -rf "$OUT/$target"
     mkdir -p "$OUT/$target"
+    cp LICENSE "$OUT/$target/LICENSE.txt"
     for tool in $TOOLS; do
         # CGO off makes the binary static and the cross-build runs; -s -w
         # drop the symbol and debug tables.

@@ -1,5 +1,9 @@
 package org.maat;
 
+import static org.maat.Dmaat.count;
+import static org.maat.Dmaat.error;
+import static org.maat.Dmaat.usage;
+
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Locale;
@@ -213,10 +217,6 @@ public final class Maat {
         }
     }
 
-    static String count(long count, String one, String many) {
-        return count + " " + (count == 1 ? one : many);
-    }
-
     private static int number(String text, int least) {
         try {
             int value = Integer.parseInt(text);
@@ -227,16 +227,5 @@ public final class Maat {
         } catch (NumberFormatException e) {
             throw error("Invalid parameter value " + text);
         }
-    }
-
-    static RuntimeException error(String message) {
-        System.err.println("Error: " + message);
-        System.exit(1);
-        throw new AssertionError("unreachable");
-    }
-
-    static void usage(String text) {
-        System.err.println(text);
-        System.exit(1);
     }
 }

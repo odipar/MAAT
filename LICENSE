@@ -8,23 +8,26 @@ and the same tools and implementation in Go and in C#.
 It follows the dual licensing structure of ST4
 (https://github.com/odipar/ST4):
 
-1. THE COMPRESSOR - the Java packer and parser (MaatPacker, MaatParser,
-   Matches, MaatStream and Maat) and the Go packer and parser
-   (go/maat/packer.go, parser.go, stream.go and go/cmd/maat) and the C#
-   packer and parser (csharp/src/Maat/MaatPacker.cs, MaatParser.cs,
-   MaatStream.cs and csharp/src/Maat.Cli) - is available under the BSD
-   3-Clause License below. In practice this is relevant only if you modify
-   its source code and/or incorporate the compressor within your own
-   products; if you only run it to compress files, you can ignore these
-   conditions.
+1. THE COMPRESSOR - the Java packers and parsers (MaatPacker, MaatParser,
+   Matches, MaatStream, RowPacker, RowParser, RowCost, Token, Units and
+   Maat), the Go packers and parsers (go/maat/packer.go, parser.go,
+   stream.go, rowpacker.go, rowpacking.go, rowparser.go, rowcost.go and
+   go/cmd/maat) and the C# packers and parsers (csharp/src/Maat/MaatPacker.cs,
+   MaatParser.cs, MaatStream.cs, RowPacker.cs, RowParser.cs, RowCost.cs and
+   csharp/src/Maat.Cli) - is available under the BSD 3-Clause License below.
+   In practice this is relevant only if you modify its source code and/or
+   incorporate the compressor within your own products; if you only run it
+   to compress files, you can ignore these conditions.
 
-2. THE DECOMPRESSORS - the Java MaatDecoder and Dmaat, the Go decoder
-   (go/maat/decoder.go, format.go and go/cmd/dmaat), the C# decoder
-   (csharp/src/Maat/MaatDecoder.cs, MaatFormat.cs and csharp/src/Dmaat.Cli),
-   and the MAAT decoders in 68k/ (MAAT.S, MAAT_wrap.S and MAAT_ring.S) -
-   can be used freely within your own programs (for any platform), even for
-   commercial releases. The only condition is that you must indicate
-   somehow in your documentation that you have used MAAT.
+2. THE DECOMPRESSORS - the Java decoders (MaatDecoder, RowDecoder,
+   MaatFormat, RowFile and Dmaat), the Go decoders (go/maat/decoder.go,
+   rowdecoder.go, format.go, rowfile.go and go/cmd/dmaat), the C# decoders
+   (csharp/src/Maat/MaatDecoder.cs, RowDecoder.cs, MaatFormat.cs, RowFile.cs
+   and csharp/src/Dmaat.Cli), and all MAAT decoders in 68k/ (MAAT.S,
+   MAAT_wrap.S, MAAT_ring.S, MAAT_fast.S and MAAT_rows.S) - can be used
+   freely within your own programs (for any platform), even for commercial
+   releases. The only condition is that you must indicate somehow in your
+   documentation that you have used MAAT.
 
 Attribution
 -----------
@@ -66,4 +69,37 @@ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
 SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Go runtime
+----------
+
+The Go runtime and standard library are in each executable of a release.
+
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

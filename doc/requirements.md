@@ -124,3 +124,6 @@ it to the same bytes, and reject each file that breaks a rule of SPEC.md
 A release is the tools of the Go tree for six platforms (RELEASES.md), and
 the newest release RELEASES.md lists is the version of `pom.xml`.
 ConsistencyTest.
+
+Each source file of the packers and the decoders is in one of the two
+lists of `LICENSE`. ConsistencyTest.

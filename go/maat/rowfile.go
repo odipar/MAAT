@@ -72,6 +72,13 @@ func writeRows(f RowFile, streams []byte) []byte {
 	return append(out, streams...)
 }
 
+func when(b bool, n int) int {
+	if b {
+		return n
+	}
+	return 0
+}
+
 // RowStateBytes returns the bytes of a state of 68k/MAAT_rows.S, enough at
 // any even address (doc/decoders.md): for a number of columns, D, the rows of
 // a refill and a ring in bytes, with one ring a page at a stride of

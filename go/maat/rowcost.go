@@ -47,13 +47,6 @@ type rowCost struct {
 	last               int     // the refills of the section end here
 }
 
-func when(b bool, n int) int {
-	if b {
-		return n
-	}
-	return 0
-}
-
 func newRowCost(unit, refill, ring int, half rowHalf) *rowCost {
 	c := &rowCost{unit: unit, refill: refill, ring: ring, half: half, bytes: unit == 1,
 		short: ring*unit < half.most(), near: when(half != rowWhole, 8)}

@@ -44,7 +44,7 @@ sha() {
         [ -e "$zip" ] || continue
         name=$(basename "$zip")
         platform=$(echo "$name" | sed "s/^maat-tools-//; s/-v$VERSION\.zip$//")
-        echo "$name  $(wc -c < "$zip" | tr -d ' ')  $(sha "$zip")  maat and dmaat for $platform"
+        echo "$name  $(wc -c < "$zip" | tr -d ' ')  $(sha "$zip")  maat, dmaat and LICENSE.txt for $platform"
     done
 } > "$DIR/MANIFEST.txt"
 echo "$DIR/MANIFEST.txt: $(wc -l < "$DIR/MANIFEST.txt" | tr -d ' ') lines"
