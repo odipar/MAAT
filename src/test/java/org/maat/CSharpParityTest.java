@@ -98,7 +98,7 @@ final class CSharpParityTest {
                 int unit = GoParityTest.unit(flags);
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;
-                if (loops && units <= 10) {
+                if (!GoParityTest.loopFits(flags, units)) {
                     continue;
                 }
                 byte[] mine = java(() -> Maat.main(argv(flags)), input);
@@ -124,9 +124,31 @@ final class CSharpParityTest {
     }
 
     /**
-     * Files of version 4 from the Go packer, which alone writes them: both
-     * trees unpack each to the input and the repeats of its loop section,
-     * and reject each stream that breaks a rule of doc/SPEC.md 3.9.
+     * Command lines, files with a wrong size, and streams that cannot be read
+     * or written: both trees print the same line and exit with 1.
+     */
+    @Test
+    void everyErrorIsTheSameInBothTrees() throws Exception {
+        for (Tools.Wrong wrong : Tools.wrong()) {
+            List<String> command = new ArrayList<>(
+                    List.of("dotnet", built.resolve(wrong.tool() + ".dll").toString(), "-silent"));
+            command.addAll(wrong.flags());
+            assertEquals(Tools.java(wrong), Tools.run(command, wrong.input()),
+                    wrong.tool() + " " + wrong.flags());
+        }
+        for (String tool : List.of("maat", "dmaat")) {
+            String command = "dotnet '" + built.resolve(tool + ".dll") + "' -silent";
+            assertEquals(new Tools.Ran(1, "Error: Cannot read standard input\n"),
+                    Tools.run(List.of("sh", "-c", command + " < ."), new byte[0]), tool);
+            assertEquals(new Tools.Ran(1, "Error: Cannot write standard output\n"),
+                    Tools.run(Tools.onAFullDisk(command), Tools.large(tool)), tool);
+        }
+    }
+
+    /**
+     * Files of version 4 from the Go packer: both trees unpack each to the
+     * input and the repeats of its loop section, and reject each stream that
+     * breaks a rule of doc/SPEC.md 3.9.
      */
     @Test
     void everyFileOfVersion4UnpacksTheSameInBothTrees() throws Exception {
@@ -147,6 +169,9 @@ final class CSharpParityTest {
             assertThrows(IllegalStateException.class,
                     () -> MaatDecoder.decode(MaatFormat.read(file), 1), token);
             assertNotEquals(0, status("dmaat", file), "the C# tree rejects " + token);
+        }
+        for (byte[] file : RoundTripTest.brokenEnds()) {
+            assertNotEquals(0, status("dmaat", file), "the C# tree rejects a broken end");
         }
     }
 

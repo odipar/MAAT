@@ -162,26 +162,37 @@ final class ConsistencyTest {
 
     /**
      * doc/decoders.md records where a state for two rings a page needs more
-     * bytes than one for one ring a page: at one column, and at the depths of
-     * some tables.
+     * bytes than one for one ring a page: at the depths of some tables, and
+     * for one column at each depth with a short ring, or at the lowest depths.
      */
     @Test
     void theDepthsWhereTwoRingsNeedMoreAreThoseDecodersMdRecords() throws IOException {
         Matcher said = Pattern.compile("From two columns on, a table with a D of at most (\\d+) needs"
                 + " at most the bytes of one ring a page at the same N\\. Some tables with a D of"
-                + " (\\d+) to (\\d+) need more, and so does one column: (\\d+) bytes in place of"
-                + " (\\d+) at D = 0 and a ring of (\\d+) bytes").matcher(
+                + " (\\d+) to (\\d+) need more\\. So does one column with a ring of at most (\\d+)"
+                + " bytes: (\\d+) bytes in place of (\\d+) at D = 0 and a ring of (\\d+) bytes\\."
+                + " With a longer ring one column needs more only at a D of at most (\\d+)\\.").matcher(
                 Files.readString(Path.of("doc/decoders.md")).replaceAll("\\s+", " "));
         assertTrue(said.find(), "doc/decoders.md has another sentence");
-        int[] of = IntStream.rangeClosed(1, 6).map(i -> Integer.parseInt(said.group(i))).toArray();
+        int[] of = IntStream.rangeClosed(1, 8).map(i -> Integer.parseInt(said.group(i))).toArray();
         int least = 256;
         int most = -1;
+        int alone = -1;
         for (int refill : new int[] {16, 32}) {
             for (int width : new int[] {1, 2, 4}) {
                 int period = refill / width;
-                assertEquals(of[3], RowFile.stateBytes(1, 0, period, of[5], RowFile.PAIR_MOST));
-                assertEquals(of[4], RowFile.stateBytes(1, 0, period, of[5], RowFile.RING_MOST));
+                assertEquals(of[4], RowFile.stateBytes(1, 0, period, of[6], RowFile.PAIR_MOST));
+                assertEquals(of[5], RowFile.stateBytes(1, 0, period, of[6], RowFile.RING_MOST));
                 for (int ring = 2 * refill; ring <= RowFile.PAIR_MOST; ring += refill) {
+                    for (int depth = 0; depth <= 255; depth++) {
+                        boolean more = RowFile.stateBytes(1, depth, period, ring, RowFile.PAIR_MOST)
+                                > RowFile.stateBytes(1, depth, period, ring, RowFile.RING_MOST);
+                        assertTrue(more || ring > of[3], "one column, a ring of " + ring
+                                + " and a D of " + depth);
+                        if (more && ring > of[3]) {
+                            alone = Math.max(alone, depth);
+                        }
+                    }
                     for (int columns = 2; columns <= 256; columns++) {
                         for (int depth = 0; depth <= 255; depth++) {
                             if (RowFile.stateBytes(columns, depth, period, ring, RowFile.PAIR_MOST)
@@ -198,6 +209,7 @@ final class ConsistencyTest {
         assertEquals(of[0] + 1, of[1], "the depths of the sentence");
         assertEquals(of[1], least, "the least depth that needs more");
         assertEquals(of[2], most, "the deepest that needs more");
+        assertEquals(of[7], alone, "the deepest at which one column with a longer ring needs more");
     }
 
     /**

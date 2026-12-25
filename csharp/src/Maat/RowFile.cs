@@ -155,7 +155,8 @@ public sealed record RowFile(int Unit, int Size, int Loop, int Ring, int Refill,
         if (size <= 0 || size % unit != 0)
         {
             throw new InvalidDataException(
-                    $"a column of {size} bytes is not a whole number of {unit}-byte units");
+                    $"a column of {(uint)size} bytes is not a whole number of {unit}-byte units"
+                    + " from 1 unit up to 2147483647 bytes");
         }
         int loop = Long(bytes, 8);
         if (loop != MaatFormat.NoRewind && (loop < 0 || loop >= size || loop % unit != 0))

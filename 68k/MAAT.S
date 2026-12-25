@@ -28,13 +28,21 @@
 ;   18  2  D, the most frames open at once, at versions 2 and 3; zero at 1
 ;   20 ..  the stream
 ;
-; One cmp.l checks the signature, and the stream begins where the header
-; ends:
+; The first long is the signature: a build of MAAT_DEPTH 1 reads files of
+; one, and a build above 1 files of three. The stream begins where the
+; header ends:
 ;
 ;       lea     asset(pc),a3
-;       cmp.l   #MAAT_SIGNATURE,(a3)    ; magic, version and k in one compare
+;       move.l  (a3),d0                 ; magic, version and k in one long
+;       cmp.l   #MAAT_SIGNATURE,d0
+;       .if MAAT_DEPTH>1
+;       beq.s   open
+;       cmp.l   #$4D410100+MAAT_UNIT,d0 ; version 1
+;       beq.s   open
+;       cmp.l   #$4D410200+MAAT_UNIT,d0 ; version 2
+;       .endif
 ;       bne.s   wrong_asset
-;       lea     20(a3),a0               ; the stream
+; open: lea     20(a3),a0               ; the stream
 ;
 ; -----------------------------------------------------------------------------
 ; THE STATE. Seven registers, seeded by MAAT_init and kept between calls:
@@ -88,7 +96,7 @@
 ;                caller reserves, which MAAT_init leaves as it is
 ;   resume in    d3.w                this call's budget in units, 1 to 65535
 ;   out          d1.w                zero when the stream is done
-;   clobbered    d3.w d4.l d5.l a3.l
+;   clobbered    d3.l d4.l d5.l a3.l, and the upper words of d1 and d2
 ;   untouched    d0 d6 d7 a6         and the stack beyond the return address
 ;
 ; ASSUMPTIONS, unchecked:
@@ -111,10 +119,11 @@ MAAT_UNIT       equ     2
 MAAT_DEPTH      equ     1
         .endif
 
-; 'MA', the format version and this build's unit size in one long: one
-; cmp.l against a file's first long checks all three. A build of a
-; MAAT_DEPTH above 1 is of version 3 and reads versions 1 and 2 too, whose
-; signatures are $4D410100+MAAT_UNIT and $4D410200+MAAT_UNIT.
+; 'MA', the format version and this build's unit size in one long: in a
+; build of MAAT_DEPTH 1 one cmp.l against a file's first long checks all
+; three. A build of a MAAT_DEPTH above 1 is of version 3 and reads versions
+; 1 and 2 too, whose signatures are $4D410100+MAAT_UNIT and
+; $4D410200+MAAT_UNIT.
         .if MAAT_DEPTH>1
 MAAT_SIGNATURE  equ     $4D410300+MAAT_UNIT
         .else

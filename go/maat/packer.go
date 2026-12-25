@@ -107,6 +107,10 @@ type Result struct {
 	MostReads                  int
 }
 
+// TableMost is the most entries of the table for a parse under a cap, which
+// has one for each unit and number of tokens. It is 2 GB in this tree.
+const TableMost = 1 << 27
+
 // Pack packs data, reads the file back, and returns it.
 func Pack(data []byte, o Options) (Result, error) {
 	unit := o.Unit
@@ -164,6 +168,10 @@ func Pack(data []byte, o Options) (Result, error) {
 		}
 		if free.MostReads <= o.Cap {
 			return free, nil
+		}
+		if entries := int64(o.Cap+1) * int64(n+1); entries > TableMost {
+			return Result{}, fmt.Errorf("a cap of %d tokens over %d units is a table of %d"+
+				" entries, more than %d", o.Cap, n, entries, TableMost)
 		}
 	}
 	return parse(data, units, o, true)
@@ -281,9 +289,10 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 			for t := range levels {
 				terminal[t] = tail.value(t)
 			}
-			// at version 3 no call is open at the rewind point
+			// from version 2 on no call is open at the rewind point
+			closed := o.Depth > 1 || o.Version == JumpVersion
 			var err error
-			if begun, err = r.write(r.plan(0, o.Loop, terminal), 0, o.Depth > 1); err != nil {
+			if begun, err = r.write(r.plan(0, o.Loop, terminal), 0, closed); err != nil {
 				return Result{}, 0, nil, err
 			}
 		}
@@ -357,7 +366,12 @@ func check(f File, padded []byte, loopUnits, rewind int) (int, error) {
 	d := NewDecoderVersion(f.Stream, unit, f.Reach*unit, f.D(), f.FormatVersion())
 	most := 0
 	for at := 0; at < f.Size/unit; at += f.Period {
-		if _, err := d.Refill(min(f.Period, f.Size/unit-at)); err != nil {
+		// the refill in which a pass ends reads the loop token too
+		budget := f.Period
+		if loopUnits == 0 {
+			budget = min(budget, f.Size/unit-at)
+		}
+		if _, err := d.Refill(budget); err != nil {
 			return 0, err
 		}
 		most = max(most, d.Reads())

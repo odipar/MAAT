@@ -30,7 +30,7 @@ a cut at the ring's end where the ring is not a multiple of the refill.
 many times: each pass after the first plans with the calls the pass
 before found at each unit, and the packer keeps the pass whose tokens
 cost the least. With the eight at 0 the packer writes the streams it
-writes without them; the Java and C# packers do not have them yet.
+writes without them. The Java and C# packers have the same options.
 
 ## The ring
 
@@ -134,10 +134,12 @@ above. `repack -v4` weighs the parse at w = 128 where `-w` is not set.
 
 ## Reproducing the figures
 
-YMXR in a checkout beside this one, at `../YMXR`, converts the dumps of
-its `ym/test` folder; `repack` needs it, and DTX's Go module, through
+YMXR at v0.35.0 in a checkout beside this one, at `../YMXR`, converts the
+dumps of its `ym/test` folder. Later releases write fewer live columns and
+need a newer DTX. `repack` needs YMXR, and DTX's Go module, through
 `repack/go.mod`. From the root of this checkout:
 
+    git clone --branch v0.35.0 https://github.com/odipar/YMXR ../YMXR
     (cd ../YMXR/go && go build -o /tmp/ym-to-ymxr ./cmd/ym-to-ymxr)
     mkdir -p /tmp/tunes /tmp/today /tmp/v4
     i=0; for y in ../YMXR/ym/test/*.ym; do

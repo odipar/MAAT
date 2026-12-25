@@ -54,7 +54,7 @@ public final class MaatFormat {
     /** The rewind field of a stream that ends or loops by itself. */
     public static final int NO_REWIND = -1;
 
-    /** The longest match, copy or call of one token, in units. */
+    /** The longest match or copy of one token, in units. */
     public static final int MATCH_MOST = 127;
 
     /** The longest literal run of one token at k = 1, and of a repeat. */
@@ -243,8 +243,9 @@ public final class MaatFormat {
         }
         int size = longAt(bytes, OFFSET_SIZE);
         if (size <= 0 || size % unit != 0) {
-            throw new IllegalArgumentException("output size " + size
-                    + " is not a whole number of " + unit + "-byte units");
+            throw new IllegalArgumentException("an output of " + Integer.toUnsignedString(size)
+                    + " bytes is not a whole number of " + unit
+                    + "-byte units from 1 unit up to 2147483647 bytes");
         }
         int rewind = longAt(bytes, OFFSET_REWIND);
         if (rewind != NO_REWIND && (rewind < 0 || rewind >= size || rewind % unit != 0)) {

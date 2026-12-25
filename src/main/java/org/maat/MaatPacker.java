@@ -34,6 +34,12 @@ public final class MaatPacker {
     public static final int FLAT_TRIES = 16;
 
     /**
+     * The most entries of the table for a parse under a cap, which has one
+     * for each unit and number of tokens. Its figures are 12 bytes an entry.
+     */
+    static final int TABLE_MOST = 1 << 27;
+
+    /**
      * The weight of {@link Options#jump}: the sum of the changes of bytes and
      * cycles a tune is the least from a weight of 128 to 256.
      */
@@ -259,6 +265,12 @@ public final class MaatPacker {
             if (free.mostReads() <= options.cap()) {
                 return free;
             }
+            long entries = (options.cap() + 1L) * (n + 1L);
+            if (entries > TABLE_MOST) {
+                throw new IllegalArgumentException("a cap of " + options.cap() + " tokens over "
+                        + n + " units is a table of " + entries + " entries, more than "
+                        + TABLE_MOST);
+            }
         }
         return parse(data, units, options, true);
     }
@@ -275,7 +287,7 @@ public final class MaatPacker {
         }
         @Nullable Result kept = null;
         Map<Integer, List<MaatParser.Edge>> edges = Map.of();
-        int least = 0;
+        long least = 0;
         for (int pass = 0; pass < passes; pass++) {
             Once once = parseOnce(data, units, options, capped, edges, pass + 1 < passes);
             if (once.result() == null) {
@@ -304,7 +316,7 @@ public final class MaatPacker {
      * call that is the last token of a span; the price of its tokens; and
      * the calls it found at each unit.
      */
-    private record Once(@Nullable Result result, int total,
+    private record Once(@Nullable Result result, long total,
                         Map<Integer, List<MaatParser.Edge>> found) {}
 
     /**
@@ -347,12 +359,12 @@ public final class MaatPacker {
         int loopUnits = 0;
         int rewind = -1;
         if (loop < 0) {
-            parser.write(parser.plan(0, n, new int[levels]), 0);
+            parser.write(parser.plan(0, n, new long[levels]), 0);
             parser.tail(Token.end());
         } else if (n - loop <= options.reach()) {
             // the last token, which loops, begins where the pass ends, and
             // is a token of that period
-            int[] terminal = new int[levels];
+            long[] terminal = new long[levels];
             if (cap > 0) {
                 terminal[cap] = MaatParser.INF;
             }
@@ -361,16 +373,16 @@ public final class MaatPacker {
             parser.tail(Token.loop(loopUnits));
         } else {
             rewind = loop;
-            MaatParser.Plan tail = parser.plan(loop, n, new int[levels]);
+            MaatParser.Plan tail = parser.plan(loop, n, new long[levels]);
             int begun = 0;
             if (loop > 0) {
-                int[] terminal = new int[levels];
+                long[] terminal = new long[levels];
                 for (int t = 0; t < levels; t++) {
                     terminal[t] = tail.value(t);
                 }
-                // at version 3 no call is open at the rewind point
+                // from version 2 on no call is open at the rewind point
                 begun = parser.write(parser.plan(0, loop, terminal), 0,
-                        options.depth() > 1);
+                        options.depth() > 1 || jump);
             }
             parser.write(tail, begun);
             parser.tail(Token.end());
@@ -428,7 +440,9 @@ public final class MaatPacker {
                 file.depth(), file.version());
         int most = 0;
         for (int at = 0; at < file.size() / unit; at += file.period()) {
-            decoder.refill(Math.min(file.period(), file.size() / unit - at));
+            // the refill in which a pass ends reads the loop token too
+            decoder.refill(loopUnits > 0 ? file.period()
+                    : Math.min(file.period(), file.size() / unit - at));
             most = Math.max(most, decoder.reads());
         }
         return most;

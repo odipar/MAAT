@@ -5,10 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -266,5 +269,44 @@ final class RoundTripTest {
         }
         MaatDecoder wide = new MaatDecoder(new byte[] {(byte) 0x81, 1, 0, 0}, 2, 256);
         assertThrows(IllegalStateException.class, () -> wide.refill(1));
+        for (byte[] file : brokenEnds()) {
+            assertThrows(IllegalStateException.class,
+                    () -> MaatDecoder.decode(MaatFormat.read(file), 1));
+        }
+    }
+
+    /** Files that break a rule of doc/SPEC.md 5 where the output ends. */
+    static List<byte[]> brokenEnds() {
+        return Stream.of(
+                // rule 6: a loop token after 2 of 8 bytes
+                "4d41030100000008ffffffff01000000000000018141420000fffe",
+                // rule 1: a w of 5 with m = 0
+                "4d41030100000002ffffffff010000000000000181414200000005",
+                // rule 4: an offset of 2 bytes, and M is 1
+                "4d41030100000002ffffffff00010000000000018141420000fffe",
+                // rule 4: an offset of 3 bytes after 2 bytes
+                "4d41030100000002ffffffff01000000000000018141420000fffd",
+                // rule 5: the end code in a span
+                "4d41030100000006ffffffff010000000000000184c0000000000005000900000000",
+                // rule 6: a match that writes 2 bytes behind O
+                "4d41030100000004ffffffff010000000000000181414204fe00000000")
+                .map(HexFormat.of()::parseHex).toList();
+    }
+
+    /**
+     * The first pass ends inside a period, and the loop token is a token of
+     * that period (doc/SPEC.md 6): a decoder that refills a period at a time
+     * reads at most the cap.
+     */
+    @Test
+    void theLoopTokenCountsUnderTheCap() {
+        byte[] input = "acbbbcadddaad".getBytes(StandardCharsets.US_ASCII);
+        MaatFormat.File file = MaatFormat.read(MaatPacker.pack(input,
+                new MaatPacker.Options(1, 32, 8, 3, 0, true, true, MaatPacker.DEPTH)).file());
+        MaatDecoder decoder = new MaatDecoder(file.stream(), 1, 32, file.depth(), file.version());
+        for (int at = 0; at < input.length; at += 8) {
+            decoder.refill(8);
+            assertTrue(decoder.reads() <= 3, decoder.reads() + " tokens from byte " + at);
+        }
     }
 }

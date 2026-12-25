@@ -3,8 +3,8 @@
 
 Every input is packed by the Java packer at every unit and at a D of 1 and
 of 6, for rings of 64, 256 and 4096 bytes, with and without a cap of three
-tokens a period, and decoded by the build of that MAAT_DEPTH through the
-ring in calls of one period, as a DTX reader refills a column: the caller
+tokens a period, and decoded by the build of the MAAT_DEPTH it needs through
+the ring in calls of one period, as a DTX reader refills a column: the caller
 resets a1 to the ring's first byte where a call ends at its last. Every
 byte written is compared with the input, the tokens a call reads with the
 cap, and the calls on the stack at once with D.

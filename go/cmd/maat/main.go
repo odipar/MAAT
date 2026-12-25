@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -46,11 +47,27 @@ func fail(message string) {
 }
 
 func number(text string, least int) int {
-	value, err := strconv.Atoi(text)
-	if err != nil || value < least {
+	value, err := strconv.ParseInt(text, 10, 32)
+	if err != nil || int(value) < least {
 		fail("Invalid parameter value " + text)
 	}
-	return value
+	return int(value)
+}
+
+// times is the value of a flag in units as a count of bytes, of 32 bits as in
+// the other trees.
+func times(value, unit int) int {
+	if value > math.MaxInt32/unit {
+		fail(fmt.Sprintf("Invalid parameter value %d", value))
+	}
+	return value * unit
+}
+
+// percent is packed bytes as a percentage of size bytes, to a tenth, with a
+// tie rounded up.
+func percent(packed, size int) string {
+	tenths := (2000*int64(packed) + int64(size)) / (2 * int64(size))
+	return fmt.Sprintf("%d.%d%%", tenths/10, tenths%10)
 }
 
 func count(n int, one, many string) string {
@@ -126,11 +143,11 @@ func main() {
 		reach = ring / unit
 	}
 	if !silent {
-		version := maat.Version
+		versions := fmt.Sprintf("versions %d and %d", maat.FlatVersion, maat.Version)
 		if refill > 0 {
-			version = maat.JumpVersion
+			versions = fmt.Sprintf("version %d", maat.JumpVersion)
 		}
-		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n", version)
+		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format %s, by Robbert van Dalen\n", versions)
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
@@ -139,7 +156,7 @@ func main() {
 	o := maat.Options{Unit: unit, Reach: reach, Period: period, Cap: capped, Loop: loop,
 		Calls: !plain, Copies: !plain, Depth: depth}
 	if refill > 0 {
-		if o, err = maat.JumpOptions(unit, reach*unit, refill); err != nil {
+		if o, err = maat.JumpOptions(unit, times(reach, unit), refill); err != nil {
 			fail(err.Error())
 		}
 		o.Loop, o.Depth, o.Calls, o.Copies = loop, depth, !plain, !plain
@@ -168,9 +185,9 @@ func main() {
 	} else if result.Rewind >= 0 {
 		looping = fmt.Sprintf(", loops from unit %d by rewind", loop)
 	}
-	fmt.Fprintf(os.Stderr, "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls %d deep%s%s\n",
+	fmt.Fprintf(os.Stderr, "Packed %s%s into %d (%s): %s, %d copies, %d calls %d deep%s%s\n",
 		count(len(input), "byte", "bytes"), padded, len(result.File),
-		100.0*float64(len(result.File))/float64(len(input)),
+		percent(len(result.File), len(input)),
 		count(result.Tokens, "token", "tokens"), result.Copies, result.Calls, result.Depth,
 		capping, looping)
 	if result.Rewind >= 0 {
@@ -192,13 +209,13 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bo
 		fail(fmt.Sprintf("unit size %d is not 1 or 2", o.Unit))
 	}
 	if reach > 0 {
-		o.Ring = reach * o.Unit
+		o.Ring = times(reach, o.Unit)
 	}
 	if refill > 0 {
-		o.Refill = refill * o.Unit
+		o.Refill = times(refill, o.Unit)
 	}
 	if loop >= 0 {
-		o.Loop = loop * o.Unit
+		o.Loop = times(loop, o.Unit)
 	}
 	if !silent {
 		fmt.Fprintf(os.Stderr, "MAAT: a byte-coded LZ packer, format version %d, by Robbert van Dalen\n",
@@ -207,6 +224,9 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bo
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fail("Cannot read standard input")
+	}
+	if columns > maat.RowColumnsMost {
+		fail(fmt.Sprintf("%d columns are not 1..%d", columns, maat.RowColumnsMost))
 	}
 	if len(input)%columns != 0 {
 		fail(fmt.Sprintf("%d bytes are not %d columns of one length", len(input), columns))
@@ -236,8 +256,8 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bo
 	if loop >= 0 {
 		looping = fmt.Sprintf(", loops from unit %d", loop)
 	}
-	fmt.Fprintf(os.Stderr, "Packed %s of %s%s into %d (%.1f%%): a ring of %d bytes%s, %s, %d calls %d deep%s\n",
+	fmt.Fprintf(os.Stderr, "Packed %s of %s%s into %d (%s): a ring of %d bytes%s, %s, %d calls %d deep%s\n",
 		count(columns, "column", "columns"), count(size, "byte", "bytes"), padded, len(result.File),
-		100.0*float64(len(result.File))/float64(len(input)), result.Ring, paired,
+		percent(len(result.File), len(input)), result.Ring, paired,
 		count(result.Tokens, "token", "tokens"), result.Calls, result.Depth, looping)
 }

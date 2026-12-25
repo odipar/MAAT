@@ -143,7 +143,8 @@ func ReadRows(b []byte) (RowFile, error) {
 	case !RowUnit(f.Unit):
 		return none, fmt.Errorf("unit size %d is not 1 or 2", f.Unit)
 	case f.Size <= 0 || f.Size%f.Unit != 0:
-		return none, fmt.Errorf("a column of %d bytes is not a whole number of %d-byte units", f.Size, f.Unit)
+		return none, fmt.Errorf("a column of %d bytes is not a whole number of %d-byte units"+
+			" from 1 unit up to 2147483647 bytes", uint32(f.Size), f.Unit)
 	case f.Loop != NoRewind && (f.Loop < 0 || f.Loop >= f.Size || f.Loop%f.Unit != 0):
 		return none, fmt.Errorf("loop point %d is not a unit of the output", f.Loop)
 	case !RowRefill(f.Refill):

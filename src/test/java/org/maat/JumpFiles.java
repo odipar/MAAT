@@ -14,8 +14,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Files of version 4 for the parity tests: the inputs of GoParityTest
  * packed by pack4, the Go program beside test_maat_fast.py that calls the
- * Go packer, the only packer of version 4; and streams that break each
- * rule doc/SPEC.md 3.9 adds. This tree and the others read them.
+ * Go packer; and streams that break each rule doc/SPEC.md 3.9 adds. This
+ * tree and the others read them.
  */
 final class JumpFiles {
 

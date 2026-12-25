@@ -26,7 +26,7 @@ const (
 // or -1.
 //
 // The parse finds the least price: Weight cycles a byte, plus the cycles of
-// the reader. Depth is the most calls inside calls, Tries the tokens a call
+// the reader. Depth is the most calls open at once, Tries the tokens a call
 // is tried at, and Passes the passes of the parse, each planned with the
 // calls the pass before found. Plain leaves the calls out.
 //

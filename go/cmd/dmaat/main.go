@@ -35,11 +35,11 @@ func main() {
 		case args[i] == "-silent":
 			silent = true
 		case strings.HasPrefix(args[i], "-r"):
-			value, err := strconv.Atoi(args[i][2:])
+			value, err := strconv.ParseInt(args[i][2:], 10, 32)
 			if err != nil || value < 1 {
 				fail("Invalid parameter value " + args[i][2:])
 			}
-			passes = value
+			passes = int(value)
 		default:
 			fail("Invalid parameter " + args[i])
 		}
@@ -49,7 +49,8 @@ func main() {
 		os.Exit(1)
 	}
 	if !silent {
-		fmt.Fprintf(os.Stderr, "DMAAT: a byte-coded LZ unpacker, format version %d, by Robbert van Dalen\n", maat.Version)
+		fmt.Fprintf(os.Stderr, "DMAAT: a byte-coded LZ unpacker, format versions %d to %d, by Robbert van Dalen\n",
+			maat.FlatVersion, maat.RowVersion)
 	}
 	in, err := io.ReadAll(os.Stdin)
 	if err != nil {

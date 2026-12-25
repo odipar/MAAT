@@ -44,11 +44,12 @@ if (i != args.Length)
 }
 if (!silent)
 {
-    Console.Error.WriteLine($"DMAAT: a byte-coded LZ unpacker, format version {MaatFormat.Version}, by Robbert van Dalen");
+    Console.Error.WriteLine($"DMAAT: a byte-coded LZ unpacker, format versions {MaatFormat.FlatVersion} to {RowFile.Version}, by Robbert van Dalen");
 }
-using MemoryStream read = new();
-Console.OpenStandardInput().CopyTo(read);
-byte[] input = read.ToArray();
+if (Input() is not byte[] input)
+{
+    return Fail("Cannot read standard input");
+}
 byte[] output;
 int unit;
 string looping = "";
@@ -77,9 +78,13 @@ catch (InvalidDataException e)
 {
     return Fail(e.Message);
 }
-using (Stream stdout = Console.OpenStandardOutput())
+catch (OutOfMemoryException)
 {
-    stdout.Write(output);
+    return Fail("the output does not fit in the memory");
+}
+if (!Written(output))
+{
+    return Fail("Cannot write standard output");
 }
 if (!silent)
 {
@@ -89,6 +94,38 @@ if (!silent)
             + $" k={unit}{looping}{played}");
 }
 return 0;
+
+// Standard input, or null where it cannot be read.
+static byte[]? Input()
+{
+    try
+    {
+        using MemoryStream read = new();
+        Console.OpenStandardInput().CopyTo(read);
+        return read.ToArray();
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentOutOfRangeException)
+    {
+        return null;
+    }
+}
+
+// Whether standard output could be written.
+static bool Written(byte[] file)
+{
+    try
+    {
+        using Stream stdout = Console.OpenStandardOutput();
+        stdout.Write(file);
+        return true;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentOutOfRangeException)
+    {
+        return false;
+    }
+}
 
 static int Fail(string message)
 {

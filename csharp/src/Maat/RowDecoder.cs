@@ -20,6 +20,8 @@ public sealed class RowDecoder
     private long written;   // the bytes written so far
     private int at;         // the next byte of the file
     private bool moved;     // whether a go to was read behind the last unit
+    private long turned;    // the bytes written before the last go to, 0 without one
+    private int turn;       // the byte of the file to which it leads
 
     // the token in hand
     private int left;       // its units left
@@ -54,17 +56,14 @@ public sealed class RowDecoder
             throw new InvalidDataException(
                     $"{passes} passes of a file, and only a loop has more than 1");
         }
-        int size = file.Size;
-        if (passes > 1)
-        {
-            size = checked(size + (passes - 1) * (size - file.Loop));
-        }
+        MaatDecoder.Fits(passes, (long)file.Columns * file.Size,
+                (long)file.Columns * (file.Size - file.Loop));
         byte[][] columns = new byte[file.Columns][];
         for (int j = 0; j < columns.Length; j++)
         {
             try
             {
-                columns[j] = new RowDecoder(file, j).Next(size);
+                columns[j] = new RowDecoder(file, j).Played(passes);
             }
             catch (InvalidDataException e)
             {
@@ -72,6 +71,51 @@ public sealed class RowDecoder
             }
         }
         return columns;
+    }
+
+    /// <summary>The bytes of a column that Played decodes at a time.</summary>
+    private const int Part = 65536;
+
+    /// <summary>The output of the column and passes - 1 repeats of its loop.
+    /// Every pass behind them has to be the same. The check ends at a go to
+    /// at byte O + N or later that leads to the same byte of the file, at the
+    /// same byte of the loop, as one before it: from O + N on the ring has
+    /// bytes of the loop alone.</summary>
+    private byte[] Played(int passes)
+    {
+        List<byte> output = [];
+        // in parts, so that a damaged size does not reserve the whole output
+        for (int rest = file.Size; rest > 0; rest -= Part)
+        {
+            output.AddRange(Next(Math.Min(rest, Part)));
+        }
+        if (file.Loop < 0)
+        {
+            return [.. output];
+        }
+        byte[] section = [.. output[file.Loop..]];
+        HashSet<(int Turn, int At)> seen = [];
+        while (true)
+        {
+            long before = written;
+            int here = (int)((before - file.Size) % section.Length);
+            byte[] next = Next(unit);
+            if (turned == before && before >= (long)file.Size + ring.Length
+                    && !seen.Add((turn, here)))
+            {
+                break;
+            }
+            if (!next.AsSpan().SequenceEqual(section.AsSpan(here, unit)))
+            {
+                throw Bad($"byte {before} of the output is not the byte {section.Length}"
+                        + " before it");
+            }
+        }
+        for (int pass = 1; pass < passes; pass++)
+        {
+            output.AddRange(section);
+        }
+        return [.. output];
     }
 
     /// <summary>The next count bytes of the column, a whole number of
@@ -283,6 +327,8 @@ public sealed class RowDecoder
             }
             moved = true;
             at = Target(back);
+            turned = written;
+            turn = at;
             return;
         }
         int w = ReadWord();

@@ -36,6 +36,7 @@ type Decoder struct {
 	deepest int // the most frames open at once so far
 	Saved
 	reads int
+	loop  bool // whether a loop token was read
 }
 
 // broken is a rule of the format a stream breaks.
@@ -153,26 +154,6 @@ func (d *Decoder) Refill(budget int) (out []byte, err error) {
 	return out, nil
 }
 
-// PeekTail returns what follows a token boundary without reading it: the
-// offset in units of a loop token, 0 for the end code, or -1 for any other
-// token.
-func (d *Decoder) PeekTail() (tail int, err error) {
-	defer catch(&err)
-	here := d.at
-	for i := len(d.spanEnds) - 1; i >= 0 && here == d.spanEnds[i]; i-- {
-		here = d.backs[i]
-	}
-	d.need(here, 4)
-	if d.u8(here) != 0 || d.u8(here+1) != 0 {
-		return -1, nil
-	}
-	word := d.u16(here + 2)
-	if word == 0 {
-		return 0, nil
-	}
-	return (65536 - word) / d.unit, nil
-}
-
 func (d *Decoder) token() bool {
 	if d.pending > 0 {
 		d.left, d.pending = d.pending, 0
@@ -210,6 +191,7 @@ func (d *Decoder) token() bool {
 					panic(bad("a reserved token at %d", start))
 				}
 				d.reads++
+				d.loop = true
 				d.ringAt(65536 - word)
 				d.left = 65535
 				return true
@@ -310,12 +292,12 @@ func (d *Decoder) longForm(start int) {
 }
 
 // jumpForm reads a token of version 4 whose control byte is not 0: a
-// literal run, $01 and minus its moves, or 2n + 1 for a literal run or a
-// repeat of n units where the codes of the unit size have one; a literal
-// match, twice the units of its match, then minus the bytes of the offset,
-// then the unit; and a match, copy or repeat, minus its moves, then minus
-// the bytes of the offset, 0 and the word of the long form, or 1 for a
-// repeat. A move is two bytes of code, one a unit.
+// literal run, $01 and minus its moves, or 2j - 1 for a literal run or a
+// repeat where the unit size has codes of one byte; a literal match, twice
+// the units of its match, then minus the bytes of the offset, then the unit;
+// and a match, copy or repeat, minus its moves, then minus the bytes of the
+// offset, 0 and the word of the long form, or 1 for a repeat. A move is two
+// bytes of code, one a unit.
 func (d *Decoder) jumpForm(start, control int) {
 	if d.codes.repeats > 0 && control < 0x80 && control%2 != 0 {
 		j := (control + 1) / 2
@@ -422,18 +404,32 @@ func Decode(f File, passes int) (out []byte, err error) {
 	} else {
 		out = append(out, d.whole(size)...)
 	}
-	tail, err := d.PeekTail()
-	if err != nil {
-		return nil, err
+	if d.loop {
+		panic(bad("a loop token before the output has %d bytes", f.Size))
 	}
-	if tail < 0 {
-		panic(bad("the output ends at %d bytes, and the stream goes on", f.Size))
+	if d.left > 0 || d.pending > 0 {
+		panic(bad("a token that writes past the %d bytes of the output", f.Size))
+	}
+	// the units of the loop: 0 where the stream ends
+	tail := 0
+	if d.token() {
+		if !d.loop {
+			panic(bad("the output ends at %d bytes, and the stream goes on", f.Size))
+		}
+		tail = d.offset / unit
 	}
 	if tail > 0 && rewind >= 0 {
 		panic(bad("a loop token in a stream with a rewind point"))
 	}
 	if passes > 1 && tail == 0 && rewind < 0 {
 		return nil, fmt.Errorf("the stream does not loop, and %d passes repeat a loop", passes)
+	}
+	loop := tail
+	if rewind >= 0 {
+		loop = size - rewind
+	}
+	if err := passesFit(passes, int64(f.Size), int64(loop)*int64(unit)); err != nil {
+		return nil, err
 	}
 	for pass := 1; pass < passes; pass++ {
 		if saved != nil {
@@ -444,6 +440,18 @@ func Decode(f File, passes int) (out []byte, err error) {
 		}
 	}
 	return out, nil
+}
+
+// OutputMost is the most bytes that a decoder returns for a file.
+const OutputMost = 1<<31 - 1
+
+// passesFit reports passes of a file that are more than OutputMost bytes,
+// where the first pass is first bytes, and each other one loop bytes.
+func passesFit(passes int, first, loop int64) error {
+	if first > OutputMost || (passes > 1 && int64(passes-1) > (OutputMost-first)/loop) {
+		return fmt.Errorf("%d passes of the file are more than %d bytes", passes, OutputMost)
+	}
+	return nil
 }
 
 func (d *Decoder) whole(units int) []byte {

@@ -42,7 +42,8 @@ public sealed class MaatDecoder
     private readonly bool jump;         // version 4: the jump form
     private readonly int repeats;       // version 4: the repeats of one control byte
     private int write;
-    private int written;
+    private long written;
+    private bool loop;                  // whether a loop token was read
     private Registers s;
 
     /// <summary>A decoder of stream at unit size unit through a ring of
@@ -160,29 +161,6 @@ public sealed class MaatDecoder
         return [.. out_];
     }
 
-    /// <summary>What follows a token boundary, without reading it: the
-    /// offset in units of a loop token, 0 for the end code, or -1 for any
-    /// other token.</summary>
-    public int PeekTail()
-    {
-        int here = s.At;
-        for (int i = open - 1; i >= 0 && here == spanEnds[i]; i--)
-        {
-            here = backs[i];
-        }
-        Need(here, 4);
-        if (U8(here) != 0 || U8(here + 1) != 0)
-        {
-            return -1;
-        }
-        int word = U16(here + 2);
-        if (word == 0)
-        {
-            return 0;
-        }
-        return (65536 - word) / unit;
-    }
-
     private bool Token()
     {
         if (s.Pending > 0)
@@ -230,6 +208,7 @@ public sealed class MaatDecoder
                         throw Bad($"a reserved token at {start}");
                     }
                     Reads++;
+                    loop = true;
                     RingAt(65536 - word);
                     s.Left = 65535;
                     return true;
@@ -496,10 +475,23 @@ public sealed class MaatDecoder
         {
             out_.AddRange(d.Whole(size));
         }
-        int tail = d.PeekTail();
-        if (tail < 0)
+        if (d.loop)
         {
-            throw Bad($"the output ends at {f.Size} bytes, and the stream goes on");
+            throw Bad($"a loop token before the output has {f.Size} bytes");
+        }
+        if (d.s.Left > 0 || d.s.Pending > 0)
+        {
+            throw Bad($"a token that writes past the {f.Size} bytes of the output");
+        }
+        // the units of the loop: 0 where the stream ends
+        int tail = 0;
+        if (d.Token())
+        {
+            if (!d.loop)
+            {
+                throw Bad($"the output ends at {f.Size} bytes, and the stream goes on");
+            }
+            tail = d.s.Offset / unit;
         }
         if (tail > 0 && rewind >= 0)
         {
@@ -509,6 +501,7 @@ public sealed class MaatDecoder
         {
             throw Bad($"the stream does not loop, and {passes} passes repeat a loop");
         }
+        Fits(passes, f.Size, (rewind < 0 ? tail : size - rewind) * (long)unit);
         for (int pass = 1; pass < passes; pass++)
         {
             if (saved is Saved at)
@@ -522,6 +515,20 @@ public sealed class MaatDecoder
             }
         }
         return [.. out_];
+    }
+
+    /// <summary>The most bytes that a decoder returns for a file.</summary>
+    private const int OutputMost = int.MaxValue;
+
+    /// <summary>Checks that passes of a file are not more than OutputMost
+    /// bytes, where the first pass is first bytes, and each other one loop
+    /// bytes.</summary>
+    internal static void Fits(int passes, long first, long loop)
+    {
+        if (first > OutputMost || (passes > 1 && passes - 1 > (OutputMost - first) / loop))
+        {
+            throw Bad($"{passes} passes of the file are more than {OutputMost} bytes");
+        }
     }
 
     private byte[] Whole(int units)

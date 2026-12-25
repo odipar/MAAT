@@ -17,6 +17,11 @@ public static class MaatPacker
     /// <summary>The latest tokens a call is tried at, where D is 1.</summary>
     public const int FlatTries = 16;
 
+    /// <summary>The most entries of the table for a parse under a cap, which
+    /// has one for each unit and number of tokens. Its figures are 12 bytes
+    /// an entry.</summary>
+    private const int TableMost = 1 << 27;
+
     /// <summary>The weight of Options.Jump: the sum of the changes of bytes
     /// and cycles a tune is the least from a weight of 128 to 256.</summary>
     public const int JumpWeight = 128;
@@ -235,6 +240,12 @@ public static class MaatPacker
             {
                 return free;
             }
+            long entries = (o.Cap + 1L) * (n + 1L);
+            if (entries > TableMost)
+            {
+                throw new ArgumentException($"a cap of {o.Cap} tokens over {n} units is a table"
+                        + $" of {entries} entries, more than {TableMost}");
+            }
         }
         return Parse(data, units, o, true);
     }
@@ -252,7 +263,7 @@ public static class MaatPacker
         }
         Result? kept = null;
         Dictionary<int, List<Edge>> edges = [];
-        int least = 0;
+        long least = 0;
         for (int pass = 0; pass < passes; pass++)
         {
             var (result, total, found) = ParseOnce(data, units, o, capped, edges,
@@ -285,7 +296,7 @@ public static class MaatPacker
     /// on more than BackMost bytes past the span of a call that is the last
     /// token of a span; the price of its tokens; and where record is set,
     /// the calls it found at each unit.</summary>
-    private static (Result? Result, int Total, Dictionary<int, List<Edge>> Found) ParseOnce(
+    private static (Result? Result, long Total, Dictionary<int, List<Edge>> Found) ParseOnce(
             byte[] data, uint[] units, Options o, bool capped, Dictionary<int, List<Edge>> edges,
             bool record)
     {
@@ -321,12 +332,12 @@ public static class MaatPacker
         int loopUnits = 0, rewind = -1;
         if (o.Loop < 0)
         {
-            r.Write(r.Program(0, n, new int[levels]), 0);
+            r.Write(r.Program(0, n, new long[levels]), 0);
             r.Tail(new Token(TokenKind.End));
         }
         else if (n - o.Loop <= o.Reach)
         {
-            int[] terminal = new int[levels];
+            long[] terminal = new long[levels];
             if (cap > 0)
             {
                 terminal[cap] = MaatParser.Inf;
@@ -338,17 +349,18 @@ public static class MaatPacker
         else
         {
             rewind = o.Loop;
-            Plan tail = r.Program(o.Loop, n, new int[levels]);
+            Plan tail = r.Program(o.Loop, n, new long[levels]);
             int begun = 0;
             if (o.Loop > 0)
             {
-                int[] terminal = new int[levels];
+                long[] terminal = new long[levels];
                 for (int t = 0; t < levels; t++)
                 {
                     terminal[t] = tail.Value(t);
                 }
-                // at version 3 no call is open at the rewind point
-                begun = r.Write(r.Program(0, o.Loop, terminal), 0, o.Depth > 1);
+                // from version 2 on no call is open at the rewind point
+                begun = r.Write(r.Program(0, o.Loop, terminal), 0,
+                        o.Depth > 1 || o.Version == MaatFormat.JumpVersion);
             }
             r.Write(tail, begun);
             r.Tail(new Token(TokenKind.End));
@@ -413,7 +425,8 @@ public static class MaatPacker
         int most = 0;
         for (int at = 0; at < f.Size / unit; at += f.Period)
         {
-            d.Refill(Math.Min(f.Period, f.Size / unit - at));
+            // the refill in which a pass ends reads the loop token too
+            d.Refill(loopUnits > 0 ? f.Period : Math.Min(f.Period, f.Size / unit - at));
             most = Math.Max(most, d.Reads);
         }
         return most;

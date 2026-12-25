@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Test;
 final class ParserTest {
 
     /** The fewest bytes of units [at, n) of {@code input}, with {@code begun} tokens begun in the period of at. */
-    private static int least(int[] input, int at, int begun, int unit, int reach,
-                             int period, int cap) {
+    private static long least(int[] input, int at, int begun, int unit, int reach,
+                              int period, int cap) {
         int n = input.length;
         if (at == n) {
             return 0;
@@ -23,7 +23,7 @@ final class ParserTest {
         if (cap > 0 && begun == cap) {
             return MaatParser.INF;
         }
-        int best = MaatParser.INF;
+        long best = MaatParser.INF;
         int edge = cap > 0 ? (at / period + 1) * period : Integer.MAX_VALUE;
         for (int len = 1; len <= Math.min(MaatFormat.runMost(unit), n - at); len++) {
             best = Math.min(best, MaatFormat.runHead(unit) + len * unit
@@ -60,7 +60,7 @@ final class ParserTest {
             int reach = 1 + random.nextInt(5);
             MaatPacker.Options options = new MaatPacker.Options(unit, reach,
                     cap == 0 ? 0 : period, cap, -1, false, false);
-            int least = least(units, 0, 0, unit, reach, period, cap);
+            long least = least(units, 0, 0, unit, reach, period, cap);
             assertEquals(least + 4, MaatPacker.pack(data, options).stream(),
                     "round " + round);
         }

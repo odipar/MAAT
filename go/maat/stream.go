@@ -14,8 +14,7 @@ const (
 	Call
 	Loop
 	End
-	// LiteralMatch, of version 4, is outside the Java tree: one literal
-	// unit, then a match.
+	// LiteralMatch, of version 4: one literal unit, then a match.
 	LiteralMatch
 )
 

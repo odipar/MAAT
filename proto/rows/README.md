@@ -90,7 +90,7 @@ last token of a span goes on in the frame of the call around it.
 | `-p` | 16 | The rows of a refill, a multiple of 4 up to 32 |
 | `-n` | 256 | The ring in bytes, a multiple of the refill: one for all tables, or one for each with commas between them |
 | `-w` | 160 | The cycles that a stream byte weighs in the parse |
-| `-d` | 6 | The most frames open at once |
+| `-d` | 6 | The most calls open at once |
 | `-passes` | 4 | The passes of the parse, each planned with the calls of the pass before |
 | `-adds` | 32 | At k = 1, the control bytes of the added matches, out of the 48 of the repeats; 0 leaves the added matches out at both k |
 | `-loop` | -1 | The row where the loop begins, as a share of the table; at -1 the table ends |
@@ -110,7 +110,9 @@ The twelve tunes of the report are every 45th of the 517 dumps in
 `ym_example` of [jm2149](https://github.com/odipar/jm2149), here in a
 checkout beside this one. `columns.py` reads them with `research/ym.py` of
 [DTX](https://github.com/odipar/DTX), from a checkout beside this one too.
-From the root of this checkout:
+The dumps are not public. For another set, pass its folder to `columns.py`
+and `dtx.py` in place of `../jm2149/ym_example`. From the root of this
+checkout:
 
     python3 proto/rows/columns.py -every 45 ../jm2149/ym_example /tmp/dumped
     python3 proto/rows/columns.py -unheard -every 45 ../jm2149/ym_example /tmp/unheard

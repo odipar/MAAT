@@ -2,6 +2,7 @@ package org.maat;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * Command-line MAAT unpacker, and the reference the 68000 decoders are
@@ -21,14 +22,7 @@ public final class Dmaat {
             if (args[i].equals("-silent")) {
                 silent = true;
             } else if (args[i].startsWith("-r")) {
-                try {
-                    passes = Integer.parseInt(args[i].substring(2));
-                } catch (NumberFormatException e) {
-                    throw error("Invalid parameter value " + args[i].substring(2));
-                }
-                if (passes < 1) {
-                    throw error("Invalid parameter value " + args[i].substring(2));
-                }
+                passes = Maat.number(args[i].substring(2), 1);
             } else {
                 throw error("Invalid parameter " + args[i]);
             }
@@ -44,7 +38,8 @@ public final class Dmaat {
             return;
         }
         if (!silent) {
-            System.err.println("DMAAT: a byte-coded LZ unpacker, format version " + MaatFormat.VERSION
+            System.err.println("DMAAT: a byte-coded LZ unpacker, format versions "
+                    + MaatFormat.FLAT_VERSION + " to " + RowFile.VERSION
                     + ", by Robbert van Dalen");
         }
         byte[] bytes;
@@ -74,15 +69,20 @@ public final class Dmaat {
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw error(String.valueOf(e.getMessage()));
+        } catch (OutOfMemoryError e) {
+            throw error("the output does not fit in the memory");
         }
         try {
             output.writeTo(System.out);
             System.out.flush();
+            if (System.out.checkError()) {
+                throw new IOException();
+            }
         } catch (IOException e) {
             throw error("Cannot write standard output");
         }
         if (!silent) {
-            System.err.printf("Unpacked %d bytes into %s, k=%d%s%s%n", bytes.length,
+            System.err.printf(Locale.ROOT, "Unpacked %d bytes into %s, k=%d%s%s%n", bytes.length,
                     count(output.size(), "byte", "bytes"), unit, looping,
                     passes == 1 ? "" : ", played " + passes + " times");
         }

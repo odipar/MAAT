@@ -95,18 +95,18 @@ internal readonly record struct TokenCycles(int Literals, int Near, int Far, int
 }
 
 /// <summary>The program over one section of the input.</summary>
-internal sealed class Plan(int from, int size, int[][] cost, int[][] choice, Matches m)
+internal sealed class Plan(int from, int size, long[][] cost, int[][] choice, Matches m)
 {
     internal readonly int From = from;
     internal readonly int Size = size;
-    internal readonly int[][] Cost = cost;
+    internal readonly long[][] Cost = cost;
     internal readonly int[][] Choice = choice;
     internal readonly Matches M = m;
     // the cost and choice at the level of 0 without the edges of the pass before
-    internal readonly int[] TokenCost = new int[size];
+    internal readonly long[] TokenCost = new long[size];
     internal readonly int[] TokenChoice = new int[size];
 
-    internal int Value(int begun) => Cost[begun][0];
+    internal long Value(int begun) => Cost[begun][0];
 }
 
 /// <summary>The program and the pass forward of MaatParser in the Java
@@ -116,8 +116,8 @@ internal sealed class Plan(int from, int size, int[][] cost, int[][] choice, Mat
 /// call of its span and one more.</summary>
 internal sealed class MaatParser
 {
-    /// <summary>A value no parse reaches.</summary>
-    internal const int Inf = int.MaxValue / 4;
+    /// <summary>A price above that of every parse.</summary>
+    internal const long Inf = long.MaxValue / 4;
 
     // The kinds of choice the program records, in the low three bits.
     private const int ChooseLiterals = 1;
@@ -151,7 +151,7 @@ internal sealed class MaatParser
     private Dictionary<int, List<Edge>>? found;
 
     /// <summary>The price of the tokens written.</summary>
-    internal int Total;
+    internal long Total;
 
     internal MaatParser(uint[] input, ParseOptions o)
     {
@@ -306,17 +306,17 @@ internal sealed class MaatParser
         return at + length < edge ? begun + 1 : 0;
     }
 
-    internal Plan Program(int from, int to, int[] terminal)
+    internal Plan Program(int from, int to, long[] terminal)
     {
         int unit = o.Unit;
         int levels = o.Capped ? o.Cap + 1 : 1;
         Matches m = new(input, from, to, o.Reach, o.Near, o.Longest);
         int size = to - from;
-        int[][] cost = new int[levels][];
+        long[][] cost = new long[levels][];
         int[][] choice = new int[levels][];
         for (int t = 0; t < levels; t++)
         {
-            cost[t] = new int[size + 1];
+            cost[t] = new long[size + 1];
             choice[t] = new int[size];
             cost[t][size] = terminal[t];
         }
@@ -358,11 +358,12 @@ internal sealed class MaatParser
                     continue;
                 }
                 int next = o.Capped ? t + 1 : 0;
-                int best = Inf, pick = 0;
+                long best = Inf;
+                int pick = 0;
                 for (int n = 1; n <= literals; n++)
                 {
                     int q = q0 + n;
-                    int v = Price(Head(n) + n * unit, c.Literals, c.CutLiterals, at, n)
+                    long v = Price(Head(n) + n * unit, c.Literals, c.CutLiterals, at, n)
                             + cost[q < edge ? next : 0][q];
                     if (v < best)
                     {
@@ -374,7 +375,7 @@ internal sealed class MaatParser
                 {
                     int q = q0 + n;
                     var (cycles, cut) = RepeatCycles(n);
-                    int v = Price(repeatBytes, cycles, cut, at, n) + cost[q < edge ? next : 0][q];
+                    long v = Price(repeatBytes, cycles, cut, at, n) + cost[q < edge ? next : 0][q];
                     if (v < best)
                     {
                         best = v;
@@ -384,7 +385,7 @@ internal sealed class MaatParser
                 for (int n = 1; n <= near; n++)
                 {
                     int q = q0 + n;
-                    int v = Price(2, c.Near, c.CutNear, at, n) + Wraps(at, n, nearOffset)
+                    long v = Price(2, c.Near, c.CutNear, at, n) + Wraps(at, n, nearOffset)
                             + cost[q < edge ? next : 0][q];
                     if (v < best)
                     {
@@ -395,7 +396,7 @@ internal sealed class MaatParser
                 for (int n = 1; n <= literalMatch; n++)
                 {
                     int q = q0 + 1 + n;
-                    int v = Price(2 + unit, c.LiteralMatch, c.CutLiteralMatch, at, n + 1)
+                    long v = Price(2 + unit, c.LiteralMatch, c.CutLiteralMatch, at, n + 1)
                             + Wraps(at + 1, n, literalOffset) + cost[q < edge ? next : 0][q];
                     if (v < best)
                     {
@@ -408,7 +409,7 @@ internal sealed class MaatParser
                     for (int n = near + 1; n <= far; n++)
                     {
                         int q = q0 + n;
-                        int v = Price(farCost, c.Far, c.CutFar, at, n)
+                        long v = Price(farCost, c.Far, c.CutFar, at, n)
                                 + cost[q < edge ? next : 0][q];
                         if (v < best)
                         {
@@ -427,7 +428,7 @@ internal sealed class MaatParser
                         {
                             if (e.End <= to)
                             {
-                                int v = e.Price + cost[0][e.End - from];
+                                long v = e.Price + cost[0][e.End - from];
                                 if (v < best)
                                 {
                                     best = v;
@@ -465,7 +466,7 @@ internal sealed class MaatParser
         while (q0 < p.Size)
         {
             int at = p.From + q0;
-            int best = p.Cost[t][q0];
+            long best = p.Cost[t][q0];
             int pick = p.Choice[t][q0];
             if ((pick & 7) == ChooseCall)
             {
@@ -492,7 +493,7 @@ internal sealed class MaatParser
                     int length = CopyLength(source, at, p);
                     for (int n = length; n >= 1; n--)
                     {
-                        int v = Price(4, c.Copy, c.CutCopy, at, n) + p.Cost[After(at, n, t)][q0 + n];
+                        long v = Price(4, c.Copy, c.CutCopy, at, n) + p.Cost[After(at, n, t)][q0 + n];
                         if (v < best)
                         {
                             best = v;
@@ -513,7 +514,7 @@ internal sealed class MaatParser
                         {
                             continue;
                         }
-                        int v = CallPrice(reach[k + 4]) + p.Cost[reach[k + 2]][reach[k] - p.From];
+                        long v = CallPrice(reach[k + 4]) + p.Cost[reach[k + 2]][reach[k] - p.From];
                         if (v < best)
                         {
                             best = v;

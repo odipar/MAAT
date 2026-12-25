@@ -33,9 +33,9 @@ sha() {
 {
     echo "MAAT tools - release $VERSION"
     echo "source commit $COMMIT"
-    echo "The format is $FORMAT, which the tools print, and 1 for a file whose"
-    echo "spans do not contain a call; under -f it is $JUMP, the jump form, and"
-    echo "under -c $ROWS, the columns of a table. The version of the release is that"
+    echo "dmaat reads format versions 1 to $ROWS. maat writes version $FORMAT, and 1 for a"
+    echo "file whose spans do not contain a call; under -f it writes $JUMP, the jump"
+    echo "form, and under -c $ROWS, the columns of a table. The version of the release is that"
     echo "of the tools and of the Go module. doc/SPEC.md is the format."
     echo
     echo "the zips"

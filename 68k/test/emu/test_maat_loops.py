@@ -16,9 +16,13 @@ point, and the caller saves the stack of open calls with the registers:
 
 - MAAT_wrap.S in calls of one period, the call that a mark falls inside
   split there, as a DTX reader splits a refill, with the cap of three
-  tokens a period on the first pass and six on every pass after;
+  tokens a period on the first pass, at most twice the cap on every pass
+  after, and at most four times the cap where a pass ends in the period;
 - MAAT_ring.S in calls of seeded random budgets, cut at the marks;
 - MAAT.S into one buffer, in calls cut at the marks.
+
+ENDS is one more file, through a reach of 8 units with a cap of one token:
+a period where a pass ends reads four.
 
     python3 68k/test/emu/test_maat_loops.py
 """
@@ -30,6 +34,7 @@ import maat68k as m
 
 PERIOD = 16
 CAP = 3
+ENDS = b"abcdefghijklmnopqrstuvwxyzABCD0123333333333333333333333333EFGHIJJJ"
 SAVED = [m.D[0], m.D[1], m.D[2], m.A[0], m.A[2], m.A[4], m.A[5]]
 
 
@@ -97,22 +102,40 @@ def drive(machine, name, unit, size, rewind, loop, passes, budgets, ring=None, d
     return bytes(out), most, opened
 
 
-def periods(most, size, period):
-    """The most tokens read in a period that lies in the first pass, and in
-    any other: the period where a pass ends has units of two passes."""
+def periods(most, size, loop, passes, period):
+    """The most tokens read in a period that lies in the first pass; in one of
+    the passes after; and in one where a pass ends, which has units of two
+    passes."""
+    ends = {(size + p * loop) // period for p in range(passes - 1)
+            if (size + p * loop) % period}
     count = {}
     for done, reads in most:
         key = (done - 1) // period
         count[key] = count.get(key, 0) + reads
     whole = size // period
     return (max((v for k, v in count.items() if k < whole), default=0),
-            max((v for k, v in count.items() if k >= whole), default=0))
+            max((v for k, v in count.items() if k >= whole and k not in ends), default=0),
+            max((v for k, v in count.items() if k in ends), default=0))
 
 
 def expected_output(data, unit, rewind_units, loop, passes):
     base = m.padded(data, unit)
     body = base[len(base) - loop * unit:]
     return base + body * (passes - 1)
+
+
+def ends():
+    """The figures of `periods` for ENDS, five passes in MAAT_wrap.S."""
+    file = m.pack(ENDS, "-k1", "-m8", "-p%d" % PERIOD, "-t1", "-r30")
+    _, size, rewind, _, _, _ = m.header(file)
+    assert rewind == 30, "ENDS does not loop by rewind"
+    code, labels = m.decoder("MAAT_wrap.S", 1, m.build(file))
+    machine = m.Machine(code, labels, file[20:])
+    machine.call("MAAT_init", a0=m.STREAM, a1=m.RING, d3=256, a5=m.CALLS_TOP)
+    got, most, _ = drive(machine, "MAAT_resume", 1, size, rewind, size - 30, 5,
+                         lambda done: PERIOD - done % PERIOD, 256, m.build(file))
+    assert got == expected_output(ENDS, 1, rewind, size - 30, 5), "ENDS: MAAT_wrap.S differs"
+    return periods(most, size, size - 30, 5, PERIOD)
 
 
 def main():
@@ -147,9 +170,9 @@ def main():
                 got, most, _ = drive(machine, "MAAT_resume", unit, size, rewind_units, loop,
                                      3, lambda done: PERIOD - done % PERIOD, ring, depth)
                 assert got == want, "%s: MAAT_wrap.S differs" % case
-                first, later = periods(most, size, PERIOD)
-                assert first <= CAP and later <= 2 * CAP, \
-                    "%s: %d and %d tokens a period" % (case, first, later)
+                first, later, last = periods(most, size, loop, 3, PERIOD)
+                assert first <= CAP and later <= 2 * CAP and last <= 4 * CAP, \
+                    "%s: %d, %d and %d tokens a period" % (case, first, later, last)
                 assert machine.stacked() <= depth
 
                 code, labels = m.decoder("MAAT_ring.S", unit, depth)
@@ -177,6 +200,7 @@ def main():
                 print("  %-8s k=%d -r%-5d -d%d %s" % (name, unit, point, depth,
                                                        "by rewind" if rewind is not None
                                                        else "by the loop token"))
+    assert ends() == (1, 1, 4), "ENDS: %d, %d and %d tokens a period" % ends()
     assert deepest > 1, "no file opened a call inside a span"
     assert rewound, "no file of D above 1 rewinds"
     assert open_at_rewind, "no decoder of MAAT_DEPTH 6 had a call open at a rewind point"

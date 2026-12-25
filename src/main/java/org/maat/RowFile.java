@@ -179,8 +179,9 @@ public record RowFile(int unit, int size, int loop, int ring, int refill, int de
         }
         int size = MaatFormat.longAt(bytes, 4);
         if (size <= 0 || size % unit != 0) {
-            throw new IllegalArgumentException("a column of " + size
-                    + " bytes is not a whole number of " + unit + "-byte units");
+            throw new IllegalArgumentException("a column of " + Integer.toUnsignedString(size)
+                    + " bytes is not a whole number of " + unit
+                    + "-byte units from 1 unit up to 2147483647 bytes");
         }
         int loop = MaatFormat.longAt(bytes, 8);
         if (loop != MaatFormat.NO_REWIND && (loop < 0 || loop >= size || loop % unit != 0)) {

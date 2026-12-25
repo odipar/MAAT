@@ -68,7 +68,9 @@
 ; turn. The first long of the block of a column is the address of the path
 ; of its token in hand, so a turn is one jump: a refill inside one token is
 ; a path without a loop or a test of the kind of the token. The second long
-; is the link, the address of the entry of the next turn.
+; is the link, the address of the entry of the next turn. Where C is above
+; P, C - P of the blocks begin with the address of a path that runs a second
+; turn in the row, before these two.
 ;
 ; THE TOKENS, n and o in units of k bytes, are those of doc/SPEC.md 9.3:
 ;
@@ -80,8 +82,8 @@
 ;   literal run   k = 1: 2n+95, the units, n 1 to 16
 ;                 k = 2: 2n-1, 0, the units, n 1 to 64
 ;   repeat        k = 1: 2n-1, n 1 to 16
-;   added match   k = 1: 2n+29, 256-o, c: n from o units back, with the
-;                 signed byte c added to each, n 2 to 33
+;   added match   k = 1: 2n+29, 256-o, c: n from o units back, ko below N,
+;                 with the signed byte c added to each, n 2 to 33
 ;                 k = 2: 2n-1, 256-2o, w: the same with the word w, n 1 to 64
 ;   call          0, m, w: the m bytes from w bytes before the token's end
 ;   go to         0, 0, then the bytes back in a long, or 0 at the end
@@ -92,9 +94,12 @@
 ; without one the source is behind the ring's first byte, N bytes further on.
 ; In the second half of a page an overflow marks such a source.
 ;
-; The cycles beside the code are a 68000's with no wait state. The packer
-; weighs the sum of each path (go/maat/rowcost.go), and test_maat_rows.py
-; compares its count with the cycles of every file it plays.
+; The cycles beside the code are a 68000's with no wait state. The totals
+; are those of a MAAT_STRIDE of 256. At 128 the test of a source costs up to
+; 8 cycles more, and the place in the ring of a source behind its first byte
+; 8 more for a match in hand. The packer weighs the sum of each path
+; (go/maat/rowcost.go), and test_maat_rows.py compares its count with the
+; cycles of every table without a loop that it plays to its last row.
 ; -----------------------------------------------------------------------------
 
         .if ^^defined MAAT_UNIT
@@ -532,7 +537,7 @@ maat_last:                              ; 32 + 118, 120 where the phase wraps
 
 ; The path behind the last column where every row has a turn of a column:
 ; the phase steps before the first turn of the next period.
-maat_period:                            ; 74, 88 where the phase is 0
+maat_period:                            ; 74, 76 at a wrap, 88 at a phase of 0
         move.b  MAAT_PHASE(a6),d0       ; 12
         bne.s   .on                     ; 10
         move.b  #-MAAT_WIDTH,MAAT_ROW+3(a6) ; 16
@@ -691,7 +696,7 @@ maat_add_go:
         jmp     maat_sums(pc,d4.w)      ; 14
 
 ; The source of an added match behind the ring's first byte.
-maat_add_low:                           ; 32, k = 1: 36
+maat_add_low:                           ; 36, k = 1: 40
         add.b   MAAT_N+1(a6),d5         ; 12
         MAAT_PLACE d5,d4                ; 8
         sub.w   MAAT_N(a6),d4           ; 12    minus the bytes to the end
@@ -760,7 +765,7 @@ maat_sum:                               ; whole 32 + 160 + 10 MAAT_REFILL
         cmp.b   MAAT_LAST(a6),d4        ; 12
         .endif
         bls.s   .go                     ; 10, 8
-        bra.w   maat_sum_ends           ; 10    the token path, 32 + 120
+        bra.w   maat_sum_ends           ; 10    the token path, 32 + 140
 
         .if MAAT_UNIT=1
 ; A match in hand of an odd offset of 3 or more: the token path, for the
@@ -866,7 +871,7 @@ maat_match_elow:                        ; 14, or 34 and maat_low
         move.w  d4,d1                   ; 4
         moveq   #MAAT_BUDGET,d3         ; 4
         bra.w   maat_low                ; 10
-maat_match_ends:                        ; 32 + 46 + 122 + 10
+maat_match_ends:                        ; 32 + 46 + 118, 12 a unit left
         MAAT_LOAD                       ; 64
         movea.l d5,a1                   ; 4
         move.b  MAAT_F_OFFSET(a3),d2    ; 12

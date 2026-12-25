@@ -16,13 +16,14 @@ R1.2. A token is a whole number of bytes, and at k = 2 and k = 4 an even
 number, so a decoder reads every token and every literal at the width of
 its unit.
 
-R1.3. A decoder reads the next token only where units are still to write,
-so a refill of a period reads the tokens that begin in it.
+R1.3. MAAT_wrap.S reads the next token only where units are still to write,
+so a refill of a period reads the tokens that begin in it. test_maat_wrap.py.
 
-R1.4. A span may contain calls, at most D open at once, and the header
-records D. A file of D = 1 is version 1 and reads in a decoder of either
-version; at version 2 no call is open at the rewind point, so a caller
-saves registers alone. RoundTripTest.
+R1.4. A span may contain calls, at most D frames open at once, and the
+header records D. Without -f and -c, a file whose spans do not contain a
+call is version 1, and a file whose spans do is version 3, at a D of 1 too.
+From version 2 on no call is open at the rewind point, so a caller saves
+registers alone. RoundTripTest.
 
 R1.5. A file of version 5 is the columns of a table, for a reader that
 refills one column a row. Its loop is a token of each stream, so a caller
@@ -43,8 +44,8 @@ returns it: three passes where it loops, and the cap a period at a time on
 the first pass. RoundTripTest.
 
 R2.6. A call in a span is replayed whole, and the cap counts every call
-the replay reads. The D of a file is the deepest call the packer writes,
-at most the D of its options. RoundTripTest.
+the replay reads. The D of a file is the most frames open at once, at most
+the D of the options of the packer. RoundTripTest.
 
 R2.4. A loop of at most M units ends in the loop token, and a longer one is
 a rewind whose loop section reaches back to R at the furthest.
@@ -70,8 +71,8 @@ RowPackerTest, TestTwoRingsAPage.
 ## R3. The decoders
 
 R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and
-4, decode every stream the packer writes, byte for byte. The rigs under
-68k/test/emu, through RigsTest.
+4, decode every stream of versions 1 and 3 that the packer writes, byte for
+byte. The rigs under 68k/test/emu, through RigsTest.
 
 R3.2. The state is the eight registers a DTX reader moves, `d0-d2/a0-a2/
 a4-a5`, and a rewind restores them all but `a1`; only `d3`, `d4`, `d5` and
@@ -82,8 +83,9 @@ R3.3. A word or a long is read and written at an even address. The rigs
 fail a call that does otherwise.
 
 R3.4. A call of MAAT_wrap.S of one period reads at most the cap of tokens
-on the first pass, and twice the cap on a pass replayed by rewind.
-test_maat_wrap.py, test_maat_loops.py.
+on the first pass, and twice the cap on a pass replayed by rewind. A refill
+in which a pass ends is two calls, and reads at most four times the cap
+where the loop is a period or longer. test_maat_wrap.py, test_maat_loops.py.
 
 R3.5. decoders.md records the size of every build. ConsistencyTest.
 

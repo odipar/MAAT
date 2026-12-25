@@ -453,7 +453,7 @@ final class RowParser {
     /**
      * Prices a token at a unit, at every length from {@code from} to
      * {@code to}, and keeps the cheapest, the first of equal ones. Of equal
-     * lengths it keeps the shortest, or with {@code even} at 1 the longest.
+     * prices it keeps the shortest, or with {@code even} at 1 the longest.
      * The cost counts the first length on a path, and each length behind it
      * on the path adds the same.
      */

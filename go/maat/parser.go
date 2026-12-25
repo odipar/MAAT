@@ -2,8 +2,8 @@ package maat
 
 import "fmt"
 
-// inf is a value no parse reaches.
-const inf = int(^uint32(0)>>1) / 4
+// inf is a price above that of every parse.
+const inf = 1 << 60
 
 // The kinds of choice the program records, in the low three bits.
 const (

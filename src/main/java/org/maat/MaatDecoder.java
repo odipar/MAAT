@@ -50,6 +50,7 @@ public final class MaatDecoder {
     private final int repeats;      // version 4: the repeats of one control byte
     private boolean ended;
     private int reads;              // tokens the last refill read
+    private boolean loop;           // whether a loop token was read
 
     /** A decoder of {@code stream} at unit size {@code unit} through a ring of {@code ringSize} bytes, D = 1. */
     public MaatDecoder(byte[] stream, int unit, int ringSize) {
@@ -159,23 +160,6 @@ public final class MaatDecoder {
         return n == out.length ? out : Arrays.copyOf(out, n);
     }
 
-    /**
-     * What follows a token boundary without reading it: the offset in units
-     * of a loop token, 0 for the end code, or -1 for any other token.
-     */
-    public int peekTail() {
-        int here = at;
-        for (int i = open - 1; i >= 0 && here == spanEnds[i]; i--) {
-            here = backs[i];
-        }
-        need(here, 4);
-        if (u8(here) != 0 || u8(here + 1) != 0) {
-            return -1;
-        }
-        int word = u16(here + 2);
-        return word == 0 ? 0 : (65536 - word) / unit;
-    }
-
     /** Reads tokens up to one with units; false at the end code. */
     private boolean token() {
         if (pending > 0) {
@@ -213,6 +197,7 @@ public final class MaatDecoder {
                         throw bad("a reserved token at " + start);
                     }
                     reads++;
+                    loop = true;
                     ring(65536 - word);
                     left = 65535;
                     return true;
@@ -434,9 +419,19 @@ public final class MaatDecoder {
         } else {
             out.writeBytes(decoder.whole(size));
         }
-        int tail = decoder.peekTail();
-        if (tail < 0) {
-            throw bad("the output ends at " + file.size() + " bytes, and the stream goes on");
+        if (decoder.loop) {
+            throw bad("a loop token before the output has " + file.size() + " bytes");
+        }
+        if (decoder.left > 0 || decoder.pending > 0) {
+            throw bad("a token that writes past the " + file.size() + " bytes of the output");
+        }
+        // the units of the loop: 0 where the stream ends
+        int tail = 0;
+        if (decoder.token()) {
+            if (!decoder.loop) {
+                throw bad("the output ends at " + file.size() + " bytes, and the stream goes on");
+            }
+            tail = decoder.offset / unit;
         }
         if (tail > 0 && rewind >= 0) {
             throw bad("a loop token in a stream with a rewind point");
@@ -445,6 +440,7 @@ public final class MaatDecoder {
             throw new IllegalArgumentException("the stream does not loop, and "
                     + passes + " passes repeat a loop");
         }
+        fits(passes, file.size(), (rewind < 0 ? tail : size - rewind) * (long) unit);
         for (int pass = 1; pass < passes; pass++) {
             if (saved != null) {
                 decoder.restore(saved);
@@ -454,6 +450,21 @@ public final class MaatDecoder {
             }
         }
         return out.toByteArray();
+    }
+
+    /** The most bytes that a decoder returns for a file. */
+    static final int OUTPUT_MOST = Integer.MAX_VALUE;
+
+    /**
+     * Checks that {@code passes} of a file are not more than
+     * {@link #OUTPUT_MOST} bytes, where the first pass is {@code first}
+     * bytes, and each other one {@code loop} bytes.
+     */
+    static void fits(int passes, long first, long loop) {
+        if (first > OUTPUT_MOST || (passes > 1 && passes - 1 > (OUTPUT_MOST - first) / loop)) {
+            throw new IllegalArgumentException(passes + " passes of the file are more than "
+                    + OUTPUT_MOST + " bytes");
+        }
     }
 
     private byte[] whole(int units) {

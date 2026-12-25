@@ -435,7 +435,7 @@ internal sealed class RowParser
     }
 
     /// <summary>Prices a token at a unit, at every length from from to to, and
-    /// keeps the cheapest, the first of equal ones. Of equal lengths it keeps
+    /// keeps the cheapest, the first of equal ones. Of equal prices it keeps
     /// the shortest, or with even at 1 the longest. The cost counts the first
     /// length on a path, and each length behind it on the path adds the
     /// same.</summary>

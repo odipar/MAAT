@@ -11,15 +11,24 @@ plays chiptunes that way.
 
 **Version 5** is the newest format. It packs a whole table, and its reader
 returns one row a call. The ten tunes need 18% less memory than with
-[ST4](https://github.com/odipar/ST4), the default packer of YMXR, and a
-play call costs 25% fewer cycles. With one unit for both, that is 14% less
-memory and 27 to 33% fewer cycles.
+[ST4](https://github.com/odipar/ST4), the default packer of YMXR up to
+0.45.0, and a play call costs 25% fewer cycles. With one unit for both, that
+is 14% less memory and 27 to 33% fewer cycles. The tunes are nine songs of
+RhYMe and one more
+([measurements](https://github.com/odipar/YMXR/blob/main/doc/dtx7/measurements.md)).
+
+Against version 3, version 5 saves cycles and not bytes: with one unit for
+both, version 3 needs 0.2 to 2.6% less memory, and a play call costs 41 to
+52% more cycles.
 
 ## Getting started
 
 1. [Download MAAT](https://github.com/odipar/MAAT/releases) for Windows,
    macOS or Linux (x64 or arm64). Unzip it and add the folder to your
-   `PATH`.
+   `PATH`. macOS blocks tools that a browser downloaded, because they are not
+   signed by a registered developer. Allow them once, in Terminal, with
+   `xattr -dr com.apple.quarantine FOLDER`, in which FOLDER is the folder of
+   the tools.
 2. Write the columns of your table to one file, one after another, and
    pack it. This table has 16 columns of bytes.
 
@@ -27,8 +36,9 @@ memory and 27 to 33% fewer cycles.
 maat -c16 < table.bin > table.maat
 ```
 
-3. Include [MAAT_rows.S](68k/MAAT_rows.S) in your 68000 program, and call
-   it once for each row.
+3. Include [MAAT_rows.S](68k/MAAT_rows.S) in your 68000 program, call it once
+   for each row, and assemble the program with
+   [rmac](http://rmac.is-slick.com).
 
 ```
         lea     state,a6                ; memory for the rings
@@ -56,8 +66,7 @@ has every flag.
 | 1 | Version 3 without nested calls | `-d1` | [MAAT_wrap.S](68k/MAAT_wrap.S) | 308 | `-dtx4` |
 
 The code is for a unit of 1 byte. Version 4 needs a ring of at most 256
-bytes. `dmaat` unpacks every version on the PC. YMXR has `-dtx7` in the
-releases after 0.43.0.
+bytes. `dmaat` unpacks every version on the PC. YMXR has `-dtx7` since 0.44.0.
 
 **What is new in version 5?**
 
