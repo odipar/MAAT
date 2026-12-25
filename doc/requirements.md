@@ -16,8 +16,8 @@ R1.2. A token is a whole number of bytes, and at k = 2 and k = 4 an even
 number, so a decoder reads every token and every literal at the width of
 its unit.
 
-R1.3. A decoder reads the next token only where units are still to write,
-so a refill of a period reads the tokens that begin in it.
+R1.3. MAAT_wrap.S reads the next token only where units are still to write,
+so a refill of a period reads the tokens that begin in it. test_maat_wrap.py.
 
 R1.4. A span may contain calls, at most D frames open at once, and the
 header records D. Without -f and -c, a file whose spans do not contain a
@@ -71,8 +71,8 @@ RowPackerTest, TestTwoRingsAPage.
 ## R3. The decoders
 
 R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and
-4, decode every stream the packer writes, byte for byte. The rigs under
-68k/test/emu, through RigsTest.
+4, decode every stream of versions 1 and 3 that the packer writes, byte for
+byte. The rigs under 68k/test/emu, through RigsTest.
 
 R3.2. The state is the eight registers a DTX reader moves, `d0-d2/a0-a2/
 a4-a5`, and a rewind restores them all but `a1`; only `d3`, `d4`, `d5` and

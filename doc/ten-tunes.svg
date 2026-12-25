@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title description" width="820" height="234" viewBox="0 0 820 234">
 <title id="title">Ten tunes in YMXR, packed with ST4 and with MAAT</title>
-<desc id="description">ST4: 495,484 bytes and 1,982 cycles a play call; MAAT 1: 456,288 bytes and 1,971 cycles a play call; MAAT 3: 423,532 bytes and 2,034 cycles a play call; MAAT 4: 436,496 bytes and 1,773 cycles a play call; MAAT 5: 407,818 bytes and 1,488 cycles a play call</desc>
+<desc id="description">ST4: 495,484 bytes and 1,982 cycles a play call; MAAT 1: 456,092 bytes and 1,973 cycles a play call; MAAT 3: 423,332 bytes and 2,036 cycles a play call; MAAT 4: 436,496 bytes and 1,773 cycles a play call; MAAT 5: 407,818 bytes and 1,488 cycles a play call</desc>
 <style>
   text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #191919 }
   .page { fill: #ffffff }
@@ -23,7 +23,7 @@
 </style>
 <rect class="page" width="100%" height="100%"/>
 <text class="head" x="12" y="24">Ten tunes in YMXR, packed with ST4 and with MAAT</text>
-<text class="soft" x="12" y="43">Each format at its default unit: 1 byte for version 5, 2 bytes for the others. Shorter is better.</text>
+<text class="soft" x="12" y="43">Default units: 1 byte for version 5, 2 bytes for the others. Shorter is better. Measured with YMXR after 0.41.1 and 0.43.0.</text>
 <text class="bold" x="128" y="74">Packed files plus buffers, in bytes</text>
 <text class="bold" x="482" y="74">Mean play call, in cycles</text>
 <text x="12" y="102.5">ST4</text>
@@ -34,16 +34,16 @@
 <text x="736.3" y="102.5">1,982</text>
 <text x="12" y="130.5">MAAT 1</text>
 <text class="soft" x="72" y="130.5">DTX4</text>
-<path class="old" d="M128 118h235.1a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-235.1z"/>
-<text x="374.1" y="130.5">456,288</text>
-<path class="old" d="M482 118h241.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-241.9z"/>
-<text x="734.9" y="130.5">1,971</text>
+<path class="old" d="M128 118h235.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-235.0z"/>
+<text x="374.0" y="130.5">456,092</text>
+<path class="old" d="M482 118h242.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-242.2z"/>
+<text x="735.2" y="130.5">1,973</text>
 <text x="12" y="158.5">MAAT 3</text>
 <text class="soft" x="72" y="158.5">DTX5</text>
-<path class="old" d="M128 146h217.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-217.9z"/>
-<text x="356.9" y="158.5">423,532</text>
-<path class="old" d="M482 146h249.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-249.8z"/>
-<text x="742.8" y="158.5">2,034</text>
+<path class="old" d="M128 146h217.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-217.8z"/>
+<text x="356.8" y="158.5">423,332</text>
+<path class="old" d="M482 146h250.1a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-250.1z"/>
+<text x="743.1" y="158.5">2,036</text>
 <text x="12" y="186.5">MAAT 4</text>
 <text class="soft" x="72" y="186.5">DTX6</text>
 <path class="old" d="M128 174h224.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-224.7z"/>

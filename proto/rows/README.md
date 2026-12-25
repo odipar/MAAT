@@ -110,7 +110,9 @@ The twelve tunes of the report are every 45th of the 517 dumps in
 `ym_example` of [jm2149](https://github.com/odipar/jm2149), here in a
 checkout beside this one. `columns.py` reads them with `research/ym.py` of
 [DTX](https://github.com/odipar/DTX), from a checkout beside this one too.
-From the root of this checkout:
+The dumps are not public. For another set, pass its folder to `columns.py`
+and `dtx.py` in place of `../jm2149/ym_example`. From the root of this
+checkout:
 
     python3 proto/rows/columns.py -every 45 ../jm2149/ym_example /tmp/dumped
     python3 proto/rows/columns.py -unheard -every 45 ../jm2149/ym_example /tmp/unheard

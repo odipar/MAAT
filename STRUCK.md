@@ -72,6 +72,11 @@ it ruled
     \bit ruled\b
     in: it ruled the width out
 
+working out
+    \bwork(?:s|ed|ing)? out\b
+    in: a call works out two words
+    not: a call computes two words
+
 it measured
     \bit measured\b
     in: it measured 400 bytes
@@ -190,8 +195,8 @@ letting
 
 ## Say it once
 
-The cleft: `X is what makes Y` is `X makes Y`. R3.5, R4.4 and R5.7 read
-`which DTXn is for` now, so the bare `is what` is struck with the rest.
+The cleft: `X is what makes Y` is `X makes Y`. The bare `is what` is struck
+with the rest.
 
 the cleft
     \bis what\b|\bare what\b|\bis what lets\b

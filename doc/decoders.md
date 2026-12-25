@@ -25,9 +25,12 @@ size of any of them.
 | [MAAT_ring.S](../68k/MAAT_ring.S) | 1 | 354 B | 342 B | 350 B | `MAAT_init`, `MAAT_resume` |
 | [MAAT_ring.S](../68k/MAAT_ring.S) | 6 | 384 B | 372 B | 380 B | `MAAT_init`, `MAAT_resume` |
 
+The sources have the syntax of rmac. For another assembler, assemble the
+decoder with rmac and include the binary.
+
 ConsistencyTest assembles each with rmac and reads the table back. A
 build of a `MAAT_DEPTH` above 1 is 28 bytes longer than the build of 1, 30
-for MAAT.S and MAAT_ring.S: a call works out and pushes two words where it
+for MAAT.S and MAAT_ring.S: a call computes and pushes two words where it
 sets one register, a call that is the last token of a span adds to the
 word on top instead, a close adds two words where it sets two registers,
 and `MAAT_init` leaves `a5` as the caller passes it.
