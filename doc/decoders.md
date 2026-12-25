@@ -209,9 +209,13 @@ set the build:
 
 The ring length N, the columns and D are fields of the file. One build reads
 files with any number of columns and any D, and with a ring of up to
-`MAAT_STRIDE` bytes: the reader does not check N. The refill is F of the
-file's header: a build of another refill returns the same rows at other
-cycles.
+`MAAT_STRIDE` bytes: the reader does not check N.
+
+The refill is F of the file's header. A build of 16 reads a file of F = 32
+too, at other cycles. A build of 32 reads a file of F = 16 only where N is a
+multiple of 32, from 64 on. At any other N its rows are wrong, or the program
+crashes. A table for the build of 32 is therefore packed with `-f32`, or with
+`-f16` at k = 2 ([tools.md](tools.md)).
 
 | reader | `MAAT_REFILL` | `MAAT_STRIDE` | k = 1 | k = 2 | calls |
 |---|---:|---:|---:|---:|---|

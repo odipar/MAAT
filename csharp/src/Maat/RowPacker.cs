@@ -28,8 +28,8 @@ public static class RowPacker
     /// Pairs is for a table whose reader has a state for it alone: a ring of
     /// up to RowFile.PairMost bytes is one of two in a page, which is the
     /// reader's build of MAAT_STRIDE = 128, and for a Ring of 0 the bytes of
-    /// the state are in the price of each length. Every reader of version 5
-    /// reads the file.
+    /// the state are in the price of each length. The build of 256 of the same
+    /// refill reads the file too.
     /// </summary>
     public sealed record Options(int Unit = 1, int Ring = 0, int Refill = 16, int Loop = -1,
             int Weight = 160, int Depth = 6, int Tries = 64, int Passes = 4, bool Plain = false,

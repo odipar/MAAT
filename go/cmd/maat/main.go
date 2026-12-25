@@ -27,9 +27,9 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR
           or 4; the ring of -m is at most 256 bytes
   -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
           C columns of one length, one after another. K is 1 or
-          2 (default 1), a refill of -f is 16 or 32 bytes
-          (default 16), and without -m the ring is the best one
-          from 64 to 256 bytes
+          2 (default 1), a refill of F units is 16 or 32 bytes
+          (default 16 bytes), and without -m the ring is the
+          best one from 64 to 256 bytes
   -rR     Loop: after the last unit, the output continues
           from unit R, forever
   -dD     Depth: at most D calls open at once; a span may

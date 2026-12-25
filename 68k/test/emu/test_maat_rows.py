@@ -19,6 +19,8 @@ with the state at an even address, from the first row on:
   other in every state;
 - the tables are packed for two rings a page as well, and played by the build
   of MAAT_STRIDE = 128 where the ring is at most 128 bytes;
+- some files are played by the build of the other refill, at ring lengths
+  where decoders.md has the same rows for it;
 - every write is in the state, of the bytes MAAT_rows.S defines, or in the
   stack, and every read of the file is before its end, for some tables with
   the state on every even address of a page;
@@ -131,11 +133,13 @@ def state_in_the_document():
 
 
 class Player:
-    """A file of version 5 under MAAT_rows.S, before its first row."""
+    """A file of version 5 under MAAT_rows.S, before its first row. The build
+    is for the refill of the file, or for `refill` bytes."""
 
-    def __init__(self, file, width=1, offset=0, stride=256):
+    def __init__(self, file, width=1, offset=0, stride=256, refill=None):
         signature, self.size, self.loop = struct.unpack(">IIi", file[:12])
-        self.ring, self.refill, self.columns, self.depth = struct.unpack(">4H", file[12:20])
+        self.ring, packed, self.columns, self.depth = struct.unpack(">4H", file[12:20])
+        self.refill = refill or packed
         self.unit, self.width, self.stride = signature & 0xFF, width, stride
         assert signature == SIGNATURE + self.unit, "the signature differs"
         self.turns = self.refill // width
@@ -237,10 +241,10 @@ class Player:
         return self.counter.cycles - sum(beside[n] for n in BESIDE) - TURN * idles
 
 
-def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256):
+def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refill=None):
     """The player of a file at the end of its table, or of `passes` passes of
     its loop, with the cycles of every row, and every row compared."""
-    p = Player(file, width, offset, stride)
+    p = Player(file, width, offset, stride, refill)
     padded = [m.padded(c, p.unit) for c in columns]
     if p.loop >= 0:
         padded = [c + (passes - 1) * c[p.loop:] for c in padded]
@@ -287,6 +291,26 @@ def every_place(pack, rnd):
             played += 1
             del p
         gc.collect()
+    return played
+
+
+def other_refill(pack, rnd):
+    """Files played by the build of the other refill: 32 in the build of 16,
+    and 16 in the build of 32 at a ring of a multiple of 32 bytes, from 64 on
+    (decoders.md). How many of these it played."""
+    played = 0
+    for unit in (1, 2):
+        for packed, build, ring in ((32, 16, 64), (32, 16, 224), (16, 32, 64), (16, 32, 224)):
+            data = table(rnd, 14, 640)
+            file, _ = pack(data, "-k%d" % unit, "-f%d" % packed, "-n%d" % ring)
+            assert struct.unpack(">HH", file[12:16]) == (ring, packed), "the header differs"
+            try:
+                play(file, data, seeks=(0, rnd.randrange(640)), refill=build)
+            except AssertionError as problem:
+                raise SystemExit("a file for refills of %d bytes, a ring of %d and k = %d in the "
+                                 "build of %d: %s" % (packed, ring, unit, build, problem))
+            played += 1
+            gc.collect()
     return played
 
 
@@ -395,12 +419,13 @@ def main():
                             gc.collect()  # the emulator, before the next pack5 is forked
             print("  %2d columns of %4d bytes at k = 1 and 2" % (columns, size), flush=True)
         places = every_place(pack, rnd)
+        others = other_refill(pack, rnd)
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
           "%d with more columns than rows in a refill, and %d with two rings a page: %d rows, "
-          "and %d with the state on every even address of a page" % (
-              files, loops, wide, halves, rows, places))
+          "%d with the state on every even address of a page, and %d in the build of the other "
+          "refill" % (files, loops, wide, halves, rows, places, others))
     return 0
 
 

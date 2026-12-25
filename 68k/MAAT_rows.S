@@ -16,9 +16,10 @@
 ;               include "MAAT_rows.S"
 ;
 ; A symbol that is not set is the default: the four above. The ring length
-; N and the number of columns are fields of the file, so one build reads
-; files of any N up to MAAT_STRIDE and any number of columns. The code is PC
-; relative and is not written, so it may be in ROM.
+; N and the number of columns are fields of the file. One build reads files
+; of any number of columns, and of any N up to MAAT_STRIDE that is a multiple
+; of MAAT_REFILL, from twice that on. The code is PC relative and is not
+; written, so it may be in ROM.
 ;
 ; THE CALLS, a6 the state at each. d6, d7 and a6 survive, and d0-d5 and
 ; a0-a5 do not:
