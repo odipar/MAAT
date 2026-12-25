@@ -23,7 +23,8 @@ from any host: a release build runs the Go tree alone. The three trees
 write the same bytes ([requirements.md](requirements.md), R4), so a release
 is built from one of them. Before the release directory is written, the
 pair built for the host runs from outside the repository with an empty
-environment, a file in and the same bytes back.
+environment, a file in and the same bytes back. An error there ends the
+script before it writes an archive.
 
 ## The tags
 

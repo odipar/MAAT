@@ -22,7 +22,7 @@ TARGETS=${TARGETS:-"win-x64 win-arm64 osx-x64 osx-arm64 linux-x64 linux-arm64"}
 TOOLS="maat dmaat"
 
 # The version names the zips, read from the pom's text. It is the version of
-# the tools and of the Go module; the format version the tools print is 1.
+# the tools and of the Go module, not of the format.
 VERSION=${1:-$(sed -n 's/.*<version>\(.*\)<\/version>.*/\1/p' pom.xml | head -1)}
 if [ -z "$VERSION" ]; then
     echo "publish: pom.xml does not name a version" >&2
@@ -49,16 +49,12 @@ for target in $TARGETS; do
     cp LICENSE "$OUT/$target/LICENSE.txt"
     for tool in $TOOLS; do
         # CGO off makes the binary static and the cross-build runs; -s -w
-        # drop the symbol and debug tables.
+        # drop the symbol and debug tables, and -trimpath the paths of this
+        # computer.
         (cd go && CGO_ENABLED=0 GOOS=$os GOARCH=$arch \
-            go build -ldflags="-s -w" -o "$OUT/$target/$tool$ext" ./cmd/"$tool")
+            go build -trimpath -ldflags="-s -w" -o "$OUT/$target/$tool$ext" ./cmd/"$tool")
     done
-    zip="maat-tools-$target-v$VERSION.zip"
-    (cd "$OUT/$target" && zip -q -X "../release/$zip" *)
-    echo "$OUT/release/$zip: $(wc -c < "$OUT/release/$zip" | tr -d ' ') bytes"
 done
-
-release/manifest.sh "$VERSION" "$OUT/release"
 
 # The host's pair, run as a caller runs it: from a directory outside this
 # repository, with no other file beside it and an empty environment. A file
@@ -69,9 +65,11 @@ case "$(uname -s)-$(uname -m)" in
     Darwin-x86_64) host=osx-x64 ;;
     Linux-x86_64) host=linux-x64 ;;
     Linux-aarch64) host=linux-arm64 ;;
-    *) host= ;;
+    *) host=unknown ;;
 esac
-if [ -n "$host" ] && [ -d "$OUT/$host" ]; then
+# only a pair that this run has built
+case " $TARGETS " in *" $host "*) ;; *) host= ;; esac
+if [ -n "$host" ]; then
     try=$(mktemp -d)
     cp README.md "$try/in"
     for form in "" -f16 -c1; do
@@ -87,5 +85,13 @@ if [ -n "$host" ] && [ -d "$OUT/$host" ]; then
     done
     rm -rf "$try"
 fi
+
+for target in $TARGETS; do
+    zip="maat-tools-$target-v$VERSION.zip"
+    (cd "$OUT/$target" && zip -q -X "../release/$zip" *)
+    echo "$OUT/release/$zip: $(wc -c < "$OUT/release/$zip" | tr -d ' ') bytes"
+done
+
+release/manifest.sh "$VERSION" "$OUT/release"
 
 echo "$OUT/release is this release: the tools, one zip a platform."
