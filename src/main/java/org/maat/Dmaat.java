@@ -24,17 +24,17 @@ public final class Dmaat {
                 try {
                     passes = Integer.parseInt(args[i].substring(2));
                 } catch (NumberFormatException e) {
-                    throw Maat.error("Invalid parameter value " + args[i].substring(2));
+                    throw error("Invalid parameter value " + args[i].substring(2));
                 }
                 if (passes < 1) {
-                    throw Maat.error("Invalid parameter value " + args[i].substring(2));
+                    throw error("Invalid parameter value " + args[i].substring(2));
                 }
             } else {
-                throw Maat.error("Invalid parameter " + args[i]);
+                throw error("Invalid parameter " + args[i]);
             }
         }
         if (i != args.length) {
-            Maat.usage("""
+            usage("""
                     Usage: dmaat [-rN] [-silent] < input.maat > output
                       -rN     Play a looping stream's loop N times: the whole pass, then
                               N-1 repeats of its loop section (default 1, the pass)
@@ -51,7 +51,7 @@ public final class Dmaat {
         try {
             bytes = System.in.readAllBytes();
         } catch (IOException e) {
-            throw Maat.error("Cannot read standard input");
+            throw error("Cannot read standard input");
         }
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         int unit;
@@ -73,18 +73,33 @@ public final class Dmaat {
                         : ", looping by rewind from byte " + file.rewind();
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
-            throw Maat.error(String.valueOf(e.getMessage()));
+            throw error(String.valueOf(e.getMessage()));
         }
         try {
             output.writeTo(System.out);
             System.out.flush();
         } catch (IOException e) {
-            throw Maat.error("Cannot write standard output");
+            throw error("Cannot write standard output");
         }
         if (!silent) {
             System.err.printf("Unpacked %d bytes into %s, k=%d%s%s%n", bytes.length,
-                    Maat.count(output.size(), "byte", "bytes"), unit, looping,
+                    count(output.size(), "byte", "bytes"), unit, looping,
                     passes == 1 ? "" : ", played " + passes + " times");
         }
+    }
+
+    static String count(long count, String one, String many) {
+        return count + " " + (count == 1 ? one : many);
+    }
+
+    static RuntimeException error(String message) {
+        System.err.println("Error: " + message);
+        System.exit(1);
+        throw new AssertionError("unreachable");
+    }
+
+    static void usage(String text) {
+        System.err.println(text);
+        System.exit(1);
     }
 }

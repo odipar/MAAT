@@ -10,7 +10,8 @@ below it.
 
 - one zip a platform, over six: `win-x64`, `win-arm64`, `osx-x64`,
   `osx-arm64`, `linux-x64` and `linux-arm64`. A zip has `maat` and `dmaat`
-  in it as executables, with no runtime to install beside them
+  in it as executables, with no runtime to install beside them, and the
+  licence, `LICENSE.txt`
 - `MANIFEST.txt`: every zip's size and sha256, what is in it, and the
   source commit the release was built from
 

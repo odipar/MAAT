@@ -141,9 +141,9 @@ refill at a time and saves and restores its registers for a rewind;
 
 Builds `maat` and `dmaat` from the Go tree for six platforms, one zip a
 platform in `dist/release`, and `MANIFEST.txt` beside them with
-`release/manifest.sh`. `TARGETS` names fewer platforms and `OUT` another
-directory. [RELEASES.md](RELEASES.md) defines a release and lists each one
-published.
+`release/manifest.sh`. Each zip also has the licence, `LICENSE.txt`.
+`TARGETS` names fewer platforms and `OUT` another directory.
+[RELEASES.md](RELEASES.md) defines a release and lists each one published.
 
 ## bin/suite
 

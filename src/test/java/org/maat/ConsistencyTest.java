@@ -1,12 +1,14 @@
 package org.maat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,6 +16,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -228,5 +231,30 @@ final class ConsistencyTest {
                 .matcher(Files.readString(Path.of("doc/RELEASES.md")));
         assertTrue(newest.find(), "RELEASES.md does not list a release");
         assertEquals(version, newest.group(1), "the pom's version and the newest release listed");
+    }
+
+    /** The packers and the decoders have different terms, so each source is in one list. */
+    @Test
+    void everySourceIsInOneListOfLicense() throws IOException {
+        String text = Files.readString(Path.of("LICENSE"));
+        int second = text.indexOf("2. THE DECOMPRESSORS");
+        List<String> lists = List.of(text.substring(0, second),
+                text.substring(second, text.indexOf("Attribution")));
+        for (String folder : List.of("68k", "src/main/java/org/maat", "go/maat",
+                "csharp/src/Maat")) {
+            List<Path> sources;
+            try (Stream<Path> files = Files.list(Path.of(folder))) {
+                sources = files.filter(file -> file.toString().matches(".*\\.(S|java|go|cs)")
+                        && !file.toString().endsWith("_test.go")).toList();
+            }
+            assertFalse(sources.isEmpty(), folder);
+            for (Path source : sources) {
+                // LICENSE has a Java source by its class.
+                String name = "/" + source.getFileName().toString().replace(".java", "");
+                assertEquals(1, lists.stream().filter(list -> Arrays.stream(list.split("[\\s(),]+"))
+                        .anyMatch(word -> ("/" + word).endsWith(name))).count(),
+                        "lists of LICENSE with " + source);
+            }
+        }
     }
 }
