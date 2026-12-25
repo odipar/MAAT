@@ -40,8 +40,8 @@ public final class RowPacker {
      * <p>{@code pairs} is for a table whose reader has a state for it alone: a
      * ring of up to {@link RowFile#PAIR_MOST} bytes is one of two in a page,
      * which is the reader's build of MAAT_STRIDE = 128, and for a ring of 0
-     * the bytes of the state are in the price of each length. Every reader of
-     * version 5 reads the file.
+     * the bytes of the state are in the price of each length. The build of 256
+     * of the same refill reads the file too.
      *
      * @param unit   k, 1 or 2
      * @param ring   N in bytes, a multiple of the refill from two of them to

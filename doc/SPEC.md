@@ -358,8 +358,8 @@ is big-endian.
 | 20 + 4C | .. | the streams of the columns, one after another |
 
 At k = 2 every token is an even number of bytes and begins at an even
-offset. F is the refill the packer counts cycles for, and the output is
-the same at any refill.
+offset. F is the refill the packer counts cycles for. The output is the
+same at any refill that divides N and is at most half of it.
 
 ### 9.2 Decoding
 

@@ -33,7 +33,8 @@ const (
 // Pairs is for a table whose reader has a state for it alone: a ring of up to
 // RowPairMost bytes is one of two in a page, which is the reader's build of
 // MAAT_STRIDE = 128, and for a Ring of 0 the bytes of the state are in the
-// price of each length. Every reader of version 5 reads the file.
+// price of each length. The build of 256 of the same refill reads the file
+// too.
 type RowOptions struct {
 	Unit, Ring, Refill, Loop     int
 	Weight, Depth, Tries, Passes int

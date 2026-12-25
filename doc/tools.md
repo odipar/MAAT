@@ -27,14 +27,17 @@ decoder's registers.
 
 Under `-c` the unit size is 1 or 2, and 1 by default. The ring of `-m` is
 a multiple of the refill, from two refills to 256 bytes; without `-m` the
-packer selects a length from 64 bytes on. A refill of `-f` is 16 or 32
-bytes, and 16 by default. A loop does not need a rewind.
+packer selects a length from 64 bytes on. A refill is 16 or 32 bytes, and
+16 by default: `-f16` or `-f32` at k = 1, and `-f8` or `-f16` at k = 2, as
+`-f` counts units. MAAT_rows.S is built for the same refill, its
+`MAAT_REFILL` ([decoders.md](decoders.md)). A loop does not need a rewind.
 
 `-pairs` is for a table of two columns or more, whose reader has a state for
 it alone. A ring of at most 128 bytes is then one of two in a page, and the
 bytes of the state ([decoders.md](decoders.md)) are in the price of each ring
 length the packer tries. The report has `two a page` behind the ring where
-the table is for the build of 128. Every build of 256 plays the file too.
+the table is for the build of 128. The build of 256 of the same refill plays
+the file too.
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at
@@ -166,7 +169,7 @@ with `-d1` and with `-d6`, and decodes a file of `-d1` with the build of
 | `test_maat_ring.py` | MAAT_ring.S in calls of random budgets, its done state, an empty stack of frames after the end code, a file of `-d1` under the build of `MAAT_DEPTH` 6 too, and MAAT.S in one call and in resumed calls |
 | `test_maat_loops.py` | the loop token and the rewind under all three decoders, for three passes, the cap on the first pass and on the passes after, MAAT_wrap.S outside a call at the rewind point of a file of `-d6`, and MAAT.S and MAAT_ring.S, which may have a call open there, with the stack of frames saved and restored with the registers |
 | `test_maat_fast.py` | MAAT_fast.S on files of version 4 from the Go packer, every unit, rings of 256, 128 and 120 bytes, the parse by bytes and at a weight of 128, in calls of a refill of 15 units split at the ring's end, the loop token and the rewind for three passes, each file's signature, and the frames open at once against D; a file of `-d1` decodes with the build of `MAAT_DEPTH` 2 |
-| `test_maat_rows.py` | MAAT_rows.S on tables of version 5 from the Go packer, both unit sizes, both refills, values of 1, 2 and 4 bytes, and one ring a page and two: every row, a loop for three passes, a seek, every write inside the state, and the cycles of each file against the packer's count |
+| `test_maat_rows.py` | MAAT_rows.S on tables of version 5 from the Go packer, both unit sizes, both refills, values of 1, 2 and 4 bytes, and one ring a page and two: every row, a loop for three passes, a seek, every write inside the state, files in the build of the other refill, and the cycles of each file against the packer's count |
 | `m68k_cycles.py` | the cycle tables, against the encodings of the M68000 user's manual |
 
 `$MAAT_CORPUS`, a directory, adds its files to the inputs of every rig.
