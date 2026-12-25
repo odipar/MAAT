@@ -37,6 +37,35 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.6, 2026-12-25
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.6>, built from the
+commit tagged `go/v0.5.6`.
+
+The decoders have the code of 0.5.5. The tools write the same files, except
+in the two cases of the packer below.
+
+- **`dmaat` reports more broken files.** A file of versions 1 to 4 with a
+  wrong token where the output ends, and a table with a loop that is cut off
+  behind the last row, had an exit code of 0 ([SPEC.md](SPEC.md) 5 and 9.6).
+- **The packer at a loop point.** With `-f`, `-d1` and a loop longer than the
+  ring, a few inputs were an error: 1 of 1,145 random ones. With `-p` and
+  `-t`, a refill in which a pass ends with the loop token could read one token
+  more than the cap.
+- **Large sizes.** `maat -f` packs 3.8 MB of data that does not compress,
+  which was an error. A number, a table or an output that is too large is an
+  error with a message.
+- **The Java tools** return 1 where they cannot write their output. In a pipe
+  or on a full disk they returned 0.
+- **SPEC.md** has the rules that a second implementation needs, among them the
+  range of each field, where a call closes, and the cap of a refill in which a
+  pass ends.
+- **README.md** compares version 5 with version 3: at the same unit version 3
+  needs 0.2 to 2.6% less memory, and a play call costs 41 to 52% more cycles.
+  The steps have rmac, and the command that allows the tools on macOS.
+- **The headers of the 68000 readers** have the registers that a call
+  changes, and the versions that a build reads.
+
 ### go/v0.5.5, 2026-12-25
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.5>, built from the
