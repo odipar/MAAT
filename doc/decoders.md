@@ -58,7 +58,7 @@ Eight registers, in the order a DTX reader moves them with
 | `a0` | the next byte of the stream |
 | `a1` | the write pointer |
 | `a2` | the stream source of a literal run or a copy |
-| `a4` | where the span of the innermost frame ends, or 0 outside a call |
+| `a4` | where the span of the innermost frame ends; outside a call 0, or at a `MAAT_DEPTH` above 1 an address below `a0` |
 | `a5` | at `MAAT_DEPTH` 1, where the stream goes on behind the call; above 1, the top of the stack of frames |
 | `d0.l` | N in the upper word and `-ring_start.low` in the lower, in the ring decoders |
 | `d1.w` | the units left of the token in hand |
@@ -165,7 +165,8 @@ The caller's part is that of MAAT_wrap.S, with these differences:
 - A budget is 1 to `MAAT_RUNG` units: 32 at k = 1, and 16 at k = 2 and
   4.
 - `d3.w` is twice the units of the budget on the way in. At the return it
-  is 0, or minus twice the units of the token in hand.
+  is 0, or minus twice the units of the token in hand. A value above 0 is
+  the end of the stream: twice the units of the budget that are not written.
 - Where a call would write past the ring's last byte, the caller splits
   it there and sets `a1` back to the ring's first byte between the two
   calls. A ring that is a multiple of the refill ends where a refill ends,
@@ -248,7 +249,9 @@ of up to 16 bytes a row, and 32 bytes one of up to 32.
 The state of a column begins with the address of the path of its token in
 hand, so a turn is one jump: a refill inside one token runs a path without
 a test of the token. A token is read where the one in hand has ended. The
-second long is the address of the state of the next turn.
+second long is the address of the state of the next turn. Where C is above
+P, C - P of the blocks begin with the address of a path that runs a second
+turn in the row, before these two.
 
 A stream with a loop point ends in a go to, which the turn reads as a
 token, so a caller plays a loop by calling on. A caller of a table that
@@ -295,8 +298,9 @@ bytes has a state of 3878 bytes, and 6510 with one ring a page.
 
 From two columns on, a table with a D of at most 11 needs at most the bytes
 of one ring a page at the same N. Some tables with a D of 12 to 24 need
-more, and so does one column: 398 bytes in place of 334 at D = 0 and a ring
-of 64 bytes.
+more. So does one column with a ring of at most 64 bytes: 398 bytes in place
+of 334 at D = 0 and a ring of 64 bytes. With a longer ring one column needs
+more only at a D of at most 14.
 
 The offset byte of a match is added to the low byte of the write address. In
 the first half of a page the carry marks a source in the ring, as with one
@@ -304,4 +308,5 @@ ring a page, and in the second half the overflow marks a source behind the
 ring's first byte. This second test costs 8 cycles for most tokens.
 
 test_maat_rows.py checks that every write is in these bytes, and that the
-cycles of every file are those the packer counts.
+cycles of every table without a loop that it plays to its last row are those
+the packer counts.

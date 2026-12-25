@@ -47,7 +47,8 @@
 ;   d2.w  minus the offset in bytes of a match in hand; 0 for a copy
 ;   a2.l  the path the next call enters
 ;   d3.w  twice the units of the budget, from the caller; at the return 0,
-;         or minus twice the units in hand
+;         or minus twice the units in hand. A value above 0 is the end of
+;         the stream: twice the units of the budget that are not written.
 ;
 ; and a caller splits a call where it would write past the ring's last
 ; byte, and sets a1 back to the ring's first byte between the two. A ring

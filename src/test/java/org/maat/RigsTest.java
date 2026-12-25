@@ -9,10 +9,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The rigs under 68k/test/emu, each a process: every file the packer writes
- * at a D of 1 and of 6 decoded by the 68000 decoders, built at that
- * MAAT_DEPTH, under Unicorn, every file of version 4 the Go packer writes
- * decoded by MAAT_fast.S, and every table of version 5 it writes played by
- * MAAT_rows.S. bin/suite requires python3 with unicorn, rmac and go, so
+ * at a D of 1 and of 6 decoded by the 68000 decoders, built at a MAAT_DEPTH
+ * that reads the file, under Unicorn, every file of version 4 the Go packer
+ * writes decoded by MAAT_fast.S, and every table of version 5 it writes played
+ * by MAAT_rows.S. bin/suite requires python3 with unicorn, rmac and go, so
  * these do not skip there.
  */
 final class RigsTest {

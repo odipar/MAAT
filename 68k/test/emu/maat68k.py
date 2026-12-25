@@ -6,14 +6,14 @@ Every word or long the decoder reads or writes at an odd address fails the
 call: a 68000 raises an address error there, and Unicorn does not.
 
 The inputs are built here, from a seeded generator, and from the files of
-$MAAT_CORPUS where that names a directory: a rig reads them all at every
-unit and every option it covers.
+$MAAT_CORPUS where that names a directory: a rig of versions 1 to 4 reads
+them all at every unit and every option it covers.
 
-A rig packs every input at each D of DEPTHS and decodes it with a build of
-that MAAT_DEPTH: D = 1 writes version 1, which the build of the default
-MAAT_DEPTH reads, and D = 6, the packer's default, writes version 3, which
-nests calls. A decoder of a MAAT_DEPTH above 1 keeps its open calls at
-CALLS, below CALLS_TOP.
+A rig of versions 1 to 4 packs every input at each D of DEPTHS. D = 1 writes
+version 1. D = 6, the packer's default, writes version 3 where a span
+contains a call, and version 1 otherwise. pack4 writes version 4 at both.
+build() returns the MAAT_DEPTH a file needs. A decoder of a MAAT_DEPTH above
+1 keeps its open calls at CALLS, below CALLS_TOP.
 """
 
 import os
@@ -49,8 +49,7 @@ STREAM = 0x100000        # the stream, behind the header of the file
 SIZES = ((CODE, 0x10000), (RING, 0x60000), (STACK, 0x10000), (DONE, 0x1000),
          (CALLS, 0x1000), (STREAM, 0x100000))
 
-# The D a rig packs each input at, and the MAAT_DEPTH of the build it
-# decodes the file with.
+# The D a rig packs each input at.
 DEPTHS = (1, 6)
 
 A = [UC_M68K_REG_A0, UC_M68K_REG_A1, UC_M68K_REG_A2, UC_M68K_REG_A3,

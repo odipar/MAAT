@@ -4,9 +4,10 @@
 MAAT_ring.S: every input packed at every unit and at a D of 1 and of 6 for
 rings of 64, 256 and 4096 bytes, decoded by the build of that MAAT_DEPTH in
 calls of seeded random budgets of 1 to three rings. A call stops at the
-ring's end and the next wraps a1; the output of a call is [old a1 .. new
-a1), and after the last unit d1.w is 0, and stays 0 through a call more,
-which leaves a1 where it is. After the end code the stack of open calls is
+ring's end and the next wraps a1. The output of a call is [old a1 .. new
+a1), and where the old a1 is the ring's end, [ring start .. new a1). After
+the last unit d1.w is 0, and stays 0 through a call more, which leaves the
+bytes of the ring as they are. After the end code the stack of open calls is
 empty. A file of D = 1, version 1, is decoded by the build of MAAT_DEPTH 6
 too.
 

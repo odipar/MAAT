@@ -50,7 +50,7 @@
 ;                leaves as it is
 ;   resume in    d3.w this call's budget in units
 ;   out          d3.w the units of the budget not written: 0 but at the end
-;   clobbered    d3.w d4.l d5.l a3.l
+;   clobbered    d3.w d4.l d5.l a3.l, and the upper words of d1 and d2
 ;   untouched    d6 d7 a6
 ;
 ; At a MAAT_DEPTH above 1 the frames are a stack in memory that grows down
@@ -86,7 +86,8 @@
 ;      doc/SPEC.md 7 defines for version 3: a file of version 1 that
 ;      rewinds with a call open there needs a build of MAAT_DEPTH 1
 ;
-; A budget of 0 may read one token, and leaves a1 where it is.
+; A budget of 0 may read the next token, with the calls in front of it, and
+; leaves a1 where it is.
 ; -----------------------------------------------------------------------------
 
         .if ^^defined MAAT_UNIT
@@ -98,10 +99,11 @@ MAAT_UNIT       equ     2
 MAAT_DEPTH      equ     1
         .endif
 
-; 'MA', the format version and this build's unit size in one long: one
-; cmp.l against a file's first long checks all three. A build of a
-; MAAT_DEPTH above 1 is of version 3 and reads versions 1 and 2 too, whose
-; signatures are $4D410100+MAAT_UNIT and $4D410200+MAAT_UNIT.
+; 'MA', the format version and this build's unit size in one long: in a
+; build of MAAT_DEPTH 1 one cmp.l against a file's first long checks all
+; three. A build of a MAAT_DEPTH above 1 is of version 3 and reads versions
+; 1 and 2 too, whose signatures are $4D410100+MAAT_UNIT and
+; $4D410200+MAAT_UNIT.
         .if MAAT_DEPTH>1
 MAAT_SIGNATURE  equ     $4D410300+MAAT_UNIT
         .else
