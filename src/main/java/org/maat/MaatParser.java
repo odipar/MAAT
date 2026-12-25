@@ -38,7 +38,8 @@ import org.jspecify.annotations.Nullable;
  */
 final class MaatParser {
 
-    static final int INF = Integer.MAX_VALUE / 4;
+    /** A price above that of every parse. */
+    static final long INF = Long.MAX_VALUE / 4;
 
     private static final int LITERALS = 1;
     private static final int REPEAT = 2;
@@ -107,25 +108,25 @@ final class MaatParser {
     static final class Plan {
         final int from;
         final int size;
-        final int[][] cost;
+        final long[][] cost;
         final int[][] choice;
         final Matches matches;
         // the cost and choice at the level of 0 without the edges of the pass before
-        final int[] tokenCost;
+        final long[] tokenCost;
         final int[] tokenChoice;
 
         Plan(int from, int size, int levels, Matches matches) {
             this.from = from;
             this.size = size;
-            this.cost = new int[levels][size + 1];
+            this.cost = new long[levels][size + 1];
             this.choice = new int[levels][size];
             this.matches = matches;
-            this.tokenCost = new int[size];
+            this.tokenCost = new long[size];
             this.tokenChoice = new int[size];
         }
 
         /** The fewest bytes of the section where {@code begun} tokens have begun in its first period. */
-        int value(int begun) {
+        long value(int begun) {
             return cost[begun][0];
         }
     }
@@ -150,7 +151,7 @@ final class MaatParser {
     // where it records them, and the price of its tokens
     private Map<Integer, List<Edge>> edges = Map.of();
     private @Nullable Map<Integer, List<Edge>> found;
-    private int total;
+    private long total;
 
     MaatParser(int[] input, Options options) {
         this.input = input;
@@ -176,7 +177,7 @@ final class MaatParser {
     }
 
     /** The price of the tokens written. */
-    int total() {
+    long total() {
         return total;
     }
 
@@ -351,14 +352,14 @@ final class MaatParser {
      * the section, and whose value at the end is {@code terminal}, one entry
      * a count of tokens begun.
      */
-    Plan plan(int from, int to, int[] terminal) {
+    Plan plan(int from, int to, long[] terminal) {
         int unit = options.unit();
         int levels = options.capped() ? options.cap() + 1 : 1;
         Matches matches = new Matches(input, from, to, options.reach(), options.near(),
                 options.longest());
         Plan plan = new Plan(from, to - from, levels, matches);
         int size = to - from;
-        int[][] cost = plan.cost;
+        long[][] cost = plan.cost;
         int[][] choice = plan.choice;
         for (int t = 0; t < levels; t++) {
             cost[t][size] = terminal[t];
@@ -396,11 +397,11 @@ final class MaatParser {
                     continue;
                 }
                 int next = options.capped() ? t + 1 : 0;
-                int best = INF;
+                long best = INF;
                 int pick = 0;
                 for (int len = 1; len <= literals; len++) {
                     int q = p + len;
-                    int value = price(head(len) + len * unit, c.literals(), c.cutLiterals(), at,
+                    long value = price(head(len) + len * unit, c.literals(), c.cutLiterals(), at,
                             len) + cost[q < edge ? next : 0][q];
                     if (value < best) {
                         best = value;
@@ -409,7 +410,7 @@ final class MaatParser {
                 }
                 for (int len = 1; len <= repeat; len++) {
                     int q = p + len;
-                    int value = price(repeatBytes, repeatCycles(len), repeatCut(), at, len)
+                    long value = price(repeatBytes, repeatCycles(len), repeatCut(), at, len)
                             + cost[q < edge ? next : 0][q];
                     if (value < best) {
                         best = value;
@@ -418,7 +419,7 @@ final class MaatParser {
                 }
                 for (int len = 1; len <= near; len++) {
                     int q = p + len;
-                    int value = price(2, c.near(), c.cutNear(), at, len)
+                    long value = price(2, c.near(), c.cutNear(), at, len)
                             + wraps(at, len, nearOffset) + cost[q < edge ? next : 0][q];
                     if (value < best) {
                         best = value;
@@ -427,7 +428,7 @@ final class MaatParser {
                 }
                 for (int len = 1; len <= literalMatch; len++) {
                     int q = p + 1 + len;
-                    int value = price(2 + unit, c.literalMatch(), c.cutLiteralMatch(), at, len + 1)
+                    long value = price(2 + unit, c.literalMatch(), c.cutLiteralMatch(), at, len + 1)
                             + wraps(at + 1, len, literalOffset) + cost[q < edge ? next : 0][q];
                     if (value < best) {
                         best = value;
@@ -437,7 +438,7 @@ final class MaatParser {
                 if (far > near) {
                     for (int len = near + 1; len <= far; len++) {
                         int q = p + len;
-                        int value = price(farCost, c.far(), c.cutFar(), at, len)
+                        long value = price(farCost, c.far(), c.cutFar(), at, len)
                                 + cost[q < edge ? next : 0][q];
                         if (value < best) {
                             best = value;
@@ -450,7 +451,7 @@ final class MaatParser {
                     plan.tokenChoice[p] = pick;
                     for (Edge e : edges.getOrDefault(at, List.of())) {
                         if (e.end() <= to) {
-                            int value = e.price() + cost[0][e.end() - from];
+                            long value = e.price() + cost[0][e.end() - from];
                             if (value < best) {
                                 best = value;
                                 pick = CALL;
@@ -489,7 +490,7 @@ final class MaatParser {
         }
         while (p < plan.size) {
             int at = plan.from + p;
-            int best = plan.cost[t][p];
+            long best = plan.cost[t][p];
             int pick = plan.choice[t][p];
             if ((pick & 7) == CALL) {
                 // a call of the pass before; the calls below find it where
@@ -512,7 +513,7 @@ final class MaatParser {
                 for (Integer source : candidates(copyIndex, key(at))) {
                     int length = copyLength(source, at, plan);
                     for (int len = length; len >= 1; len--) {
-                        int value = price(4, c.copy(), c.cutCopy(), at, len)
+                        long value = price(4, c.copy(), c.cutCopy(), at, len)
                                 + plan.cost[after(at, len, t)][p + len];
                         if (value < best) {
                             best = value;
@@ -528,7 +529,7 @@ final class MaatParser {
                         if (closed && reach[k] == plan.from + plan.size) {
                             continue;
                         }
-                        int value = callPrice(reach[k + 4])
+                        long value = callPrice(reach[k + 4])
                                 + plan.cost[reach[k + 2]][reach[k] - plan.from];
                         if (value < best) {
                             best = value;

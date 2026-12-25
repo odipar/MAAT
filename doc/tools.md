@@ -25,6 +25,10 @@ A loop of at most N units ends in the loop token. A longer loop is a rewind:
 the report names the units where the caller saves and restores the
 decoder's registers.
 
+Where the parse without a cap does not keep the cap, the packer needs a
+table of C + 1 entries for each unit of the input, up to 16 bytes an entry.
+A table of more than 134,217,728 entries is an error.
+
 Under `-c` the unit size is 1 or 2, and 1 by default. The ring of `-m` is
 a multiple of the refill, from two refills to 256 bytes; without `-m` the
 packer selects a length from 64 bytes on. A refill is 16 or 32 bytes, and
@@ -50,7 +54,8 @@ a time.
 Unpacks a MAAT file of version 1 to 5 with the reference decoder, which
 checks every rule of SPEC.md 5, and of 9.6 at version 5. `-rN` writes the
 pass and then N-1 repeats of its loop section. The output of version 5 is
-the columns, one after another.
+the columns, one after another. An output of more than 2,147,483,647 bytes is
+an error.
 
 ## The parse
 

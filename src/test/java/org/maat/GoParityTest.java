@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -37,7 +38,16 @@ final class GoParityTest {
             out.add(Files.readAllBytes(Path.of(named)));
         }
         out.addAll(RoundTripTest.inputs());
+        // under the last of FLAGS a call was open at the rewind point
+        out.add("AAAAAAAABBBBBBBBCCCCCCCC123456AAAAAAAABBBBBBBBCCCCCCCCuvwxyz"
+                .getBytes(StandardCharsets.US_ASCII));
         return out;
+    }
+
+    /** Whether the loop point of {@code flags} is in an input of {@code units}. */
+    static boolean loopFits(List<String> flags, int units) {
+        return flags.stream().filter(flag -> flag.startsWith("-r"))
+                .allMatch(flag -> units > Math.max(10, Integer.parseInt(flag.substring(2))));
     }
 
     /**
@@ -54,7 +64,8 @@ final class GoParityTest {
             List.of("-k4", "-m32", "-p16", "-t3", "-r3"),
             List.of("-k1", "-d1", "-m64", "-r10"), List.of("-k2", "-d2", "-p16", "-t3"),
             List.of("-f16"), List.of("-k1", "-f32", "-r10"), List.of("-k4", "-m30", "-f8"),
-            List.of("-k2", "-m60", "-f15", "-d1", "-r0"), List.of("-k2", "-f16", "-plain"));
+            List.of("-k2", "-m60", "-f15", "-d1", "-r0"), List.of("-k2", "-f16", "-plain"),
+            List.of("-k1", "-m5", "-d1", "-f16", "-r54"));
 
     @BeforeAll
     static void buildTheGoTools() throws IOException, InterruptedException {
@@ -119,7 +130,7 @@ final class GoParityTest {
                 int unit = unit(flags);
                 boolean loops = flags.stream().anyMatch(flag -> flag.startsWith("-r"));
                 int units = (input.length + unit - 1) / unit;
-                if (loops && units <= 10) {
+                if (!loopFits(flags, units)) {
                     continue;
                 }
                 byte[] mine = java(() -> Maat.main(argv(flags)), input);
@@ -131,6 +142,21 @@ final class GoParityTest {
                         go("dmaat", mine, play),
                         input.length + " bytes " + flags + ": the two trees unpack the same");
             }
+        }
+    }
+
+    /**
+     * Command lines, and files with a wrong size, that end in an error: both
+     * trees print the same line and exit with 1.
+     */
+    @Test
+    void everyErrorIsTheSameInBothTrees() throws Exception {
+        for (Tools.Wrong wrong : Tools.wrong()) {
+            List<String> command = new ArrayList<>(
+                    List.of(built.resolve(wrong.tool()).toString(), "-silent"));
+            command.addAll(wrong.flags());
+            assertEquals(Tools.java(wrong), Tools.run(command, wrong.input()),
+                    wrong.tool() + " " + wrong.flags());
         }
     }
 
@@ -178,6 +204,9 @@ final class GoParityTest {
             assertThrows(IllegalStateException.class,
                     () -> MaatDecoder.decode(MaatFormat.read(file), 1), token);
             assertNotEquals(0, status("dmaat", file), "the Go tree rejects " + token);
+        }
+        for (byte[] file : RoundTripTest.brokenEnds()) {
+            assertNotEquals(0, status("dmaat", file), "the Go tree rejects a broken end");
         }
     }
 

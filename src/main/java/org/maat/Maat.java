@@ -115,8 +115,9 @@ public final class Maat {
             reach = RING / unit;
         }
         if (!silent) {
-            System.err.println("MAAT: a byte-coded LZ packer, format version "
-                    + (refill > 0 ? MaatFormat.JUMP_VERSION : MaatFormat.VERSION)
+            System.err.println("MAAT: a byte-coded LZ packer, format "
+                    + (refill > 0 ? "version " + MaatFormat.JUMP_VERSION
+                    : "versions " + MaatFormat.FLAT_VERSION + " and " + MaatFormat.VERSION)
                     + ", by Robbert van Dalen");
         }
         byte[] input;
@@ -128,27 +129,22 @@ public final class Maat {
         MaatPacker.Result result;
         try {
             MaatPacker.Options options = refill > 0
-                    ? MaatPacker.Options.jump(unit, reach * unit, refill).withLoop(loop)
+                    ? MaatPacker.Options.jump(unit, times(reach, unit), refill).withLoop(loop)
                             .withDepth(depth)
                     : new MaatPacker.Options(unit, reach, period, cap, loop, true, true, depth);
             result = MaatPacker.pack(input, plain ? options.plain() : options);
         } catch (IllegalArgumentException e) {
             throw error(String.valueOf(e.getMessage()));
         }
-        try {
-            System.out.write(result.file());
-            System.out.flush();
-        } catch (IOException e) {
-            throw error("Cannot write standard output");
-        }
+        write(result.file());
         if (silent) {
             return;
         }
         System.err.printf(Locale.ROOT,
-                "Packed %s%s into %d (%.1f%%): %s, %d copies, %d calls %d deep%s%s%n",
+                "Packed %s%s into %d (%s): %s, %d copies, %d calls %d deep%s%s%n",
                 count(input.length, "byte", "bytes"),
                 result.size() == input.length ? "" : " padded to " + result.size(),
-                result.file().length, 100.0 * result.file().length / input.length,
+                result.file().length, percent(result.file().length, input.length),
                 count(result.tokens(), "token", "tokens"), result.copies(), result.calls(),
                 result.depth(),
                 cap == 0 ? "" : ", at most " + result.mostReads() + " tokens a period of "
@@ -156,7 +152,8 @@ public final class Maat {
                 result.loopUnits() > 0 ? ", loops from unit " + loop
                         : result.rewind() >= 0 ? ", loops from unit " + loop + " by rewind" : "");
         if (result.rewind() >= 0) {
-            System.err.printf("The loop is longer than the reach of %d units, so the decoder"
+            System.err.printf(Locale.ROOT,
+                    "The loop is longer than the reach of %d units, so the decoder"
                     + " does not loop it alone: save its registers at unit %d and restore them"
                     + " at unit %d, every pass%n", reach, loop, result.size() / unit);
         }
@@ -173,8 +170,9 @@ public final class Maat {
         if (!RowFile.isUnitSize(k)) {
             throw error("unit size " + k + " is not 1 or 2");
         }
-        o = o.at(k, reach > 0 ? reach * k : 0, refill > 0 ? refill * k : o.refill(),
-                loop >= 0 ? loop * k : -1).withDepth(depth).withPlain(plain).withPairs(pairs);
+        o = o.at(k, reach > 0 ? times(reach, k) : 0, refill > 0 ? times(refill, k) : o.refill(),
+                loop >= 0 ? times(loop, k) : -1).withDepth(depth).withPlain(plain)
+                .withPairs(pairs);
         if (!silent) {
             System.err.println("MAAT: a byte-coded LZ packer, format version " + RowFile.VERSION
                     + ", by Robbert van Dalen");
@@ -184,6 +182,9 @@ public final class Maat {
             input = System.in.readAllBytes();
         } catch (IOException e) {
             throw error("Cannot read standard input");
+        }
+        if (columns > RowFile.COLUMNS_MOST) {
+            throw error(columns + " columns are not 1.." + RowFile.COLUMNS_MOST);
         }
         if (input.length % columns != 0) {
             throw error(input.length + " bytes are not " + columns + " columns of one length");
@@ -199,33 +200,59 @@ public final class Maat {
         } catch (IllegalArgumentException e) {
             throw error(String.valueOf(e.getMessage()));
         }
-        try {
-            System.out.write(result.file());
-            System.out.flush();
-        } catch (IOException e) {
-            throw error("Cannot write standard output");
-        }
+        write(result.file());
         if (!silent) {
-            System.err.printf(Locale.ROOT, "Packed %s of %s%s into %d (%.1f%%): a ring of %d"
+            System.err.printf(Locale.ROOT, "Packed %s of %s%s into %d (%s): a ring of %d"
                     + " bytes%s, %s, %d calls %d deep%s%n", count(columns, "column", "columns"),
                     count(size, "byte", "bytes"),
                     result.size() == size ? "" : " padded to " + result.size(),
-                    result.file().length, 100.0 * result.file().length / input.length,
+                    result.file().length, percent(result.file().length, input.length),
                     result.ring(), result.stride() == RowFile.PAIR_MOST ? ", two a page" : "",
                     count(result.tokens(), "token", "tokens"), result.calls(),
                     result.depth(), loop >= 0 ? ", loops from unit " + loop : "");
         }
     }
 
-    private static int number(String text, int least) {
+    /** Writes the file to standard output, which keeps an error and does not throw it. */
+    private static void write(byte[] file) {
+        try {
+            System.out.write(file);
+            System.out.flush();
+            if (System.out.checkError()) {
+                throw new IOException();
+            }
+        } catch (IOException e) {
+            throw error("Cannot write standard output");
+        }
+    }
+
+    /**
+     * {@code packed} bytes as a percentage of {@code size} bytes, to a tenth,
+     * with a tie rounded up.
+     */
+    private static String percent(int packed, int size) {
+        long tenths = (2000L * packed + size) / (2L * size);
+        return tenths / 10 + "." + tenths % 10 + "%";
+    }
+
+    /** The value of a flag, a number of 32 bits in the digits 0 to 9. */
+    static int number(String text, int least) {
         try {
             int value = Integer.parseInt(text);
-            if (value < least) {
-                throw error("Invalid parameter value " + text);
+            if (value >= least && text.matches("[+-]?[0-9]+")) {
+                return value;
             }
-            return value;
         } catch (NumberFormatException e) {
-            throw error("Invalid parameter value " + text);
+            // reported below
         }
+        throw error("Invalid parameter value " + text);
+    }
+
+    /** The value of a flag in units as a count of bytes, which has to fit in 32 bits. */
+    private static int times(int value, int unit) {
+        if (value > Integer.MAX_VALUE / unit) {
+            throw error("Invalid parameter value " + value);
+        }
+        return value * unit;
     }
 }

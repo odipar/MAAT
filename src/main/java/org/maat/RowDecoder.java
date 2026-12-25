@@ -1,7 +1,11 @@
 package org.maat;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * The reference decoder of a column of version 5. It writes through a ring
@@ -23,6 +27,8 @@ public final class RowDecoder {
     private int at;         // the next byte of the file
     private int deepest;
     private boolean moved;  // whether a go to was read behind the last unit
+    private long turned;    // the bytes written before the last go to, 0 without one
+    private int turn;       // the byte of the file to which it leads
 
     // the token in hand
     private int left;       // its units left
@@ -60,20 +66,59 @@ public final class RowDecoder {
             throw new IllegalArgumentException(passes
                     + " passes of a file, and only a loop has more than 1");
         }
-        int size = file.size();
-        if (passes > 1) {
-            size = Math.addExact(size, Math.multiplyExact(passes - 1, size - file.loop()));
-        }
+        MaatDecoder.fits(passes, (long) file.columns() * file.size(),
+                (long) file.columns() * (file.size() - file.loop()));
         byte[][] out = new byte[file.columns()][];
         for (int j = 0; j < out.length; j++) {
             try {
-                out[j] = new RowDecoder(file, j).next(size);
+                out[j] = new RowDecoder(file, j).played(passes);
             } catch (IllegalStateException e) {
                 throw new IllegalStateException("column " + j + ": " + e.getMessage(), e);
             }
         }
         return out;
     }
+
+    /**
+     * The output of the column and {@code passes} - 1 repeats of its loop.
+     * Every pass behind them has to be the same. The check ends at a go to
+     * at byte O + N or later that leads to the same byte of the file, at the
+     * same byte of the loop, as one before it: from O + N on the ring has
+     * bytes of the loop alone.
+     */
+    private byte[] played(int passes) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // in parts, so that a damaged size does not reserve the whole output
+        for (int rest = file.size(); rest > 0; rest -= PART) {
+            out.writeBytes(next(Math.min(rest, PART)));
+        }
+        if (file.loop() < 0) {
+            return out.toByteArray();
+        }
+        byte[] first = out.toByteArray();
+        int length = file.size() - file.loop();
+        Set<Long> seen = new HashSet<>();
+        while (true) {
+            long before = written;
+            int at = (int) ((before - file.size()) % length);
+            byte[] next = next(unit);
+            if (turned == before && before >= (long) file.size() + ring.length
+                    && !seen.add((long) turn << 32 | at)) {
+                break;
+            }
+            if (!Arrays.equals(next, 0, unit, first, file.loop() + at, file.loop() + at + unit)) {
+                throw bad("byte " + before + " of the output is not the byte " + length
+                        + " before it");
+            }
+        }
+        for (int pass = 1; pass < passes; pass++) {
+            out.write(first, file.loop(), length);
+        }
+        return out.toByteArray();
+    }
+
+    /** The bytes of a column that {@link #played} decodes at a time. */
+    private static final int PART = 65536;
 
     /** The next {@code count} bytes of the column, a whole number of units. */
     public byte[] next(int count) {
@@ -255,6 +300,8 @@ public final class RowDecoder {
             }
             moved = true;
             at = target(back);
+            turned = written;
+            turn = at;
             return;
         }
         int w = readWord();

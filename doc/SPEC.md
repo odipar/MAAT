@@ -253,8 +253,9 @@ A stream is an error where a decoder of section 4 would:
 5. read a call that opens a frame while D frames are open, a loop token or
    the end code while a call is open, or a token that runs past the end of
    the span of the innermost frame;
-6. read the end code, or a loop token, before the output has O bytes, or
-   read a token other than the end code or a loop token at O bytes;
+6. read the end code, or a loop token, before the output has O bytes, a
+   token that writes units behind O, or a token other than the end code or
+   a loop token at O bytes;
 7. read a loop token in a stream with a rewind point;
 8. reach R with a call open, in a file of version 2, 3 or 4;
 9. read a call that changes a frame to go on more than 32,767 bytes past
@@ -462,7 +463,8 @@ loop.
 ### 9.6 What is an error at version 5
 
 A file is an error where a field is outside its range of 9.1, or where a
-decoder of 9.2, up to the end of the output of a column, would:
+decoder of 9.2, up to byte O of a column, or without an end where the table
+has a loop point, would:
 
 1. read a control byte, an offset byte, a word or a long that 9.3 and 9.4
    do not define;
@@ -475,4 +477,6 @@ decoder of 9.2, up to the end of the output of a column, would:
    ends behind the first byte of the call;
 6. read a token that runs past the end of the span of the innermost frame;
 7. read a go to while a call is open, or a go to that leads to a go to;
-8. read the end token.
+8. read the end token;
+9. write a unit behind byte O of a table with a loop point other than the
+   unit O - R bytes before it.

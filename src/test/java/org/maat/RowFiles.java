@@ -1,8 +1,10 @@
 package org.maat;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
 
@@ -212,7 +214,24 @@ final class RowFiles {
             streams(out, k);
             headers(out, k);
         }
+        loops(out);
         return out;
+    }
+
+    /** Tables with a loop point whose output does not go on as the loop. */
+    private static void loops(List<Made> out) {
+        byte[] input = ("ABCDEFGHIJKLMNOP".repeat(20) + "xyz".repeat(7))
+                .getBytes(StandardCharsets.US_ASCII);
+        for (int loop : new int[] {3, 340}) {
+            byte[] file = RowPacker.pack(new byte[][] {input},
+                    RowPacker.Options.DEFAULT.at(1, 64, 16, loop)).file();
+            out.add(new Made("a loop from byte " + loop + " without its go to",
+                    Arrays.copyOf(file, file.length - 6), "past the end of the file"));
+        }
+        out.add(new Made("a go to that leads to other bytes", HexFormat.of().parseHex(
+                "4d4105010000000400000000004000100001000000000018"
+                        + "6741424344614e000000000008"),
+                "byte 4 of the output is not the byte 4 before it"));
     }
 
     private static void broken(List<Made> out, int k, String reason, int[]... tokens) {

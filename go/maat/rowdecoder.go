@@ -1,6 +1,9 @@
 package maat
 
-import "fmt"
+import (
+	"bytes"
+	"fmt"
+)
 
 // RowDecoder is the reference decoder of a column of version 5. It writes
 // through a ring of N bytes as 68k/MAAT_rows.S does, and checks every rule of
@@ -15,6 +18,8 @@ type RowDecoder struct {
 	backs   []int
 	deepest int
 	moved   bool // whether a go to was read behind the last unit
+	turned  int  // the bytes written before the last go to, 0 without one
+	turn    int  // the byte of the file to which it leads
 	// the token in hand
 	left     int // its units left
 	literal  bool
@@ -38,17 +43,56 @@ func DecodeRows(f RowFile, passes int) ([][]byte, error) {
 	if passes < 1 || (passes > 1 && f.Loop < 0) {
 		return nil, fmt.Errorf("%d passes of a file, and only a loop has more than 1", passes)
 	}
-	size := f.Size
-	if passes > 1 {
-		size += (passes - 1) * (f.Size - f.Loop)
+	columns := int64(f.Columns())
+	loop := columns * int64(f.Size-f.Loop)
+	if err := passesFit(passes, columns*int64(f.Size), loop); err != nil {
+		return nil, err
 	}
 	out := make([][]byte, f.Columns())
 	for j := range out {
-		column, err := f.Column(j).Next(size)
+		column, err := f.Column(j).played(passes)
 		if err != nil {
 			return nil, fmt.Errorf("column %d: %w", j, err)
 		}
 		out[j] = column
+	}
+	return out, nil
+}
+
+// played returns the output of the column and passes - 1 repeats of its loop,
+// and checks that every pass behind them is the same. The check ends at a go
+// to at byte O + N or later that leads to the same byte of the file, at the
+// same byte of the loop, as one before it: from O + N on the ring has bytes
+// of the loop alone.
+func (d *RowDecoder) played(passes int) ([]byte, error) {
+	f := d.file
+	out, err := d.Next(f.Size)
+	if err != nil || f.Loop < 0 {
+		return out, err
+	}
+	section := out[f.Loop:f.Size:f.Size]
+	seen := map[[2]int]bool{}
+	for {
+		before := d.written
+		at := (before - f.Size) % len(section)
+		next, err := d.Next(f.Unit)
+		if err != nil {
+			return nil, err
+		}
+		if d.turned == before && before >= f.Size+f.Ring {
+			state := [2]int{d.turn, at}
+			if seen[state] {
+				break
+			}
+			seen[state] = true
+		}
+		if !bytes.Equal(next, section[at:][:f.Unit]) {
+			return nil, fmt.Errorf("byte %d of the output is not the byte %d before it",
+				before, len(section))
+		}
+	}
+	for pass := 1; pass < passes; pass++ {
+		out = append(out, section...)
 	}
 	return out, nil
 }
@@ -218,6 +262,7 @@ func (d *RowDecoder) move() {
 		}
 		d.moved = true
 		d.at = d.target(back)
+		d.turned, d.turn = d.written, d.at
 		return
 	}
 	w := d.word()

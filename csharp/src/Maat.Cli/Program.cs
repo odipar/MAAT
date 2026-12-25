@@ -129,17 +129,23 @@ if (reach < 0)
 }
 if (!silent)
 {
-    int version = refill > 0 ? MaatFormat.JumpVersion : MaatFormat.Version;
-    Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {version}, by Robbert van Dalen");
+    string versions = refill > 0 ? $"version {MaatFormat.JumpVersion}"
+            : $"versions {MaatFormat.FlatVersion} and {MaatFormat.Version}";
+    Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format {versions}, by Robbert van Dalen");
 }
-using MemoryStream read = new();
-Console.OpenStandardInput().CopyTo(read);
-byte[] input = read.ToArray();
+if (Input() is not byte[] input)
+{
+    return Fail("Cannot read standard input");
+}
 MaatPacker.Result result;
 try
 {
     MaatPacker.Options options = refill > 0
-            ? MaatPacker.Options.Jump(unit, reach * unit, refill) with { Loop = loop, Depth = depth }
+            ? MaatPacker.Options.Jump(unit, Times(reach, unit), refill) with
+            {
+                Loop = loop,
+                Depth = depth,
+            }
             : new MaatPacker.Options(unit, reach, period, capped, loop, true, true, depth);
     result = MaatPacker.Pack(input, plain ? options.Plain() : options);
 }
@@ -148,9 +154,9 @@ catch (Exception e) when (e is ArgumentException or InvalidOperationException
 {
     return Fail(e.Message);
 }
-using (Stream stdout = Console.OpenStandardOutput())
+if (!Written(result.File))
 {
-    stdout.Write(result.File);
+    return Fail("Cannot write standard output");
 }
 if (silent)
 {
@@ -161,10 +167,8 @@ string capping = capped != 0
         ? $", at most {result.MostReads} tokens a period of {period}" : "";
 string looping = result.LoopUnits > 0 ? $", loops from unit {loop}"
         : result.Rewind >= 0 ? $", loops from unit {loop} by rewind" : "";
-string percent = (100.0 * result.File.Length / input.Length)
-        .ToString("F1", CultureInfo.InvariantCulture);
 Console.Error.WriteLine($"Packed {Count(input.Length, "byte", "bytes")}{padded} into"
-        + $" {result.File.Length} ({percent}%): {Count(result.Tokens, "token", "tokens")},"
+        + $" {result.File.Length} ({Percent(result.File.Length, input.Length)}): {Count(result.Tokens, "token", "tokens")},"
         + $" {result.Copies} copies, {result.Calls} calls {result.Depth} deep"
         + $"{capping}{looping}");
 if (result.Rewind >= 0)
@@ -184,16 +188,21 @@ int Rows()
     {
         return Fail($"unit size {k} is not 1 or 2");
     }
-    RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? reach * k : 0,
-            Refill: refill > 0 ? refill * k : 16, Loop: loop >= 0 ? loop * k : -1, Depth: depth,
-            Plain: plain, Pairs: pairs);
+    RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? Times(reach, k) : 0,
+            Refill: refill > 0 ? Times(refill, k) : 16, Loop: loop >= 0 ? Times(loop, k) : -1,
+            Depth: depth, Plain: plain, Pairs: pairs);
     if (!silent)
     {
         Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {RowFile.Version}, by Robbert van Dalen");
     }
-    using MemoryStream stdin = new();
-    Console.OpenStandardInput().CopyTo(stdin);
-    byte[] table = stdin.ToArray();
+    if (Input() is not byte[] table)
+    {
+        return Fail("Cannot read standard input");
+    }
+    if (columns > RowFile.ColumnsMost)
+    {
+        return Fail($"{columns} columns are not 1..{RowFile.ColumnsMost}");
+    }
     if (table.Length % columns != 0)
     {
         return Fail($"{table.Length} bytes are not {columns} columns of one length");
@@ -209,23 +218,73 @@ int Rows()
     {
         return Fail(e.Message);
     }
-    using (Stream stdout = Console.OpenStandardOutput())
+    if (!Written(packed.File))
     {
-        stdout.Write(packed.File);
+        return Fail("Cannot write standard output");
     }
     if (!silent)
     {
         string pads = packed.Size != size ? $" padded to {packed.Size}" : "";
-        string share = (100.0 * packed.File.Length / table.Length)
-                .ToString("F1", CultureInfo.InvariantCulture);
         string pair = packed.Stride == RowFile.PairMost ? ", two a page" : "";
         string loops = loop >= 0 ? $", loops from unit {loop}" : "";
         Console.Error.WriteLine($"Packed {Count(columns, "column", "columns")} of"
-                + $" {Count(size, "byte", "bytes")}{pads} into {packed.File.Length} ({share}%):"
+                + $" {Count(size, "byte", "bytes")}{pads} into {packed.File.Length}"
+                + $" ({Percent(packed.File.Length, table.Length)}):"
                 + $" a ring of {packed.Ring} bytes{pair}, {Count(packed.Tokens, "token", "tokens")},"
                 + $" {packed.Calls} calls {packed.Depth} deep{loops}");
     }
     return 0;
+}
+
+// Standard input, or null where it cannot be read.
+static byte[]? Input()
+{
+    try
+    {
+        using MemoryStream read = new();
+        Console.OpenStandardInput().CopyTo(read);
+        return read.ToArray();
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentOutOfRangeException)
+    {
+        return null;
+    }
+}
+
+// Whether standard output could be written.
+static bool Written(byte[] file)
+{
+    try
+    {
+        using Stream stdout = Console.OpenStandardOutput();
+        stdout.Write(file);
+        return true;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentOutOfRangeException)
+    {
+        return false;
+    }
+}
+
+// Packed bytes as a percentage of size bytes, to a tenth, with a tie rounded
+// up.
+static string Percent(int packed, int size)
+{
+    long tenths = (2000L * packed + size) / (2L * size);
+    return $"{tenths / 10}.{tenths % 10}%";
+}
+
+// The value of a flag in units as a count of bytes, which has to fit in 32
+// bits.
+static int Times(int value, int unit)
+{
+    if (value > int.MaxValue / unit)
+    {
+        Fail($"Invalid parameter value {value}");
+    }
+    return value * unit;
 }
 
 static int Fail(string message)
