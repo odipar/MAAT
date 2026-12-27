@@ -13,8 +13,9 @@ import (
 	"github.com/odipar/maat/go/maat"
 )
 
-const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
-            [-silent] < input > output.maat
+const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
+            [-busyN,N,...] [-wW]] [-rR] [-dD] [-plain] [-silent]
+            < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -39,6 +40,15 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR
   -pairs  Two rings a page (with -c): a ring of up to 128 bytes
           is for the reader of MAAT_STRIDE = 128, and without
           -m the best ring is that of the file with its state
+  -extraN A shorter longest row (with -c): the streams are at
+          most N thousandths longer, 0 to 1000
+  -busyN,N,...
+          The cycles of the caller in each row (with -c), over
+          again from the first where the table has more rows:
+          the packer selects the order of the columns for the
+          shortest longest row
+  -wW     Width (with -c): a row is W bytes of each column, 1, 2
+          or 4 (default 1)
   -silent Leave the report off standard error`
 
 func fail(message string) {
@@ -85,6 +95,7 @@ func main() {
 	unit, reach, period, capped, loop := 0, -1, 0, 0, -1
 	depth, refill, columns := maat.Depth, 0, 0
 	plain, pairs, silent := false, false, false
+	extra, width, busy, ofRows := 0, 1, []int(nil), ""
 	args := os.Args[1:]
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
@@ -95,7 +106,16 @@ func main() {
 		case arg == "-plain":
 			plain = true
 		case arg == "-pairs":
-			pairs = true
+			pairs, ofRows = true, "-pairs"
+		case strings.HasPrefix(arg, "-extra"):
+			extra, ofRows = number(arg[6:], 0), "-extra"
+		case strings.HasPrefix(arg, "-busy"):
+			busy, ofRows = []int{}, "-busy"
+			for _, cycles := range strings.Split(arg[5:], ",") {
+				busy = append(busy, number(cycles, 0))
+			}
+		case strings.HasPrefix(arg, "-w"):
+			width, ofRows = number(arg[2:], 1), "-w"
 		case strings.HasPrefix(arg, "-k"):
 			unit = number(arg[2:], 1)
 		case strings.HasPrefix(arg, "-m"):
@@ -126,11 +146,13 @@ func main() {
 	if (refill > 0 || columns > 0) && period > 0 {
 		fail("-f and -c go without -p and -t")
 	}
-	if pairs && columns == 0 {
-		fail("-pairs goes with -c")
+	if ofRows != "" && columns == 0 {
+		fail(ofRows + " goes with -c")
 	}
 	if columns > 0 {
-		rows(columns, unit, reach, refill, loop, depth, plain, pairs, silent)
+		o := maat.DefaultRowOptions()
+		o.Depth, o.Plain, o.Pairs, o.Extra, o.Width, o.Busy = depth, plain, pairs, extra, width, busy
+		rows(o, columns, unit, reach, refill, loop, silent)
 		return
 	}
 	if unit == 0 {
@@ -198,10 +220,9 @@ func main() {
 }
 
 // rows packs the columns of a table to a file of version 5. A unit, a reach
-// and a refill that are not set are 0, -1 and 0.
-func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bool) {
-	o := maat.DefaultRowOptions()
-	o.Depth, o.Plain, o.Pairs = depth, plain, pairs
+// and a refill that are not set are 0, -1 and 0. The Busy of the options is
+// that of the flag, as short or as long as it is there.
+func rows(o maat.RowOptions, columns, unit, reach, refill, loop int, silent bool) {
 	if unit > 0 {
 		o.Unit = unit
 	}
@@ -236,6 +257,12 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bo
 	for j := range table {
 		table[j] = input[j*size : (j+1)*size]
 	}
+	if busy := o.Busy; busy != nil {
+		o.Busy = make([]int, size/o.Width)
+		for n := range o.Busy {
+			o.Busy[n] = busy[n%len(busy)]
+		}
+	}
 	result, err := maat.PackRows(table, o)
 	if err != nil {
 		fail(err.Error())
@@ -260,4 +287,9 @@ func rows(columns, unit, reach, refill, loop, depth int, plain, pairs, silent bo
 		count(columns, "column", "columns"), count(size, "byte", "bytes"), padded, len(result.File),
 		percent(len(result.File), len(input)), result.Ring, paired,
 		count(result.Tokens, "token", "tokens"), result.Calls, result.Depth, looping)
+	fmt.Fprintf(os.Stderr, "The longest row is %d cycles\n", result.Longest)
+	if o.Busy != nil {
+		fmt.Fprintf(os.Stderr, "The columns in the file: %s\n",
+			strings.Join(strings.Fields(strings.Trim(fmt.Sprint(result.Order), "[]")), ", "))
+	}
 }

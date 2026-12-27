@@ -2,7 +2,8 @@
 
 ## maat
 
-    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain] [-silent] < input > output.maat
+    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN] [-busyN,N,...] [-wW]]
+             [-rR] [-dD] [-plain] [-silent] < input > output.maat
 
 Packs standard input into a MAAT file on standard output. The report goes
 to standard error.
@@ -19,6 +20,9 @@ to standard error.
 | `-dD` | the depth: at most D calls open at once, 1 to 255; the default is 6. Without -f and -c, a file whose spans do not contain a call is version 1 |
 | `-plain` | leave copies and calls out |
 | `-pairs` | two rings a page, with `-c`: a ring of at most 128 bytes is for the build of MAAT_rows.S at a `MAAT_STRIDE` of 128 |
+| `-extraN` | a shorter longest row, with `-c`: the streams are at most N thousandths longer than without it, 0 to 1000 |
+| `-busyN,N,...` | the cycles of the caller in each row, with `-c`: the packer selects the order of the columns for the shortest longest row. A table with more rows has the numbers over again from the first |
+| `-wW` | the width, with `-c`: a row is W bytes of each column, 1, 2 or 4; the default is 1 |
 | `-silent` | leave the report out |
 
 A loop of at most N units ends in the loop token. A longer loop is a rewind:
@@ -42,6 +46,17 @@ bytes of the state ([decoders.md](decoders.md)) are in the price of each ring
 length the packer tries. The report has `two a page` behind the ring where
 the table is for the build of 128. The build of 256 of the same refill plays
 the file too.
+
+`-extraN` and `-busy` are for a caller whose longest row has to be short, as a
+player with a part of each frame. With either of them the report has the
+cycles of the longest row: a call of `MAAT_rows_next` with the refills in it,
+and the cycles of the caller. The packer makes that row shorter, and the
+streams are at most N thousandths longer, or at most as long without
+`-extra`. `-busy` is the cycles of the caller beside the call, from row 0 on.
+With it the columns can be in another order in the file, so that a long refill
+is in a row with few other cycles. The report lists the column of the input at
+each place in the file. `-w` is the `MAAT_WIDTH` of the reader, on which the
+row of each refill depends ([decoders.md](decoders.md)).
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at
@@ -95,6 +110,23 @@ byte of the state counts as two of the file, because calls lower the price of
 the file and not that of the state. Under `-plain`, without calls, it adds
 160 times those bytes.
 
+Under `-extra` or `-busy` the packer goes on from the last pass. It counts the
+cycles of every row. With `-busy` it moves columns to other turns as long as
+the longest row becomes shorter. Then it writes the columns for eight goals,
+0.25% to 16% below the longest row. The refills of a row above the goal share
+the difference, and a refill above its limit is written once more, along the
+cheapest tokens below the limit. The best of the eight is the start of the
+next round, of at most four.
+
+In a later pass of a loop the refills begin at other units, unless the loop is
+a multiple of the refill. The packer counts the rows of four passes at least,
+and of every pass until the refills begin at the same units again, up to
+1,048,576 rows. If these are more than four passes, it goes on with a goal for
+the first four alone, for at most four rounds more, and the longest row of all
+passes stays as short. In the passes behind these the columns are at other
+places in the ring, and a source can be on both sides of its end. In 40 random
+tables a row was up to 348 cycles longer there.
+
 A match is tried at the longest offset of each kind of path, not at each
 offset. The Go tests compare the program with a search over every token:
 its prices are within 0.1% of the least.
@@ -116,7 +148,7 @@ sets of flags in both trees, the defaults and five sets of `-f` among
 them, and compares the files and the outputs. It packs the inputs with
 pack4 under eleven sets of switches, packs them again in the Java tree to
 the same bytes, and unpacks those files and the streams that break each
-rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks fifteen
+rule of SPEC.md 3.9 in both trees. Under `-c` it packs and unpacks twenty-one
 tables, and unpacks files that break each rule of SPEC.md 9.6.
 
 ## The C# tree
@@ -178,7 +210,7 @@ the build of `MAAT_DEPTH` 6:
 | `test_maat_ring.py` | MAAT_ring.S in calls of random budgets, its done state, an empty stack of frames after the end code, a file of `-d1` under the build of `MAAT_DEPTH` 6 too, and MAAT.S in one call and in resumed calls |
 | `test_maat_loops.py` | the loop token and the rewind under all three decoders, for three passes, the cap on the first pass and on the passes after, MAAT_wrap.S outside a call at the rewind point of a file of `-d6`, and MAAT.S and MAAT_ring.S, which may have a call open there, with the stack of frames saved and restored with the registers |
 | `test_maat_fast.py` | MAAT_fast.S on files of version 4 from the Go packer, every unit, rings of 256, 128 and 120 bytes, the parse by bytes and at a weight of 128, in calls of a refill of 15 units split at the ring's end, the loop token and the rewind for three passes, each file's signature, and the frames open at once against D; a file of `-d1` decodes with the build of `MAAT_DEPTH` 2 |
-| `test_maat_rows.py` | MAAT_rows.S on tables of version 5 from the Go packer, both unit sizes, both refills, values of 1, 2 and 4 bytes, and one ring a page and two: every row, a loop for three passes, a seek, every write inside the state, files in the build of the other refill, and the cycles of every table without a loop that it plays to its last row, against the packer's count |
+| `test_maat_rows.py` | MAAT_rows.S on tables of version 5 from the Go packer, both unit sizes, both refills, values of 1, 2 and 4 bytes, and one ring a page and two: every row, a loop for three passes, a seek, every write inside the state, files in the build of the other refill, and against the packer's count the longest row of every table, with and without the cycles of a caller, and the cycles of every table without a loop that it plays to its last row |
 | `m68k_cycles.py` | the cycle tables, against the encodings of the M68000 user's manual |
 
 `$MAAT_CORPUS`, a directory, adds its files to the inputs of the first four.

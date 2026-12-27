@@ -398,6 +398,28 @@ func (c *rowCost) unread() int { return 98 }
 // back is a go to, whose first token is read without a test of a span.
 func (c *rowCost) back() int { return 92 + when(c.bytes, 52) }
 
+// beside is the cycles of a call of MAAT_rows_next beside its turns of
+// columns, in a row of a period. The first row has maat_last, the last idle
+// turn of the period before, or where every row has a turn of a column
+// maat_period, from the last column to the first. Each turn has the 32 of the
+// jump to it.
+func (c *rowCost) beside(period, row, turns int) int {
+	phase, page := period*c.refill%c.ring, c.ring*c.unit == RowRingMost
+	wraps := when(phase+c.refill == c.ring, 2)
+	more := 78 * max(0, turns-1) // maat_more
+	switch {
+	case row > 0:
+		return more + when(turns == 0, 92) // maat_idle
+	case turns == 0 && page:
+		return 120
+	case turns == 0:
+		return 150 + wraps
+	case page:
+		return more + 52
+	}
+	return more + 106 + wraps + when(phase == 0, 14)
+}
+
 // more is the cycles that a token one unit longer adds on the same path.
 func (c *rowCost) more(t *rowToken) int {
 	switch {

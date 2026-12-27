@@ -25,6 +25,9 @@ final class RowParser {
     /** The refills of a section with a loop behind it go on. */
     private static final int ENDLESS = Integer.MAX_VALUE;
 
+    /** The cycles left in a refill where a call ends, in a write with limits. */
+    private static final int RESERVE = 300;
+
     /**
      * A section of a column: all of it, or the part before or behind the
      * unit where the loop begins.
@@ -158,7 +161,7 @@ final class RowParser {
      * match has its literal in n. A call has the bytes and the first token of
      * its span in n and off.
      */
-    private record Choice(int kind, int n, int off, int add) {
+    record Choice(int kind, int n, int off, int add) {
 
         static final Choice NONE = new Choice(0, 0, 0, 0);
     }
@@ -174,9 +177,57 @@ final class RowParser {
 
     /**
      * A place where a call may end: the unit, the bytes of its span, the
-     * cycles of the tokens in it, and the most calls open at once in it.
+     * cycles of the tokens in it, and the most calls open at once in it. In a
+     * write with limits, {@code within} is the cycles of the call in the refill
+     * that reads it.
      */
-    private record End(int next, int fresh, int span, int cycles, int deep) {}
+    private record End(int next, int fresh, int span, int cycles, int deep, int within) {}
+
+    /** The cycles of each refill, from refill {@code first} on. */
+    private static final class Used {
+        final int first;
+        int[] cycles = new int[4];
+        int count;
+
+        Used(int first) {
+            this.first = first;
+        }
+
+        void add(int i, int more) {
+            count = Math.max(count, i - first + 1);
+            if (count > cycles.length) {
+                cycles = Arrays.copyOf(cycles, 2 * count);
+            }
+            cycles[i - first] += more;
+        }
+
+        /** Removes the refills from i on. */
+        void cut(int i) {
+            Arrays.fill(cycles, i - first, count, 0);
+            count = i - first;
+        }
+
+        int at(int i) {
+            return i - first < count ? cycles[i - first] : 0;
+        }
+    }
+
+    /**
+     * The cycles of the first refills of a column, by refill, and those of
+     * all its tokens.
+     */
+    record Refills(int[] used, long cycles) {}
+
+    /** A place in the stream, with the reader there, to write from it once more. */
+    private record Mark(int q, int fresh, int tokens, int stream, long cycles, long price,
+                        int used) {}
+
+    /** The bytes of a stream, of which the last ones are written once more. */
+    static final class Stream extends ByteArrayOutputStream {
+        void cut(int size) {
+            count = size;
+        }
+    }
 
     /**
      * The calls at the units of a column: where each ends, and its price. Of
@@ -233,7 +284,7 @@ final class RowParser {
      * the least price from the unit to the end, the price of the best token
      * at the unit that is not a call, and that token.
      */
-    private static final class Plan {
+    static final class Plan {
         long[][] value = {{}, {}};
         long[][] alone = {{}, {}};
         Choice[][] choice = {{}, {}};
@@ -264,7 +315,7 @@ final class RowParser {
     private final List<Integer> firsts; // the first token of each column
     /** The tokens by the first 4 bytes they write, in order. */
     private final Map<Integer, List<Integer>> index;
-    final ByteArrayOutputStream stream = new ByteArrayOutputStream();
+    final Stream stream = new Stream();
     long cycles;
     long price;
 
@@ -275,10 +326,17 @@ final class RowParser {
     private int pickOff;
     private int pickAdd;
 
-    // a reader in the replay of a call: where it is, and its cycles so far
+    // a reader in the replay of a call: where it is, its cycles so far, and
+    // those of each refill, or null
     private int replayAt;
     private int replayFresh;
     private int replayCycles;
+    private @Nullable Used replaySpent;
+
+    // a write with a limit for each refill: the most cycles of each, or null,
+    // and the ways of the refill that is written once more
+    private int @Nullable [] limits;
+    private @Nullable RowWays ways;
 
     /** A parser for the options, at a ring of {@code ring} bytes, before column 0. */
     RowParser(RowPacker.Options o, int ring) {
@@ -459,6 +517,10 @@ final class RowParser {
      */
     private void attempt(Plan p, int q, int fresh, int kind, int off, int add, int from, int to,
                          int even) {
+        if (ways != null) {
+            ways.span(q, fresh, kind, off, add, from, to);
+            return;
+        }
         int more = cost.more(kind, off) + (kind == RowCost.LITERALS ? weight * cost.unit : 0);
         long least = NEVER;
         int best = 0;
@@ -637,12 +699,12 @@ final class RowParser {
     }
 
     /**
-     * The places where a call from token {@code which} to the tokens from
-     * {@code first} to the one before it may end.
+     * The places where a call from token {@code which}, at byte {@code at} of
+     * the stream, to the tokens from {@code first} to the one before it may
+     * end.
      */
-    private void replay(Column l, int first, int which, int q, int fresh, List<End> out) {
+    private void replay(Column l, int first, int which, int at, int q, int fresh, List<End> out) {
         out.clear();
-        int at = which < tokens.size() ? tokens.get(which).at() : stream.size();
         if (at + 4 - tokens.get(first).at() > MaatFormat.BACK_MOST) {
             return;
         }
@@ -651,22 +713,37 @@ final class RowParser {
         replayAt = q;
         replayFresh = fresh;
         replayCycles = 0;
+        Used used = limits == null ? null : new Used(cost.turnAt(q, fresh));
+        replaySpent = used;
+        charge(cost.open() - cost.unread());
         for (int k = first; k < which; k++) {
             Written t = tokens.get(k);
+            int before = cost.turnAt(replayAt, replayFresh);
             if (span + t.size() > MaatFormat.SPAN_MOST || t.deep() >= depth
                     || l.over(replayAt, replayFresh) || !run(l, k, false)) {
                 return;
             }
             span += t.size();
             deep = Math.max(deep, t.deep());
-            int spent = replayCycles;
+            int within = 0;
+            if (used != null) {
+                int room = room(used, t);
+                if (room < 0) {
+                    return;
+                }
+                if (room < RESERVE) {
+                    continue;
+                }
+                within = within(used, t, before);
+            }
+            int sum = replayCycles;
             if (t.token().kind() == RowCost.CALL) {
-                spent += cost.shared() - cost.open(); // it is the last token of the span
+                sum += cost.shared() - cost.open(); // it is the last token of the span
             }
             if (l.over(replayAt, replayFresh)) {
-                spent -= cost.unread(); // the refills end before the return
+                sum -= cost.unread(); // the refills end before the return
             }
-            out.add(new End(replayAt, replayFresh, span, spent, deep));
+            out.add(new End(replayAt, replayFresh, span, sum, deep, within));
         }
     }
 
@@ -674,21 +751,26 @@ final class RowParser {
      * Steps a reader over a token written before, and over the span of a
      * call. {@code ends} is whether the token is the last of a span. It
      * returns false where the token writes other units than those of the
-     * column.
+     * column, and does not compare them where {@code l} is null.
      */
-    private boolean run(Column l, int which, boolean ends) {
+    private boolean run(@Nullable Column l, int which, boolean ends) {
         Written t = tokens.get(which);
         Choice c = t.token();
         if (c.kind() != RowCost.CALL) {
-            if (!writes(l, t, replayAt)) {
+            if (l != null && !writes(l, t, replayAt)) {
                 return false;
             }
-            replayCycles += cost.step(replayAt, replayFresh, c.kind(), c.n(), c.off(), c.add());
+            int all = cost.step(replayAt, replayFresh, c.kind(), c.n(), c.off(), c.add());
+            if (replaySpent != null) {
+                spread(replaySpent, c, all);
+            }
+            replayCycles += all;
             replayAt = cost.next;
             replayFresh = cost.fresh;
             return true;
         }
         replayCycles += ends ? cost.shared() : cost.open();
+        charge(ends ? cost.shared() : cost.open() - cost.unread());
         int sum = 0;
         for (int k = c.off(); sum < c.n(); k++) {
             sum += tokens.get(k).size();
@@ -696,7 +778,73 @@ final class RowParser {
                 return false;
             }
         }
+        if (!ends && !cost.over(replayAt, replayFresh)) {
+            charge(cost.unread());
+        }
         return true;
+    }
+
+    /** Counts cycles in the refill the reader is in. */
+    private void charge(int more) {
+        if (replaySpent != null) {
+            replaySpent.add(cost.turnAt(replayAt, replayFresh), more);
+        }
+    }
+
+    /**
+     * Counts the cycles of a token in each of its refills, up to the one that
+     * reads the next token.
+     */
+    private void spread(Used used, Choice c, int all) {
+        int before = 0;
+        int end = cost.turnAt(cost.next, cost.fresh);
+        for (int i = cost.turnAt(replayAt, replayFresh); i < end; i++) {
+            int v = cost.cyclesTo(i, replayAt, replayFresh, c.kind(), c.n(), c.off(), c.add());
+            used.add(i, v - before);
+            before = v;
+        }
+        used.add(end, all - before);
+    }
+
+    /** The most cycles of refill i. */
+    private int limit(int i) {
+        return limits != null && i < limits.length ? limits[i] : Integer.MAX_VALUE;
+    }
+
+    /**
+     * The cycles of the return behind token t of a span: the last call of a
+     * span is without a frame, and without a return.
+     */
+    private int returns(Written t) {
+        return t.token().kind() == RowCost.CALL ? 0 : cost.unread();
+    }
+
+    /**
+     * The cycles below the limit in the refill where a call ends behind token
+     * t, for the tokens behind the call. It is below 0 where a refill between
+     * the first and that one is above its limit.
+     */
+    private int room(Used used, Written t) {
+        int last = used.first + used.count - 1;
+        for (int i = used.first + 1; i < last; i++) {
+            if (used.at(i) > limit(i)) {
+                return -1;
+            }
+        }
+        return last == used.first ? Integer.MAX_VALUE
+                : Math.max(0, limit(last) - used.at(last) - returns(t));
+    }
+
+    /**
+     * The cycles of a call in the refill that reads it, where the call ends
+     * behind token t, read in refill {@code turn}.
+     */
+    private int within(Used used, Written t, int turn) {
+        int within = used.at(used.first);
+        if (t.token().kind() == RowCost.CALL && turn == used.first) {
+            within += cost.shared() - cost.open() + cost.unread();
+        }
+        return used.count == 1 ? within + returns(t) : within;
     }
 
     /**
@@ -710,35 +858,149 @@ final class RowParser {
         int fresh = cost.fresh;
         List<End> ends = new ArrayList<>();
         while (q < l.end && !l.over(q, fresh)) {
-            long least = p.alone[fresh][q];
-            Choice t = p.choice[fresh][q];
-            int deep = 0;
-            int spent = cost.step(q, fresh, t.kind(), t.n(), t.off(), t.add());
-            int next = cost.next;
-            int then = cost.fresh;
-            for (int first : candidates(l, q, tokens.size()).reversed()) {
-                replay(l, first, tokens.size(), q, fresh, ends);
-                for (End e : ends) {
-                    long v = 4L * weight + cost.open() + e.cycles()
-                            + p.value[e.fresh()][e.next()];
-                    if (v < least) {
-                        least = v;
-                        t = new Choice(RowCost.CALL, e.span(), first, 0);
-                        deep = e.deep() + 1;
-                        spent = cost.open() + e.cycles();
-                        next = e.next();
-                        then = e.fresh();
-                    }
-                }
-            }
-            emit(l, t, q, next, deep);
-            cycles += spent;
-            price += spent + (long) weight * cost.size(t.kind(), t.n());
-            q = next;
-            fresh = then;
+            RowWays.Way v = cheapest(l, p, q, fresh, ends);
+            emit(l, v.token(), q, v.next(), v.deep());
+            cycles += v.within();
+            price += v.within() + (long) weight * cost.size(v.token().kind(), v.token().n());
+            q = v.next();
+            fresh = v.fresh();
         }
         cost.next = q;
         cost.fresh = fresh;
+    }
+
+    /**
+     * The token or the call of the least price at a unit, with all of its
+     * cycles.
+     */
+    private RowWays.Way cheapest(Column l, Plan p, int q, int fresh, List<End> ends) {
+        long least = p.alone[fresh][q];
+        Choice t = p.choice[fresh][q];
+        int all = cost.step(q, fresh, t.kind(), t.n(), t.off(), t.add());
+        int next = cost.next;
+        int then = cost.fresh;
+        int deep = 0;
+        for (int first : candidates(l, q, tokens.size()).reversed()) {
+            replay(l, first, tokens.size(), stream.size(), q, fresh, ends);
+            for (End e : ends) {
+                long v = 4L * weight + cost.open() + e.cycles() + p.value[e.fresh()][e.next()];
+                if (v < least) {
+                    least = v;
+                    t = new Choice(RowCost.CALL, e.span(), first, 0);
+                    deep = e.deep() + 1;
+                    all = cost.open() + e.cycles();
+                    next = e.next();
+                    then = e.fresh();
+                }
+            }
+        }
+        return new RowWays.Way(all, least, t, next, then, deep);
+    }
+
+    /**
+     * Writes a section as {@link #write}, with the limits. A refill is first
+     * written along the plan. Where it is above its limit it is written once
+     * more, along the cheapest tokens that are below it. The replay is that of
+     * a reader of the stream, before and behind. {@code ending} is the cycles
+     * behind the last unit of the section, in the same refill.
+     */
+    private void writeBelow(Column l, Plan p, Used used, int ending) {
+        cost.last = l.last;
+        int q = replayAt;
+        int fresh = replayFresh;
+        List<End> ends = new ArrayList<>();
+        Mark at = mark(used, q, fresh);
+        RowWays again = null; // of a refill that is written once more
+        while (q < l.end && !l.over(q, fresh)) {
+            int i = cost.turnAt(q, fresh);
+            RowWays.Way v = again == null ? cheapest(l, p, q, fresh, ends)
+                    : again.below(q, limit(i) - used.at(i));
+            emit(l, v.token(), q, v.next(), v.deep());
+            int all = read(used, q, fresh);
+            q = replayAt;
+            fresh = replayFresh;
+            boolean over = l.over(q, fresh);
+            if (over && v.token().kind() == RowCost.CALL) {
+                all -= cost.unread(); // the refills end before the return
+            }
+            cycles += all;
+            price += all + (long) weight * cost.size(v.token().kind(), v.token().n());
+            boolean same = cost.turnAt(q, fresh) == i;
+            if (same && q < l.end && !over) {
+                continue;
+            }
+            // the refill is written, or the section
+            if (used.at(i) + (same && !over ? ending : 0) > limit(i) && again == null) {
+                undo(l, used, at);
+                q = at.q();
+                fresh = at.fresh();
+                again = waysOf(l, p, i, q, fresh, ending, ends);
+                continue;
+            }
+            at = mark(used, q, fresh);
+            again = null;
+        }
+        replayAt = q;
+        replayFresh = fresh;
+    }
+
+    /** Steps a reader at unit q over the last token of the stream, and returns its cycles. */
+    private int read(Used used, int q, int fresh) {
+        replayAt = q;
+        replayFresh = fresh;
+        replayCycles = 0;
+        replaySpent = used;
+        run(null, tokens.size() - 1, false);
+        return replayCycles;
+    }
+
+    private Mark mark(Used used, int q, int fresh) {
+        return new Mark(q, fresh, tokens.size(), stream.size(), cycles, price,
+                used.at(cost.turnAt(q, fresh)));
+    }
+
+    /** Removes the tokens behind a mark, all of one section. */
+    private void undo(Column l, Used used, Mark at) {
+        List<Written> last = tokens.subList(at.tokens(), tokens.size());
+        for (Written t : last.reversed()) {
+            if (keyed(l, t.from())) {
+                index.getOrDefault(key(l, t.from()), List.of()).removeLast();
+            }
+        }
+        last.clear();
+        stream.cut(at.stream());
+        cycles = at.cycles();
+        price = at.price();
+        int turn = cost.turnAt(at.q(), at.fresh());
+        used.cut(turn);
+        used.add(turn, at.used());
+    }
+
+    /** The ways of refill i from unit {@code from} on. */
+    private RowWays waysOf(Column l, Plan p, int i, int from, int fresh, int ending,
+                           List<End> ends) {
+        RowWays w = new RowWays(cost, weight, l, p, i);
+        ways = w;
+        for (int q = Math.min((i + 1) * cost.refill, l.end); q >= from; q--) {
+            int begins = q == from ? fresh : 0;
+            if (q == l.end || l.over(q, begins)) {
+                w.ends(q, begins, ending);
+                continue;
+            }
+            tokensAt(l, p, q, begins);
+            // the stream is longer where the call is written
+            int at = stream.size() + 4 * cost.refill;
+            for (int first : candidates(l, q, tokens.size()).reversed()) {
+                replay(l, first, tokens.size(), at, q, begins, ends);
+                for (End e : ends) {
+                    w.call(e.within(), 4L * weight + cost.open() + e.cycles(), e.span(), first,
+                            e.next(), e.fresh(), e.deep() + 1);
+                }
+            }
+            w.keep(q);
+        }
+        ways = null;
+        return w;
     }
 
     /**
@@ -770,7 +1032,7 @@ final class RowParser {
             for (int fresh = 0; fresh < (q % cost.refill == 0 ? 2 : 1); fresh++) {
                 found.begin(2 * q + fresh);
                 for (int first : before) {
-                    replay(l, first, which, q, fresh, ends);
+                    replay(l, first, which, t.at(), q, fresh, ends);
                     for (End e : ends) {
                         found.add(2 * e.next() + e.fresh(), 4 * weight + cost.open() + e.cycles());
                     }
@@ -874,15 +1136,73 @@ final class RowParser {
         cycles += cost.readsFirst();
         price += cost.readsFirst();
         write(l, planner.front);
-        if (l.loop == null) {
-            return;
+        if (l.loop != null) {
+            section();
+            int first = stream.size();
+            write(l.loop, planner.behind);
+            goBack(first);
         }
-        section();
-        int first = stream.size();
-        write(l.loop, planner.behind);
+    }
+
+    /**
+     * Writes a column as {@link #written}, with the most cycles of each
+     * refill.
+     */
+    void writtenBelow(Column l, RowParser planner, int[] most) {
+        limits = most;
+        firsts.add(tokens.size());
+        Used used = new Used(0);
+        used.add(0, cost.readsFirst());
+        cycles += cost.readsFirst();
+        price += cost.readsFirst();
+        replayAt = 0;
+        replayFresh = 1;
+        writeBelow(l, planner.front, used, 0);
+        if (l.loop != null) {
+            section();
+            int first = stream.size();
+            writeBelow(l.loop, planner.behind, used, cost.back());
+            goBack(first);
+        }
+        limits = null;
+    }
+
+    /** Writes the go to of a loop, back to byte {@code first} of the stream. */
+    private void goBack(int first) {
         goTo(stream.size() + RowFile.GOTO - first);
         cycles += cost.back();
         price += RowFile.GOTO * (long) weight + cost.back();
+    }
+
+    /**
+     * The first n refills of column {@code j}. A loop is played up to the
+     * last of them.
+     */
+    Refills refills(Column l, int j, int n) {
+        cost.last = l.last;
+        Used used = new Used(0);
+        replayAt = 0;
+        replayFresh = 1;
+        replayCycles = 0;
+        replaySpent = used;
+        charge(cost.readsFirst());
+        int which = firsts.get(j);
+        int end = j + 1 < firsts.size() ? firsts.get(j + 1) : tokens.size();
+        for (; which < end && tokens.get(which).token().kind() != RowCost.SECTION; which++) {
+            run(null, which, false);
+        }
+        long all = 0;
+        while (l.loop != null && cost.turnAt(replayAt, replayFresh) < n) {
+            for (int k = which + 1; tokens.get(k).token().kind() != RowCost.SECTION; k++) {
+                run(null, k, false);
+            }
+            charge(cost.back());
+            if (all == 0) {
+                all = cost.readsFirst() + replayCycles + cost.back();
+            }
+        }
+        int[] first = Arrays.copyOf(used.cycles, n);
+        return new Refills(first, l.loop == null ? Arrays.stream(first).asLongStream().sum() : all);
     }
 
     /** Writes a go to of so many bytes back, or the end token at 0. */
@@ -894,6 +1214,11 @@ final class RowParser {
     private void section() {
         tokens.add(new Written(new Choice(RowCost.SECTION, 0, 0, 0), new int[0], stream.size(),
                 0, 0, 0, 0));
+    }
+
+    /** The first byte of column {@code j} in the stream. */
+    int start(int j) {
+        return tokens.get(firsts.get(j)).at();
     }
 
     /** The tokens of the stream, but for the go tos and the end token. */

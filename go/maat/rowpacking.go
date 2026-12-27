@@ -226,44 +226,64 @@ func (r *RowPacking) Next(outputs [][]byte) error {
 	for job := range jobs {
 		jobs[r.column(job)] = job
 	}
-	plans := &[2]rowPlan{}
-	return r.write(func(c *rowParser, j int) error {
-		l, in := newRowColumn(r.units(j), r.loop(), c.refill, c.ring), fields[jobs[j]]
+	columns := make([]*rowColumn, len(outputs))
+	for j := range columns {
+		columns[j] = newRowColumn(r.units(j), r.loop(), r.o.Refill/r.o.Unit, r.o.Ring/r.o.Unit)
+	}
+	plans, last, shortens := &[2]rowPlan{}, make([]*[2]rowPlan, len(outputs)), r.shortens()
+	if err := r.write(columns, func(c *rowParser, l *rowColumn, j int) error {
+		if shortens {
+			plans = &[2]rowPlan{}
+			last[j] = plans
+		}
+		in := fields[jobs[j]]
 		in.plans(l, plans, c.refill)
 		if !in.ends() {
 			return wrong(jobs[j])
 		}
 		c.written(l, plans)
 		return nil
+	}); err != nil || !shortens {
+		return err
+	}
+	r.shorten(columns, last)
+	return nil
+}
+
+// matched is the columns with the matches of their units.
+func (r *RowPacking) matched() []*rowColumn {
+	columns := make([]*rowColumn, len(r.columns))
+	onAll(len(columns), func(j int) {
+		columns[j] = newRowParser(r.o, r.o.Ring).column(r.units(j), r.loop())
 	})
+	return columns
+}
+
+// shortens is whether the pass in hand is the last one, and the options are
+// for a short longest row.
+func (r *RowPacking) shortens() bool {
+	return (r.o.Busy != nil || r.o.Extra > 0) && r.pass == r.o.Passes-1
 }
 
 // write writes a pass: the columns behind one another, so that a call reaches
 // the tokens of the columns before it. column writes one of them. The pass is
 // kept where it is the cheapest so far. The end token follows the streams of a
 // table without a loop. An error of column leaves the packing as it was.
-func (r *RowPacking) write(column func(c *rowParser, j int) error) error {
+func (r *RowPacking) write(columns []*rowColumn,
+	column func(c *rowParser, l *rowColumn, j int) error) error {
 	c := newRowParser(r.o, r.o.Ring)
-	starts := make([]int, len(r.columns))
-	for j := range starts {
-		starts[j] = len(c.stream)
-		if err := column(c.columnAt(j), j); err != nil {
+	for j, l := range columns {
+		if err := column(c.columnAt(j), l, j); err != nil {
 			return err
 		}
-	}
-	r.before = c
-	r.pass++
-	if c.price >= r.kept.price {
-		return nil
 	}
 	if r.o.Loop < 0 {
 		c.goTo(0)
 	}
-	r.kept = rowPacked{stream: c.stream, starts: starts, depth: c.frames(), cycles: c.cycles,
-		price: c.price}
-	for i := range c.tokens {
-		r.kept.tokens += when(c.tokens[i].kind != rowSection, 1)
-		r.kept.calls += when(c.tokens[i].kind == rowCall, 1)
+	r.before = c
+	r.pass++
+	if c.price < r.kept.price {
+		r.kept = r.turnsOf(columns).rows(c, nil).packed()
 	}
 	return nil
 }
@@ -276,21 +296,25 @@ func (r *RowPacking) Result() (RowResult, error) {
 	if r.Jobs() > 0 {
 		return RowResult{}, fmt.Errorf("a packing with %d jobs left", r.Left())
 	}
-	o, p := r.o, r.kept
+	o, p, n := r.o, r.kept, len(r.columns)
 	f := RowFile{Unit: o.Unit, Size: PaddedLength(len(r.columns[0]), o.Unit), Loop: o.Loop,
-		Ring: o.Ring, Refill: o.Refill, Depth: p.depth, Starts: p.starts}
+		Ring: o.Ring, Refill: o.Refill, Depth: p.depth, Starts: make([]int, n)}
+	order, columns := make([]int, n), make([][]byte, n)
+	for j, turn := range p.turns {
+		order[turn], columns[turn], f.Starts[turn] = j, r.columns[j], p.starts[j]
+	}
 	file := writeRows(f, p.stream)
-	if err := checkRows(file, r.columns); err != nil {
+	if err := checkRows(file, columns); err != nil {
 		return RowResult{}, err
 	}
 	return RowResult{File: file, Unit: o.Unit, Ring: o.Ring, Refill: o.Refill, Size: f.Size,
 		Stream: len(p.stream), Tokens: p.tokens, Calls: p.calls, Depth: p.depth, Cycles: p.cycles,
-		Stride: o.stride(o.Ring)}, nil
+		Stride: o.stride(o.Ring), Order: order, Longest: p.longest}, nil
 }
 
 // rowStateVersion is the version of the state, the first number in it. It
 // goes up with each change of the fields below.
-const rowStateVersion = 2
+const rowStateVersion = 3
 
 // MarshalBinary returns the state between two rounds, for a program of the
 // same version.
@@ -377,12 +401,16 @@ func (s *rowState) bytes(b *[]byte) {
 // options is the options of a packing.
 func (s *rowState) options(o *RowOptions) {
 	plain, pairs := when(o.Plain, 1), when(o.Pairs, 1)
+	rows := len(o.Busy) + when(o.Busy == nil, -1)
 	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
-		&o.Passes, &plain, &pairs} {
+		&o.Passes, &plain, &pairs, &o.Extra, &o.Width, &rows} {
 		number(s, n)
 	}
 	if s.reads {
 		o.Plain, o.Pairs = plain == 1, pairs == 1
+	}
+	if rows >= 0 {
+		list(s, &o.Busy, func(cycles *int) { number(s, cycles) })
 	}
 }
 
@@ -391,13 +419,15 @@ func (s *rowState) options(o *RowOptions) {
 func (s *rowState) packing(r *RowPacking) {
 	k := &r.kept
 	s.options(&r.o)
-	for _, n := range []*int{&r.pass, &k.tokens, &k.calls, &k.depth, &k.cycles, &k.price} {
+	for _, n := range []*int{&r.pass, &k.tokens, &k.calls, &k.depth, &k.cycles, &k.price,
+		&k.longest} {
 		number(s, n)
 	}
 	list(s, &r.columns, s.bytes)
 	list(s, &r.order, func(j *int) { number(s, j) })
 	s.bytes(&k.stream)
 	list(s, &k.starts, func(at *int) { number(s, at) })
+	list(s, &k.turns, func(turn *int) { number(s, turn) })
 	if r.pass == 0 || r.Jobs() == 0 {
 		return
 	}

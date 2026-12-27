@@ -15,6 +15,10 @@ with the state at an even address, from the first row on:
 - the cycles of the turns of the columns are those the packer counts, for a
   table without a loop, and of a go to: the parse weighs the cycles of
   go/maat/rowcost.go;
+- the longest call of a row, with the cycles of a caller beside it, is the one
+  the packer reports, for a loop over every pass until its refills begin at
+  the same units again, and with the options for a short longest row the
+  columns are in the order that the packer reports;
 - the rings, the blocks and the frames of the columns are apart from each
   other in every state;
 - the tables are packed for two rings a page as well, and played by the build
@@ -32,6 +36,7 @@ Needs go, rmac on the path or at $RMAC, and `pip install unicorn`.
 """
 
 import gc
+import math
 import random
 import re
 import struct
@@ -78,8 +83,10 @@ def packer(into):
                               input=b"".join(columns), capture_output=True)
         if done.returncode:
             raise SystemExit("pack5 %s: %s" % (" ".join(flags), done.stderr.decode()))
-        words = done.stderr.decode().split()
-        return done.stdout, dict(zip(words[::2], map(int, words[1::2])))
+        *words, _, order = done.stderr.decode().split()
+        figures = dict(zip(words[::2], map(int, words[1::2])))
+        figures["order"] = list(map(int, order.split(",")))
+        return done.stdout, figures
     return pack
 
 
@@ -241,11 +248,29 @@ class Player:
         return self.counter.cycles - sum(beside[n] for n in BESIDE) - TURN * idles
 
 
+def rows_counted(p, size):
+    """The rows the packer counts for the longest one: those of the table, and
+    of a loop every pass until the refills begin at the same units again, at
+    least four. A loop that fits in the ring has copies, and a pass is one of
+    them all. `size` is the bytes of a column."""
+    if p.loop < 0:
+        return -(-size // p.width)
+    first = p.loop
+    if size - p.loop <= p.ring:
+        first, copy = size, size - p.loop
+        size += -(-1024 * p.unit // copy) * copy
+    rows = (size - first) // p.width
+    passes = max(4, p.turns // math.gcd(rows, p.turns) + 1)
+    return size // p.width + (passes - 1) * rows
+
+
 def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refill=None):
     """The player of a file at the end of its table, or of `passes` passes of
-    its loop, with the cycles of every row, and every row compared."""
+    its loop, with the cycles of every row, and every row compared. Behind them
+    the rows go on, up to those the packer counts."""
     p = Player(file, width, offset, stride, refill)
     padded = [m.padded(c, p.unit) for c in columns]
+    behind = rows_counted(p, len(padded[0]))
     if p.loop >= 0:
         padded = [c + (passes - 1) * c[p.loop:] for c in padded]
     rows = len(padded[0]) // width
@@ -257,8 +282,8 @@ def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refil
             assert p.row(r) == want, "row %d is %s, and the columns have %s" % (
                 r, p.row(r), want)
     counted = p.counted()
-    for _ in range(4 * p.turns if p.loop < 0 else 0):
-        p.next()
+    for _ in range(4 * p.turns if p.loop < 0 else behind - len(costs)):
+        costs.append(p.next())
     for row in seeks:
         p.call("MAAT_rows_seek", d0=row)
         for r in range(row, min(row + 2 * p.turns, rows)):
@@ -266,7 +291,7 @@ def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refil
                 p.next()
             assert p.row(r) == [c[r * width:(r + 1) * width] for c in padded], \
                 "row %d behind a seek to %d" % (r, row)
-    return p, costs[:rows], counted
+    return p, costs[:behind], counted
 
 
 def every_place(pack, rnd):
@@ -357,13 +382,18 @@ def table(rnd, columns, rows):
     return out
 
 
-def one(pack, data, flags, width, rnd):
+def one(pack, data, flags, width, rnd, busy=()):
     """A table packed under the flags and played by the build the packer
     reports, with a seek to the first row and one to any row: the player and
-    the cycles of every row."""
+    the cycles of every row. `busy` is the cycles of a caller in each row, over
+    again from the first."""
+    flags = flags + ["-width%d" % width]
+    if busy:
+        flags += ["-busy" + ",".join(map(str, busy))]
     file, figures = pack(data, *flags)
-    name = "%d columns of %d bytes, %s, width %d" % (
-        len(data), len(data[0]), " ".join(flags), width)
+    assert busy or figures["order"] == list(range(len(data))), "the columns are out of order"
+    data = [data[j] for j in figures["order"]]
+    name = "%d columns of %d bytes, %s" % (len(data), len(data[0]), " ".join(flags))
     try:
         p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
                                  seeks=(0, rnd.randrange(len(data[0]) // width)),
@@ -373,6 +403,15 @@ def one(pack, data, flags, width, rnd):
     if p.loop < 0 and counted != figures["cycles"]:
         raise SystemExit("%s: %d cycles, and the packer counts %d" % (
             name, counted, figures["cycles"]))
+    beside = [busy[n % len(busy)] if busy else 0 for n in range(len(data[0]) // width)]
+    beside += [0] * (len(m.padded(data[0], p.unit)) // width - len(beside))
+    body = len(beside) - p.loop // width
+    while len(beside) < len(costs):
+        beside.append(beside[-body])
+    longest = max(map(sum, zip(costs, beside)))
+    if longest != figures["longest"]:
+        raise SystemExit("%s: the longest row is %d cycles, and the packer has %d" % (
+            name, longest, figures["longest"]))
     assert p.depth == figures["depth"], name
     state = state_bytes(p.columns, p.depth, p.refill, p.ring, p.stride)
     assert state == figures["state"], "%s: a state of %d bytes, and the packer has %d" % (
@@ -383,7 +422,7 @@ def one(pack, data, flags, width, rnd):
 def main():
     state_in_the_document()
     rnd = random.Random(5)
-    files = loops = rows = wide = halves = 0
+    files = loops = rows = wide = halves = short = 0
     deepest = 0
     with tempfile.TemporaryDirectory() as work:
         pack = packer(work)
@@ -406,14 +445,21 @@ def main():
                             flags += ["-r%d" % begin]
                         if rnd.randrange(8) == 0:
                             flags += ["-plain"]
+                        busy = ()
+                        if rnd.randrange(3) == 0:
+                            flags += ["-extra%d" % rnd.choice((10, 30, 200))]
+                            if rnd.randrange(2):
+                                busy = [rnd.randrange(rnd.choice((600, 3000)))
+                                        for _ in range(rnd.randrange(1, 60))]
                         for pairs in ([], ["-pairs"]) if ring <= 128 else ([],):
-                            p, costs = one(pack, data, flags + pairs, width, rnd)
+                            p, costs = one(pack, data, flags + pairs, width, rnd, busy)
                             assert ring in (0, p.ring) and (p.stride == 128) == (
                                 p.ring <= 128 and pairs != []), "a stride of %d" % p.stride
                             files, rows = files + 1, rows + len(costs)
                             loops += begin >= 0
                             wide += p.columns > p.turns
                             halves += p.stride == 128
+                            short += "-extra" in " ".join(flags)
                             deepest = max(deepest, p.depth)
                             del p
                             gc.collect()  # the emulator, before the next pack5 is forked
@@ -423,9 +469,10 @@ def main():
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
-          "%d with more columns than rows in a refill, and %d with two rings a page: %d rows, "
-          "%d with the state on every even address of a page, and %d in the build of the other "
-          "refill" % (files, loops, wide, halves, rows, places, others))
+          "%d with more columns than rows in a refill, %d with two rings a page, and %d packed "
+          "for a short longest row: %d rows, %d with the state on every even address of a page, "
+          "and %d in the build of the other refill" % (
+              files, loops, wide, halves, short, rows, places, others))
     return 0
 
 

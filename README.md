@@ -79,6 +79,8 @@ bytes. `dmaat` unpacks every version on the PC. YMXR has `-dtx7` since 0.44.0.
   cycles of each token, selects the ring length, and writes the jumps of
   the decoder into the file.
 - With `-pairs`, two rings share 256 bytes, so the buffers are smaller.
+- With `-extra10`, a file is at most 1% larger and the longest call is
+  shorter, by 17% on average in 27 tunes of YMXR.
 
 [rows]: https://github.com/odipar/DTX/blob/main/doc/performance.md
 

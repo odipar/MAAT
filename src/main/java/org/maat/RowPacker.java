@@ -3,6 +3,7 @@ package org.maat;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.IntSummaryStatistics;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.stream.IntStream;
@@ -22,6 +23,12 @@ public final class RowPacker {
 
     /** The passes of the defaults. */
     public static final int PASSES = 4;
+
+    /** The most of {@link Options#extra}. */
+    public static final int EXTRA_MOST = 1000;
+
+    /** The most cycles of a row in {@link Options#busy}. */
+    public static final int BUSY_MOST = 1_000_000;
 
     /** The shortest ring the search for a ring length tries, in bytes. */
     private static final int RING_LEAST = 64;
@@ -43,6 +50,12 @@ public final class RowPacker {
      * the bytes of the state are in the price of each length. The build of 256
      * of the same refill reads the file too.
      *
+     * <p>{@code extra} and {@code busy} are for a short longest row, for a
+     * caller that keeps the time of the longest one free in every frame. With
+     * {@code busy} the packer selects the order of the columns in the file,
+     * which {@link Result#order} has. At 0 and null the streams are those of
+     * the least price.
+     *
      * @param unit   k, 1 or 2
      * @param ring   N in bytes, a multiple of the refill from two of them to
      *               256, or 0 for the ring length of the least price: each
@@ -58,38 +71,64 @@ public final class RowPacker {
      *               pass before found
      * @param plain  whether the calls are left out
      * @param pairs  whether a short ring is one of two in a page
+     * @param extra  the most bytes that a shorter longest row may add to the
+     *               streams, in thousandths of them
+     * @param busy   the cycles of the caller in each row, beside the call of
+     *               MAAT_rows_next, or null
+     * @param width  the bytes of a column in a row, 1, 2 or 4
      */
     public record Options(int unit, int ring, int refill, int loop, int weight, int depth,
-                          int tries, int passes, boolean plain, boolean pairs) {
+                          int tries, int passes, boolean plain, boolean pairs, int extra,
+                          int @Nullable [] busy, int width) {
 
         /**
          * k = 1, a refill of 16 bytes and the ring length of the least price,
          * without a loop.
          */
         public static final Options DEFAULT =
-                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false);
+                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false, 0, null, 1);
 
         /** These options at a unit size, a ring, a refill and a loop point. */
         public Options at(int unit, int ring, int refill, int loop) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs);
+                    pairs, extra, busy, width);
         }
 
         public Options withDepth(int value) {
             return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain,
-                    pairs);
+                    pairs, extra, busy, width);
         }
 
         /** These options without calls, where {@code value} is true. */
         public Options withPlain(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value,
-                    pairs);
+                    pairs, extra, busy, width);
         }
 
         /** These options with two rings a page, where {@code value} is true. */
         public Options withPairs(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    value);
+                    value, extra, busy, width);
+        }
+
+        /**
+         * These options for a short longest row: at most so many thousandths
+         * more bytes, with the cycles of the caller in each row, or null.
+         */
+        public Options withExtra(int value, int @Nullable [] cycles) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    pairs, value, cycles, width);
+        }
+
+        /** These options with rows of so many bytes of each column. */
+        public Options withWidth(int value) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    pairs, extra, busy, value);
+        }
+
+        /** Whether the packer looks for a shorter longest row. */
+        boolean shortens() {
+            return busy != null || extra > 0;
         }
 
         /** The bytes from one ring to the next in the reader of a file, at a ring of so many bytes. */
@@ -110,6 +149,29 @@ public final class RowPacker {
                     || (loop >= 0 && loop % unit != 0)) {
                 return "the loop point " + loop + " is not a unit of a column of " + size
                         + " bytes";
+            }
+            if (width != 1 && width != 2 && width != 4) {
+                return "a row of " + width + " bytes a column is not 1, 2 or 4";
+            }
+            if (size % width != 0) {
+                return "a column of " + size + " bytes is not rows of " + width + " bytes";
+            }
+            if (loop >= 0 && loop % width != 0) {
+                return "the loop point " + loop + " is not a row of " + width + " bytes";
+            }
+            if (extra < 0 || extra > EXTRA_MOST) {
+                return extra + " thousandths more bytes are not 0.." + EXTRA_MOST;
+            }
+            if (busy != null && busy.length != size / width) {
+                return "the cycles of " + busy.length + " rows are not those of a column of "
+                        + size + " bytes";
+            }
+            if (busy != null) {
+                IntSummaryStatistics rows = Arrays.stream(busy).summaryStatistics();
+                if (rows.getMin() < 0 || rows.getMax() > BUSY_MOST) {
+                    return "a row of " + rows.getMin() + " to " + rows.getMax()
+                            + " cycles is not in 0.." + BUSY_MOST;
+                }
             }
             if (weight < 0 || depth < 1 || depth > RowFile.DEPTH_MOST || tries < 1 || passes < 1) {
                 return "a weight of " + weight + ", a depth of " + depth + ", " + tries
@@ -134,9 +196,15 @@ public final class RowPacker {
      * @param cycles the cycles of the turns of the columns, from the first
      *               refill to the last one a table without a loop has
      * @param stride the MAAT_STRIDE of the reader these are the cycles of
+     * @param longest the cycles of the longest row: a call of MAAT_rows_next,
+     *               and {@link Options#busy}. A loop is played for it until
+     *               its refills begin at the same units again, and at least
+     *               three times more
+     * @param order  the column of the table at each place in the file
      */
     public record Result(byte[] file, int unit, int ring, int refill, int size, int stream,
-                         int tokens, int calls, int depth, long cycles, int stride) {}
+                         int tokens, int calls, int depth, long cycles, int stride, int longest,
+                         int[] order) {}
 
     /**
      * Packs the columns of a table, all of one length, reads the file back,
@@ -171,13 +239,15 @@ public final class RowPacker {
         }
         int loop = o.loop() < 0 ? -1 : o.loop() / o.unit();
         int ring = o.ring() == 0 ? bestRing(units, o, loop) : o.ring();
-        Packed p = pack(units, o, ring, loop);
+        RowLongest.Try packed = pack(units, o, ring, loop, size);
+        RowParser p = packed.parser;
+        int[] order = packed.order();
         int padded = Units.paddedLength(size, o.unit());
-        byte[] file = RowFile.write(o.unit(), padded, o.loop(), ring, o.refill(), p.depth(),
-                p.starts(), p.stream());
-        check(file, columns);
-        return new Result(file, o.unit(), ring, o.refill(), padded, p.stream().length, p.tokens(),
-                p.calls(), p.depth(), p.cycles(), o.stride(ring));
+        byte[] file = RowFile.write(o.unit(), padded, o.loop(), ring, o.refill(), p.frames(),
+                Arrays.stream(order).map(p::start).toArray(), p.stream.toByteArray());
+        check(file, Arrays.stream(order).mapToObj(j -> columns[j]).toArray(byte[][]::new));
+        return new Result(file, o.unit(), ring, o.refill(), padded, p.stream.size(), p.count(),
+                p.callCount(), p.frames(), packed.cycles, o.stride(ring), packed.longest, order);
     }
 
     /** The ring length of the least price, the shortest of equal ones. */
@@ -224,49 +294,49 @@ public final class RowPacker {
         return ForkJoinTask.adapt(() -> RowParser.planner(o, ring, before, column, j)).fork();
     }
 
-    /** The streams of a table, with the start of each column in them. */
-    private record Packed(byte[] stream, int[] starts, int tokens, int calls, int depth,
-                          long cycles, long price) {}
-
     /**
      * Writes the columns behind one another, so that a call reaches the
      * tokens of the columns before it, in passes: each pass after the first
      * is planned with the calls of the pass before, and the cheapest is kept.
-     * The end token follows the streams of a table without a loop.
+     * The end token follows the streams of a table without a loop. Behind the
+     * passes comes the search for a shorter longest row.
      */
-    private static Packed pack(int[][] units, Options o, int ring, int loop) {
+    private static RowLongest.Try pack(int[][] units, Options o, int ring, int loop, int size) {
         RowParser matcher = new RowParser(o, ring);
         RowParser.Column[] columns = Arrays.stream(units).parallel()
                 .map(column -> matcher.column(column, loop)).toArray(RowParser.Column[]::new);
         int passes = o.plain() ? 1 : o.passes();
-        Packed kept = null;
+        RowParser[] last = new RowParser[columns.length]; // the plans of the last pass
+        RowParser kept = null;
         RowParser before = null;
         for (int pass = 0; pass < passes; pass++) {
             RowParser parser = new RowParser(o, ring);
-            int[] starts = new int[columns.length];
             Deque<ForkJoinTask<RowParser>> plans = new ArrayDeque<>();
             for (int j = 0; j < columns.length; j++) {
                 int most = Math.min(columns.length, j + PLANS);
                 for (int next = j + plans.size(); next < most; next++) {
                     plans.add(plan(o, ring, before, columns[next], next));
                 }
-                starts[j] = parser.stream.size();
-                parser.at(j).written(columns[j], plans.remove().join());
-            }
-            before = parser;
-            if (kept != null && parser.price >= kept.price()) {
-                continue;
+                RowParser planner = plans.remove().join();
+                parser.at(j).written(columns[j], planner);
+                if (o.shortens() && pass == passes - 1) {
+                    last[j] = planner;
+                }
             }
             if (loop < 0) {
                 parser.goTo(0);
             }
-            kept = new Packed(parser.stream.toByteArray(), starts, parser.count(),
-                    parser.callCount(), parser.frames(), parser.cycles, parser.price);
+            before = parser;
+            if (kept == null || parser.price < kept.price) {
+                kept = parser;
+            }
         }
-        if (kept == null) {
+        if (kept == null || before == null) {
             throw new IllegalStateException("a pack without a pass");
         }
-        return kept;
+        RowLongest rows = new RowLongest(o, ring, columns, size);
+        RowLongest.Try packed = rows.rows(kept);
+        return o.shortens() ? rows.shorten(packed, before, last) : packed;
     }
 
     /**

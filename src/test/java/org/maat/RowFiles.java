@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.Collectors;
 
 /**
  * Tables and files of version 5 for the tests: tables with the shapes of a
@@ -72,7 +73,8 @@ final class RowFiles {
      * parse: both units and refills, a ring of the switches and one the packer
      * selects, one ring a page and two, a loop longer than the ring and one
      * that fits in it, calls to a depth of 1 and 6 and none, one column and the
-     * most, and columns whose last added match ends at its last row.
+     * most, columns whose last added match ends at its last row, and a short
+     * longest row, with the cycles of a caller and without them.
      */
     static List<Table> tables() {
         Random random = new Random(5);
@@ -93,7 +95,22 @@ final class RowFiles {
         out.add(new Table(List.of("-c11", "-k2", "-f16", "-m48", "-pairs", "-plain"),
                 table(random, 11, 500)));
         out.add(new Table(List.of("-c9", "-pairs", "-plain"), table(random, 9, 900)));
+        out.add(new Table(List.of("-c14", "-extra10"), table(random, 14, 901)));
+        out.add(new Table(List.of("-c17", "-f32", "-r130", "-extra5", busy(random, 50)),
+                table(random, 17, 700)));
+        out.add(new Table(List.of("-c24", "-r780", busy(random, 31)), table(random, 24, 800)));
+        out.add(new Table(List.of("-c6", "-k2", "-w2", "-extra30", busy(random, 9)),
+                table(random, 6, 1200)));
+        out.add(new Table(List.of("-c7", "-m64", "-pairs", "-extra20", busy(random, 1000)),
+                table(random, 7, 1000)));
+        out.add(new Table(List.of("-c5", "-w4", "-r200", "-extra1000"), table(random, 5, 600)));
         return out;
+    }
+
+    /** The switch for the cycles of a caller in so many rows. */
+    private static String busy(Random random, int rows) {
+        return "-busy" + random.ints(rows, 0, 2000).mapToObj(String::valueOf)
+                .collect(Collectors.joining(","));
     }
 
     /**
@@ -167,7 +184,9 @@ final class RowFiles {
 
     /**
      * Files that break no rule: each token of doc/SPEC.md 9.3 behind 32 bytes
-     * of literals, with an output that ends where the token does.
+     * of literals, with an output that ends where the token does, and a column
+     * of one value whose loop in the stream is 16,381 bytes and in the header
+     * 100,003.
      */
     static List<Made> wellFormed() {
         List<Made> out = new ArrayList<>();
@@ -192,6 +211,9 @@ final class RowFiles {
         add(out, 1, "an added match up to 255", 2, bytes(0x21, 0xFF, 62));
         add(out, 1, "an added match down to 1", 2, bytes(0x21, 0xFF, 256 - 65));
         add(out, 2, "an added match", 4, bytes(3, 0xFE, 0x80, 0));
+        byte[] stream = HexFormat.of().parseHex("6141" + "80ff8006" + "00000000000a");
+        out.add(new Made("a loop of another length",
+                RowFile.write(1, 100_013, 10, 32, 16, 0, new int[] {0}, stream), ""));
         return out;
     }
 

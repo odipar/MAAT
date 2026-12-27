@@ -4,7 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
+)
+
+// The most RowOptions.Extra, and the most cycles of a row in RowOptions.Busy.
+const (
+	RowExtraMost = 1000
+	RowBusyMost  = 1000000
 )
 
 // The weight, the depth, the tries and the passes of DefaultRowOptions.
@@ -35,10 +42,20 @@ const (
 // MAAT_STRIDE = 128, and for a Ring of 0 the bytes of the state are in the
 // price of each length. The build of 256 of the same refill reads the file
 // too.
+//
+// Extra and Busy are for a short longest row, for a caller that keeps the time
+// of the longest one free in every frame. Extra is the most bytes that this
+// may add to the streams, in thousandths of them. Busy is the cycles of the
+// caller in each row, beside the call of MAAT_rows_next, or nil. With it the
+// packer selects the order of the columns in the file, which RowResult.Order
+// has. At 0 and nil the streams are those of the least price. A row is Width
+// bytes of each column, 1, 2 or 4.
 type RowOptions struct {
 	Unit, Ring, Refill, Loop     int
 	Weight, Depth, Tries, Passes int
 	Plain, Pairs                 bool
+	Busy                         []int
+	Extra, Width                 int
 }
 
 // stride is the bytes from one ring to the next in the reader of a file, at a
@@ -54,7 +71,7 @@ func (o *RowOptions) stride(ring int) int {
 // least price, without a loop.
 func DefaultRowOptions() RowOptions {
 	return RowOptions{Unit: 1, Refill: 16, Loop: -1, Weight: RowWeight, Depth: RowDepth,
-		Tries: RowTries, Passes: RowPasses}
+		Tries: RowTries, Passes: RowPasses, Width: 1}
 }
 
 // RowResult is a packed file and its figures: the ring, the refill and the
@@ -62,11 +79,18 @@ func DefaultRowOptions() RowOptions {
 // them, D, and the cycles of the turns of the columns, from the first refill
 // to the last one a table without a loop has. Stride is the MAAT_STRIDE of the
 // reader these are the cycles of.
+//
+// Longest is the cycles of the longest row: a call of MAAT_rows_next, and
+// RowOptions.Busy. A loop is played for it until its refills begin at the same
+// units again, and at least three times more. Order is the column of the table
+// at each place in the file.
 type RowResult struct {
 	File                         []byte
 	Unit, Ring, Refill, Size     int
 	Stream, Tokens, Calls, Depth int
 	Cycles, Stride               int
+	Longest                      int
+	Order                        []int
 }
 
 // PackRows packs the columns of a table, all of one length, reads the file
@@ -80,21 +104,32 @@ func PackRows(columns [][]byte, o RowOptions) (RowResult, error) {
 	if r.o.Ring == 0 {
 		r.o.Ring = r.bestRing()
 	}
-	matched := make([]*rowColumn, len(columns))
-	onAll(len(matched), func(j int) {
-		matched[j] = newRowParser(r.o, r.o.Ring).column(r.units(j), r.loop())
-	})
-	for r.pass < r.o.Passes {
-		plans, done := r.plans(matched)
-		if err := r.write(func(c *rowParser, j int) error {
-			c.written(matched[j], <-plans[j])
-			done()
-			return nil
-		}); err != nil {
-			return RowResult{}, err
-		}
+	if matched, last := r.passes(); last != nil {
+		r.shorten(matched, last)
 	}
 	return r.Result()
+}
+
+// passes writes every pass. It returns the columns with their matches, and the
+// plans of the last pass where the options are for a short longest row.
+func (r *RowPacking) passes() (columns []*rowColumn, last []*[2]rowPlan) {
+	columns = r.matched()
+	for r.pass < r.o.Passes {
+		plans, done := r.plans(columns)
+		if r.shortens() {
+			last = make([]*[2]rowPlan, len(columns))
+		}
+		r.write(columns, func(c *rowParser, l *rowColumn, j int) error {
+			plan := <-plans[j]
+			c.written(l, plan)
+			if last != nil {
+				last[j] = plan
+			}
+			done()
+			return nil
+		})
+	}
+	return columns, last
 }
 
 // checkRowOptions returns an error where the columns are not a table, or an
@@ -121,6 +156,20 @@ func checkRowOptions(columns [][]byte, o RowOptions) error {
 			o.Refill, 2*o.Refill, RowRingMost)
 	case o.Loop < -1 || o.Loop >= PaddedLength(size, o.Unit) || (o.Loop >= 0 && o.Loop%o.Unit != 0):
 		return fmt.Errorf("the loop point %d is not a unit of a column of %d bytes", o.Loop, size)
+	case o.Width != 1 && o.Width != 2 && o.Width != 4:
+		return fmt.Errorf("a row of %d bytes a column is not 1, 2 or 4", o.Width)
+	case size%o.Width != 0:
+		return fmt.Errorf("a column of %d bytes is not rows of %d bytes", size, o.Width)
+	case o.Loop >= 0 && o.Loop%o.Width != 0:
+		return fmt.Errorf("the loop point %d is not a row of %d bytes", o.Loop, o.Width)
+	case o.Extra < 0 || o.Extra > RowExtraMost:
+		return fmt.Errorf("%d thousandths more bytes are not 0..%d", o.Extra, RowExtraMost)
+	case o.Busy != nil && len(o.Busy)*o.Width != size:
+		return fmt.Errorf("the cycles of %d rows are not those of a column of %d bytes",
+			len(o.Busy), size)
+	case o.Busy != nil && (slices.Min(o.Busy) < 0 || slices.Max(o.Busy) > RowBusyMost):
+		return fmt.Errorf("a row of %d to %d cycles is not in 0..%d", slices.Min(o.Busy),
+			slices.Max(o.Busy), RowBusyMost)
 	case o.Weight < 0 || o.Depth < 1 || o.Depth > RowDepthMost || o.Tries < 1 || o.Passes < 1:
 		return fmt.Errorf("a weight of %d, a depth of %d, %d tries and %d passes", o.Weight,
 			o.Depth, o.Tries, o.Passes)
@@ -159,12 +208,29 @@ func (r *RowPacking) bestRing() int {
 	return r.leastRing(prices)
 }
 
-// rowPacked is the streams of a table, with the start of each column in them.
+// rowPacked is the streams of a table: the start of each column in them, and
+// its turn.
 type rowPacked struct {
 	stream               []byte
-	starts               []int
+	starts, turns        []int
 	tokens, calls, depth int
 	cycles, price        int
+	longest              int
+}
+
+// packed is the streams of the columns written.
+func (t *rowTry) packed() rowPacked {
+	c := t.c
+	p := rowPacked{stream: c.stream, turns: t.turns, depth: c.frames(), cycles: t.cycles,
+		price: c.price, longest: t.longest}
+	for _, first := range c.firsts {
+		p.starts = append(p.starts, int(c.tokens[first].at))
+	}
+	for i := range c.tokens {
+		p.tokens += when(c.tokens[i].kind != rowSection, 1)
+		p.calls += when(c.tokens[i].kind == rowCall, 1)
+	}
+	return p
 }
 
 // plans plans the columns of a pass on all processors, and sends the plan of a

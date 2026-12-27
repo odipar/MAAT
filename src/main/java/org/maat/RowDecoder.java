@@ -84,7 +84,9 @@ public final class RowDecoder {
      * Every pass behind them has to be the same. The check ends at a go to
      * at byte O + N or later that leads to the same byte of the file, at the
      * same byte of the loop, as one before it: from O + N on the ring has
-     * bytes of the loop alone.
+     * bytes of the loop alone. The bytes of a loop that repeats a part count
+     * from the start of that part, so a stream whose loop has another length
+     * ends too.
      */
     private byte[] played(int passes) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -97,13 +99,18 @@ public final class RowDecoder {
         }
         byte[] first = out.toByteArray();
         int length = file.size() - file.loop();
+        int part = 1;
+        while (length % part != 0 || !Arrays.equals(first, file.loop() + part, first.length,
+                first, file.loop(), first.length - part)) {
+            part++;
+        }
         Set<Long> seen = new HashSet<>();
         while (true) {
             long before = written;
             int at = (int) ((before - file.size()) % length);
             byte[] next = next(unit);
             if (turned == before && before >= (long) file.size() + ring.length
-                    && !seen.add((long) turn << 32 | at)) {
+                    && !seen.add((long) turn << 32 | at % part)) {
                 break;
             }
             if (!Arrays.equals(next, 0, unit, first, file.loop() + at, file.loop() + at + unit)) {

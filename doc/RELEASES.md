@@ -37,6 +37,30 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.7, 2026-12-27
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.7>, built from the
+commit tagged `go/v0.5.7`.
+
+The decoders have the code of 0.5.6, and without the new flags the tools
+write the same files.
+
+- **A shorter longest call.** With `-extra10` the streams of a table are at
+  most 1% longer, and the packer makes the longest call of `MAAT_rows_next`
+  shorter. For the tables of 27 tunes of YMXR at `-k1 -f32` that is 17% on
+  average and at most 34%, in files that are 0.7% larger on average. The tool
+  needs about 6% more processor time ([tools.md](tools.md)).
+- **The cycles of the caller.** `-busyN,N,...` is the cycles of the caller in
+  each row. The packer then selects the order of the columns too, so that a
+  long refill is in a row with few other cycles. The report has the longest
+  row and the order. `-wW` is the bytes of a value.
+- **The API** has these options as `Extra`, `Busy` and `Width`, and the result
+  has `Longest` and `Order`. The constructor of `RowPacker.Options` in Java
+  has three more parameters.
+- **Damaged tables.** `dmaat` could need a long time for a table whose loop
+  has another length in a stream than in the header, 23 s for a file of 36
+  bytes. It reads that file in 0.1 s now.
+
 ### go/v0.5.6, 2026-12-27
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.6>, built from the
