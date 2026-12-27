@@ -37,7 +37,7 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
-### go/v0.5.6, 2026-12-25
+### go/v0.5.6, 2026-12-27
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.6>, built from the
 commit tagged `go/v0.5.6`.
