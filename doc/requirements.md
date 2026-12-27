@@ -68,6 +68,14 @@ price without calls, from 64 to 256 bytes. With `-pairs` the bytes of the
 state are in the price, a byte as two of the file, and as one under `-plain`.
 RowPackerTest, TestTwoRingsAPage.
 
+R2.9. With `-extraN` the streams of version 5 are at most N thousandths longer
+than without it, and the longest row is at most as long. With `-busy` alone
+the streams are at most as long, and the longest row at most that of the
+columns in order. RowPackerTest, TestAShorterLongestRow. In a loop the rows of
+every pass count, until the refills begin at the same units again.
+TestTheRowsOfTheFirstPlays. The cycles of the longest row are those of the
+emulated 68000. test_maat_rows.py.
+
 ## R3. The decoders
 
 R3.1. Three decoders, MAAT.S, MAAT_wrap.S and MAAT_ring.S, at k = 1, 2 and

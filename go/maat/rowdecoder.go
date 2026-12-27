@@ -63,7 +63,8 @@ func DecodeRows(f RowFile, passes int) ([][]byte, error) {
 // and checks that every pass behind them is the same. The check ends at a go
 // to at byte O + N or later that leads to the same byte of the file, at the
 // same byte of the loop, as one before it: from O + N on the ring has bytes
-// of the loop alone.
+// of the loop alone. The bytes of a loop that repeats a part count from the
+// start of that part, so a stream whose loop has another length ends too.
 func (d *RowDecoder) played(passes int) ([]byte, error) {
 	f := d.file
 	out, err := d.Next(f.Size)
@@ -71,6 +72,10 @@ func (d *RowDecoder) played(passes int) ([]byte, error) {
 		return out, err
 	}
 	section := out[f.Loop:f.Size:f.Size]
+	part := 1
+	for len(section)%part != 0 || !bytes.Equal(section[part:], section[:len(section)-part]) {
+		part++
+	}
 	seen := map[[2]int]bool{}
 	for {
 		before := d.written
@@ -80,7 +85,7 @@ func (d *RowDecoder) played(passes int) ([]byte, error) {
 			return nil, err
 		}
 		if d.turned == before && before >= f.Size+f.Ring {
-			state := [2]int{d.turn, at}
+			state := [2]int{d.turn, at % part}
 			if seen[state] {
 				break
 			}

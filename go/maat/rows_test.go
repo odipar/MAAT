@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // rowTable is a table with the shapes of a register dump: steps, a melody
@@ -418,6 +419,26 @@ func TestAnAddedMatchOfACallStopsAtAByte(t *testing.T) {
 	readsBackInRows(t, [][]byte{first, last}, o)
 }
 
+// TestALoopOfAnotherLength reads a column of one value whose loop in the stream
+// is 16,381 bytes and in the header 100,003. The two meet after 1.6 thousand
+// million bytes, and the reader finds in a few passes that they write the same.
+func TestALoopOfAnotherLength(t *testing.T) {
+	stream := []byte{0x61, 'A', 0x80, 0xFF, 0x80, 0x06, 0, 0, 0, 0, 0, 10}
+	f, err := ReadRows(writeRows(RowFile{Unit: 1, Size: 100013, Loop: 10, Ring: 32, Refill: 16,
+		Starts: []int{0}}, stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	columns, err := DecodeRows(f, 2)
+	if err != nil || !bytes.Equal(columns[0], bytes.Repeat([]byte{'A'}, 200016)) {
+		t.Fatalf("%v, or other bytes", err)
+	}
+	if spent := time.Since(start); spent > 5*time.Second {
+		t.Errorf("%v for a file of %d bytes", spent, len(stream)+24)
+	}
+}
+
 // TestRowOptions packs with options outside their range, and tables that are
 // not columns of one length.
 func TestRowOptions(t *testing.T) {
@@ -430,6 +451,12 @@ func TestRowOptions(t *testing.T) {
 		func(o *RowOptions) { o.Unit, o.Loop = 2, 3 }, func(o *RowOptions) { o.Depth = 0 },
 		func(o *RowOptions) { o.Depth = 256 }, func(o *RowOptions) { o.Weight = -1 },
 		func(o *RowOptions) { o.Tries = 0 }, func(o *RowOptions) { o.Passes = 0 },
+		func(o *RowOptions) { o.Width = 0 }, func(o *RowOptions) { o.Width = 3 },
+		func(o *RowOptions) { o.Extra = -1 }, func(o *RowOptions) { o.Extra = 1001 },
+		func(o *RowOptions) { o.Busy = []int{} }, func(o *RowOptions) { o.Busy = make([]int, 9) },
+		func(o *RowOptions) { o.Width = 4 }, func(o *RowOptions) { o.Width, o.Loop = 2, 3 },
+		func(o *RowOptions) { o.Width, o.Busy = 2, []int{0, 0, -1, 0, 0} },
+		func(o *RowOptions) { o.Width, o.Busy = 2, []int{0, 0, 1000001, 0, 0} },
 	} {
 		o := DefaultRowOptions()
 		change(&o)

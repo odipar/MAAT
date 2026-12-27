@@ -382,6 +382,40 @@ final class RowCost {
                 : after(130 + from(q + 1, off, n - 1, g - 1), MATCH, off, q + 1, n - 1, g - 1);
     }
 
+    /**
+     * The refill that reads a token at unit q. {@code first} is 1 where the
+     * refill begins at q, and 0 where the token is read behind another one.
+     */
+    int turnAt(int q, int first) {
+        return (q - 1 + first) / refill;
+    }
+
+    /** Whether the refills end before a token is read at unit q. */
+    boolean over(int q, int first) {
+        return q > last || (q == last && first == 1);
+    }
+
+    /**
+     * The cycles of a token up to the end of refill i: those in a table whose
+     * refills end there. A literal match without a budget is read again by
+     * the next refill, and its cycles before are the first 256. {@link #next}
+     * and {@link #fresh} keep their values.
+     */
+    int cyclesTo(int i, int q, int first, int kind, int n, int off, int by) {
+        if (kind == LITERAL_MATCH && first == 0 && q == (i + 1) * refill) {
+            return 256;
+        }
+        int end = last;
+        int at = next;
+        int begins = fresh;
+        last = Math.min(end, (i + 1) * refill);
+        int cycles = step(q, first, kind, n, off, by);
+        last = end;
+        next = at;
+        fresh = begins;
+        return cycles;
+    }
+
     /** A call that opens a frame, with the end of its span. */
     int open() {
         return bytes ? 294 : 274;
@@ -403,6 +437,27 @@ final class RowCost {
     /** A go to, whose first token is read without a test of a span. */
     int back() {
         return bytes ? 144 : 92;
+    }
+
+    /**
+     * The cycles of a call of MAAT_rows_next beside its turns of columns, in
+     * a row of a period. The first row has maat_last, the last idle turn of
+     * the period before, or where every row has a turn of a column
+     * maat_period, from the last column to the first. Each turn has the 32 of
+     * the jump to it.
+     */
+    int beside(int period, int row, int turns) {
+        int phase = period * refill % ring;
+        boolean page = ring * unit == RowFile.RING_MOST;
+        int more = 78 * Math.max(0, turns - 1); // maat_more
+        if (row > 0) {
+            return more + (turns == 0 ? 92 : 0); // maat_idle
+        }
+        if (page) {
+            return turns == 0 ? 120 : more + 52;
+        }
+        int wraps = phase + refill == ring ? 2 : 0;
+        return turns == 0 ? 150 + wraps : more + 106 + wraps + (phase == 0 ? 14 : 0);
     }
 
     /** The cycles that a token one unit longer adds on the same path. */

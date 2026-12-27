@@ -4,10 +4,15 @@
 // the packer counts go to standard error.
 //
 //	pack5 [-cN] [-kK] [-nN] [-fF] [-rR] [-wW] [-dD] [-passesN] [-plain] [-pairs]
+//	      [-extraN] [-widthN] [-busyN,N,...]
 //
 // -c is the number of columns, -k the unit size, -n the ring and -f the
-// refill in bytes, and -r the byte of a column where the loop begins. The
-// state on standard error is that of values of a byte.
+// refill in bytes, and -r the byte of a column where the loop begins. -extra
+// is the thousandths of the streams that a shorter longest row may add, -width
+// the bytes of a value, and -busy the cycles of a caller in each row, from the
+// first again where the table has more rows. The state on standard error is
+// that of values of a byte, and the last word is the column at each place in
+// the file.
 package main
 
 import (
@@ -26,11 +31,21 @@ func main() {
 		name string
 		at   *int
 	}{{"-passes", &o.Passes}, {"-c", &columns}, {"-k", &o.Unit}, {"-n", &o.Ring}, {"-f", &o.Refill},
-		{"-r", &o.Loop}, {"-w", &o.Weight}, {"-d", &o.Depth}}
+		{"-r", &o.Loop}, {"-width", &o.Width}, {"-w", &o.Weight}, {"-d", &o.Depth},
+		{"-extra", &o.Extra}}
+	var busy []int
 arguments:
 	for _, arg := range os.Args[1:] {
 		if arg == "-plain" || arg == "-pairs" {
 			o.Plain, o.Pairs = o.Plain || arg == "-plain", o.Pairs || arg == "-pairs"
+			continue
+		}
+		if text, ok := strings.CutPrefix(arg, "-busy"); ok {
+			for _, word := range strings.Split(text, ",") {
+				value, err := strconv.Atoi(word)
+				check(err)
+				busy = append(busy, value)
+			}
 			continue
 		}
 		for _, field := range fields {
@@ -53,11 +68,23 @@ arguments:
 	for j := range table {
 		table[j] = input[j*size : (j+1)*size]
 	}
+	for n := 0; busy != nil && n < size/o.Width; n++ {
+		o.Busy = append(o.Busy, busy[n%len(busy)])
+	}
 	result, err := maat.PackRows(table, o)
 	check(err)
-	fmt.Fprintf(os.Stderr, "ring %d stream %d tokens %d calls %d depth %d cycles %d stride %d state %d\n",
-		result.Ring, result.Stream, result.Tokens, result.Calls, result.Depth, result.Cycles,
-		result.Stride, maat.RowStateBytes(columns, result.Depth, result.Refill, result.Ring, result.Stride))
+	order := make([]string, columns)
+	for turn := range order {
+		order[turn] = strconv.Itoa(turn)
+		if result.Order != nil {
+			order[turn] = strconv.Itoa(result.Order[turn])
+		}
+	}
+	fmt.Fprintf(os.Stderr, "ring %d stream %d tokens %d calls %d depth %d cycles %d stride %d state %d"+
+		" longest %d order %s\n", result.Ring, result.Stream, result.Tokens, result.Calls,
+		result.Depth, result.Cycles, result.Stride,
+		maat.RowStateBytes(columns, result.Depth, result.Refill, result.Ring, result.Stride),
+		result.Longest, strings.Join(order, ","))
 	_, err = os.Stdout.Write(result.File)
 	check(err)
 }

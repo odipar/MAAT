@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Maat;
@@ -8,7 +9,7 @@ namespace Maat;
 /// with calls to the tokens written before. go/maat/rowparser.go is the same
 /// parse, and breaks a tie the same way.
 /// </summary>
-internal sealed class RowParser
+internal sealed partial class RowParser
 {
     internal const long Never = 1L << 60;
 
@@ -206,14 +207,28 @@ internal sealed class RowParser
     }
 
     /// <summary>A place where a call may end: the unit, the bytes of its span,
-    /// the cycles of the tokens in it, and the most calls open at once in
+    /// the cycles of the tokens in it, and the most calls open at once in it.
+    /// With limits, Inside is the cycles of the call in the refill that reads
     /// it.</summary>
-    private readonly record struct Ending(int Next, int Fresh, int Span, int Cycles, int Deep);
+    private readonly record struct Ending(int Next, int Fresh, int Span, int Cycles, int Deep,
+            int Inside);
+
+    /// <summary>A reader at a unit of a section, with the cycles so far. Where
+    /// Column is null the units of the tokens are not compared. Refills is
+    /// null, or the cycles of each refill.</summary>
+    private sealed class Reader
+    {
+        internal Column? Column;
+        internal int Q;
+        internal int Fresh;
+        internal long Cycles;
+        internal Refills? Refills;
+    }
 
     /// <summary>The prices of a section. By whether a refill begins there, and
     /// by unit: the least price from the unit to the end, the price of the
     /// best token at the unit that is not a call, and that token.</summary>
-    private sealed class Plan
+    internal sealed class Plan
     {
         internal long[][] Value = [[], []];
         internal long[][] Alone = [[], []];
@@ -238,8 +253,7 @@ internal sealed class RowParser
     private readonly int tries;
     private readonly bool calls;
 
-    private readonly Plan front = new(); // of a column, or of the section before the loop point
-    private readonly Plan behind = new();
+    private readonly Plan[] plans; // of the section before the loop point, and behind it
     private readonly List<Written> tokens;
     private readonly List<int> firsts; // the first token of each column
 
@@ -250,9 +264,6 @@ internal sealed class RowParser
     /// <summary>The bytes written so far.</summary>
     internal List<byte> Stream { get; } = [];
 
-    /// <summary>The cycles of the turns of the columns so far.</summary>
-    internal long Cycles { get; private set; }
-
     /// <summary>The bytes at the weight and the cycles so far.</summary>
     internal long Price { get; private set; }
 
@@ -260,16 +271,21 @@ internal sealed class RowParser
     private long low;
     private RowToken pick;
 
-    // a reader in the replay of a call: where it is, and its cycles so far
-    private int replayAt;
-    private int replayFresh;
-    private int replayCycles;
+    // the replay of a call: its reader, and the places where it may end
+    private readonly Reader replay = new();
+    private readonly List<Ending> endings = [];
+
+    // a write with a limit for each refill (RowBelow.cs): the most cycles of
+    // each, or null, and the ways of the refill that is written once more
+    private long[]? limits;
+    private Ways? ways;
 
     /// <summary>A parser for the options, at a ring of ring bytes, before
-    /// column 0. With the parser of a pass it has the tokens of that
-    /// pass.</summary>
-    internal RowParser(RowPacker.Options o, int ring, RowParser? before = null)
+    /// column 0. With the parser of a pass it has the tokens of that pass. The
+    /// arrays of the plans in used, if any, are used again.</summary>
+    internal RowParser(RowPacker.Options o, int ring, RowParser? before = null, Plan[]? used = null)
     {
+        plans = used ?? [new(), new()];
         tokens = before?.tokens ?? [];
         firsts = before?.firsts ?? [];
         index = before?.index ?? [];
@@ -291,15 +307,15 @@ internal sealed class RowParser
         calls = !o.Plain;
     }
 
-    /// <summary>A parser with the plan of column j, with the calls to the
-    /// tokens of the pass before where there is one. It reads that pass, so
-    /// several columns are planned at once.</summary>
-    internal static RowParser Planner(RowPacker.Options o, int ring, RowParser? before,
-            Column column, int j)
+    /// <summary>The plans of column j, with the calls to the tokens of the pass
+    /// before where there is one. A parser reads that pass, so several columns
+    /// are planned at once.</summary>
+    internal static Plan[] PlansOf(RowPacker.Options o, int ring, RowParser? before,
+            Column column, int j, Plan[]? used)
     {
-        RowParser parser = new RowParser(o, ring, before).ColumnAt(j);
+        RowParser parser = new RowParser(o, ring, before, used).ColumnAt(j);
         parser.Planned(column, before == null ? null : parser.FindCalls(column, j));
-        return parser;
+        return parser.plans;
     }
 
     /// <summary>Sets the cycles to those of column j, and returns the
@@ -437,10 +453,18 @@ internal sealed class RowParser
     /// <summary>Prices a token at a unit, at every length from from to to, and
     /// keeps the cheapest, the first of equal ones. Of equal prices it keeps
     /// the shortest, or with even at 1 the longest. The cost counts the first
-    /// length on a path, and each length behind it on the path adds the
-    /// same.</summary>
+    /// length on a path, and each length behind it on the path adds the same.
+    ///
+    /// Most of the time of a pack is here and in RowCost.Step, so both have
+    /// optimized code from their first call on.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Attempt(Plan p, int q, int fresh, RowToken t, int from, int to, int even = 0)
     {
+        if (ways != null)
+        {
+            AttemptBelow(ways, q, fresh, t, from, to);
+            return;
+        }
         int more = RowCost.More(t) + (t.Kind == RowKind.Literals ? weight * cost.Unit : 0);
         long least = Never;
         int best = 0;
@@ -635,38 +659,58 @@ internal sealed class RowParser
         return true;
     }
 
-    /// <summary>The places where a call from token which to the tokens from
-    /// first to the one before it may end.</summary>
-    private void Replay(Column l, int first, int which, int q, int fresh, List<Ending> endings)
+    /// <summary>Finds the places where a call from byte at of the stream to the
+    /// tokens from first on may end, all before token end.</summary>
+    private void Replay(Column l, int first, int end, int at, int q, int fresh)
     {
         endings.Clear();
-        int at = which < tokens.Count ? tokens[which].At : Stream.Count;
         if (at + 4 - tokens[first].At > MaatFormat.BackMost)
         {
             return;
         }
         int span = 0, deep = 0;
-        (replayAt, replayFresh, replayCycles) = (q, fresh, 0);
-        for (int k = first; k < which; k++)
+        Reader r = replay;
+        (r.Column, r.Q, r.Fresh, r.Cycles) = (l, q, fresh, 0);
+        if (limits != null)
         {
-            Written t = tokens[k];
-            if (span + t.Size > MaatFormat.SpanMost || t.Deep >= depth
-                    || l.Over(replayAt, replayFresh) || !Run(l, k, false))
+            r.Refills ??= new Refills();
+            r.Refills.Begin(cost.TurnAt(q, fresh));
+            CountIn(r, cost.Open - RowCost.Unread);
+        }
+        for (int which = first; which < end; which++)
+        {
+            Written t = tokens[which];
+            (q, fresh) = (r.Q, r.Fresh);
+            if (span + t.Size > MaatFormat.SpanMost || t.Deep >= depth || l.Over(q, fresh)
+                    || !Run(r, which, false))
             {
                 return;
             }
             span += t.Size;
             deep = Math.Max(deep, t.Deep);
-            int spent = replayCycles;
+            int inside = 0;
+            if (r.Refills != null)
+            {
+                (inside, long room) = Inside(r.Refills, t, q, fresh);
+                if (room < 0)
+                {
+                    return;
+                }
+                if (room < Reserve)
+                {
+                    continue;
+                }
+            }
+            int cycles = (int)r.Cycles;
             if (t.Token.Kind == RowKind.Call)
             {
-                spent += cost.Shared - cost.Open; // it is the last token of the span
+                cycles += cost.Shared - cost.Open; // it is the last token of the span
             }
-            if (l.Over(replayAt, replayFresh))
+            if (l.Over(r.Q, r.Fresh))
             {
-                spent -= RowCost.Unread; // the refills end before the return
+                cycles -= RowCost.Unread; // the refills end before the return
             }
-            endings.Add(new Ending(replayAt, replayFresh, span, spent, deep));
+            endings.Add(new Ending(r.Q, r.Fresh, span, cycles, deep, inside));
         }
     }
 
@@ -674,28 +718,37 @@ internal sealed class RowParser
     /// of a call. ends is whether the token is the last of a span. It returns
     /// false where the token writes other units than those of the
     /// column.</summary>
-    private bool Run(Column l, int which, bool ends)
+    private bool Run(Reader r, int which, bool ends)
     {
         Written t = tokens[which];
         if (t.Token.Kind != RowKind.Call)
         {
-            if (!Writes(l, t, replayAt))
+            if (r.Column != null && !Writes(r.Column, t, r.Q))
             {
                 return false;
             }
-            (int cycles, replayAt, replayFresh) = cost.Step(replayAt, replayFresh, t.Token);
-            replayCycles += cycles;
+            (int cycles, int next, int then) = cost.Step(r.Q, r.Fresh, t.Token);
+            if (r.Refills != null)
+            {
+                Spread(r, r.Refills, t.Token, cycles, next, then);
+            }
+            (r.Cycles, r.Q, r.Fresh) = (r.Cycles + cycles, next, then);
             return true;
         }
-        replayCycles += ends ? cost.Shared : cost.Open;
+        r.Cycles += ends ? cost.Shared : cost.Open;
+        CountIn(r, ends ? cost.Shared : cost.Open - RowCost.Unread);
         int sum = 0;
         for (int k = t.Token.Off; sum < t.Token.N; k++)
         {
             sum += tokens[k].Size;
-            if (!Run(l, k, sum == t.Token.N))
+            if (!Run(r, k, sum == t.Token.N))
             {
                 return false;
             }
+        }
+        if (!ends && !cost.Over(r.Q, r.Fresh))
+        {
+            CountIn(r, RowCost.Unread);
         }
         return true;
     }
@@ -706,35 +759,39 @@ internal sealed class RowParser
     private (int Q, int Fresh) Write(Column l, Plan p, int q, int fresh)
     {
         cost.Last = l.Last;
-        List<Ending> endings = [];
         while (q < l.End && !l.Over(q, fresh))
         {
-            long least = p.Alone[fresh][q];
-            RowToken t = p.Choice[fresh][q];
-            int deep = 0;
-            (int cycles, int next, int then) = cost.Step(q, fresh, t);
-            ReadOnlySpan<int> before = Candidates(l, q, tokens.Count);
-            for (int c = before.Length - 1; c >= 0; c--)
-            {
-                Replay(l, before[c], tokens.Count, q, fresh, endings);
-                foreach (Ending e in endings)
-                {
-                    long v = 4L * weight + cost.Open + e.Cycles + p.Value[e.Fresh][e.Next];
-                    if (v < least)
-                    {
-                        least = v;
-                        deep = e.Deep + 1;
-                        t = new RowToken(RowKind.Call, e.Span, before[c], 0);
-                        (cycles, next, then) = (cost.Open + e.Cycles, e.Next, e.Fresh);
-                    }
-                }
-            }
-            Emit(l, t, q, next, deep);
-            Cycles += cycles;
-            Price += cycles + (long)weight * cost.Size(t);
-            (q, fresh) = (next, then);
+            Way v = Cheapest(l, p, q, fresh);
+            Emit(l, v.Token, q, v.Next, v.Deep);
+            Price += v.Cycles + (long)weight * cost.Size(v.Token);
+            (q, fresh) = (v.Next, v.Fresh);
         }
         return (q, fresh);
+    }
+
+    /// <summary>The token or the call of the least price at a unit, with all of
+    /// its cycles.</summary>
+    private Way Cheapest(Column l, Plan p, int q, int fresh)
+    {
+        RowToken t = p.Choice[fresh][q];
+        (int cycles, int next, int then) = cost.Step(q, fresh, t);
+        Way w = new(p.Alone[fresh][q], cycles, t, next, then, 0);
+        ReadOnlySpan<int> before = Candidates(l, q, tokens.Count);
+        for (int c = before.Length - 1; c >= 0; c--)
+        {
+            Replay(l, before[c], tokens.Count, Stream.Count, q, fresh);
+            foreach (Ending e in endings)
+            {
+                cycles = cost.Open + e.Cycles;
+                long v = 4L * weight + cycles + p.Value[e.Fresh][e.Next];
+                if (v < w.Price)
+                {
+                    w = new Way(v, cycles, new RowToken(RowKind.Call, e.Span, before[c], 0),
+                            e.Next, e.Fresh, e.Deep + 1);
+                }
+            }
+        }
+        return w;
     }
 
     /// <summary>The calls at every unit of column j to the tokens written
@@ -743,9 +800,9 @@ internal sealed class RowParser
     private Calls FindCalls(Column column, int j)
     {
         Calls found = new(column.Whole);
-        int end = j + 1 < firsts.Count ? firsts[j + 1] : tokens.Count;
+        (int first, int end) = TokensOf(j);
         Column? l = column;
-        for (int which = firsts[j]; which < end && l != null; which++)
+        for (int which = first; which < end && l != null; which++)
         {
             if (tokens[which].Token.Kind == RowKind.Section)
             {
@@ -765,7 +822,6 @@ internal sealed class RowParser
     private void FindCalls(Column l, int which, Calls found)
     {
         cost.Last = l.Last;
-        List<Ending> endings = [];
         for (int q = tokens[which].From; q < tokens[which].To; q++)
         {
             ReadOnlySpan<int> before = Candidates(l, q, which);
@@ -774,7 +830,7 @@ internal sealed class RowParser
                 found.Begin(2 * q + fresh);
                 foreach (int first in before)
                 {
-                    Replay(l, first, which, q, fresh, endings);
+                    Replay(l, first, which, tokens[which].At, q, fresh);
                     foreach (Ending e in endings)
                     {
                         found.Add(2 * e.Next + e.Fresh, 4 * weight + cost.Open + e.Cycles);
@@ -783,6 +839,11 @@ internal sealed class RowParser
             }
         }
     }
+
+    /// <summary>The first token of column j, and the one behind its
+    /// last.</summary>
+    private (int First, int End) TokensOf(int j) =>
+            (firsts[j], j + 1 < firsts.Count ? firsts[j + 1] : tokens.Count);
 
     /// <summary>Appends a token to the stream, and its place to the
     /// index.</summary>
@@ -873,6 +934,7 @@ internal sealed class RowParser
     /// price.</summary>
     internal long Planned(Column l, Calls? found)
     {
+        (Plan front, Plan behind) = (plans[0], plans[1]);
         if (l.Loop == null)
         {
             Prices(l, front, found, 0, 0);
@@ -885,25 +947,29 @@ internal sealed class RowParser
         return front.Value[1][0];
     }
 
-    /// <summary>Writes a column along the plan of planner. Where it has a loop,
-    /// the go to behind the loop moves the stream back to the first token of
+    /// <summary>Writes a column along its plans. Where it has a loop, the go to
+    /// behind the loop moves the stream back to the first token of
     /// it.</summary>
-    internal void WritePlanned(Column l, RowParser planner)
+    internal void WritePlanned(Column l, Plan[] plans)
     {
         firsts.Add(tokens.Count);
         // the state before the first refill is a skip at its end
-        Cycles += cost.ReadsFirst;
         Price += cost.ReadsFirst;
-        (int q, int fresh) = Write(l, planner.front, 0, 1);
-        if (l.Loop == null)
+        (int q, int fresh) = Write(l, plans[0], 0, 1);
+        if (l.Loop != null)
         {
-            return;
+            Looped(() => Write(l.Loop, plans[1], q, fresh));
         }
+    }
+
+    /// <summary>Writes the section behind a loop point, and the go to behind
+    /// it.</summary>
+    private void Looped(Action write)
+    {
         Section();
         int first = Stream.Count;
-        Write(l.Loop, planner.behind, q, fresh);
+        write();
         GoTo(Stream.Count + RowFile.GoTo - first);
-        Cycles += cost.Back;
         Price += RowFile.GoTo * (long)weight + cost.Back;
     }
 
@@ -918,6 +984,10 @@ internal sealed class RowParser
     private void Section() =>
             tokens.Add(new Written(new RowToken(RowKind.Section, 0, 0, 0), [], Stream.Count, 0, 0,
                     0, 0));
+
+    /// <summary>Where the stream of each column begins, from the first byte of
+    /// them.</summary>
+    internal int[] Starts => [.. firsts.Select(first => tokens[first].At)];
 
     /// <summary>The tokens of the stream, but for the go tos and the end
     /// token.</summary>

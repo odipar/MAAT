@@ -5,8 +5,9 @@ using System.Globalization;
 using Maat;
 
 const string usage = """
-Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
-            [-silent] < input > output.maat
+Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
+            [-busyN,N,...] [-wW]] [-rR] [-dD] [-plain] [-silent]
+            < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
           offsets count units, so the output is padded to a
           whole number of them
@@ -31,6 +32,15 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain
   -pairs  Two rings a page (with -c): a ring of up to 128 bytes
           is for the reader of MAAT_STRIDE = 128, and without
           -m the best ring is that of the file with its state
+  -extraN A shorter longest row (with -c): the streams are at
+          most N thousandths longer, 0 to 1000
+  -busyN,N,...
+          The cycles of the caller in each row (with -c), over
+          again from the first where the table has more rows:
+          the packer selects the order of the columns for the
+          shortest longest row
+  -wW     Width (with -c): a row is W bytes of each column, 1, 2
+          or 4 (default 1)
   -silent Leave the report off standard error
 """;
 
@@ -39,8 +49,10 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain
 const int UnitSize = 2, Ring = 256;
 
 int unit = 0, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.Depth;
-int refill = 0, columns = 0;
+int refill = 0, columns = 0, extra = 0, width = 1;
+int[]? busy = null;
 bool plain = false, pairs = false, silent = false;
+string ofRows = "";
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
 {
@@ -55,7 +67,19 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     }
     else if (arg == "-pairs")
     {
-        pairs = true;
+        (pairs, ofRows) = (true, "-pairs");
+    }
+    else if (arg.StartsWith("-extra", StringComparison.Ordinal))
+    {
+        (extra, ofRows) = (Number(arg[6..], 0), "-extra");
+    }
+    else if (arg.StartsWith("-busy", StringComparison.Ordinal))
+    {
+        (busy, ofRows) = ([.. arg[5..].Split(',').Select(cycles => Number(cycles, 0))], "-busy");
+    }
+    else if (arg.StartsWith("-w", StringComparison.Ordinal))
+    {
+        (width, ofRows) = (Number(arg[2..], 1), "-w");
     }
     else if (arg.StartsWith("-k", StringComparison.Ordinal))
     {
@@ -107,9 +131,9 @@ if ((refill > 0 || columns > 0) && period > 0)
 {
     return Fail("-f and -c go without -p and -t");
 }
-if (pairs && columns == 0)
+if (ofRows != "" && columns == 0)
 {
-    return Fail("-pairs goes with -c");
+    return Fail(ofRows + " goes with -c");
 }
 if (columns > 0)
 {
@@ -190,7 +214,7 @@ int Rows()
     }
     RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? Times(reach, k) : 0,
             Refill: refill > 0 ? Times(refill, k) : 16, Loop: loop >= 0 ? Times(loop, k) : -1,
-            Depth: depth, Plain: plain, Pairs: pairs);
+            Depth: depth, Plain: plain, Pairs: pairs, Extra: extra, Width: width);
     if (!silent)
     {
         Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {RowFile.Version}, by Robbert van Dalen");
@@ -208,6 +232,13 @@ int Rows()
         return Fail($"{table.Length} bytes are not {columns} columns of one length");
     }
     int size = table.Length / columns;
+    if (busy != null)
+    {
+        o = o with
+        {
+            Busy = [.. Enumerable.Range(0, size / width).Select(n => busy[n % busy.Length])],
+        };
+    }
     RowPacker.Result packed;
     try
     {
@@ -232,6 +263,11 @@ int Rows()
                 + $" ({Percent(packed.File.Length, table.Length)}):"
                 + $" a ring of {packed.Ring} bytes{pair}, {Count(packed.Tokens, "token", "tokens")},"
                 + $" {packed.Calls} calls {packed.Depth} deep{loops}");
+        Console.Error.WriteLine($"The longest row is {packed.Longest} cycles");
+        if (busy != null)
+        {
+            Console.Error.WriteLine($"The columns in the file: {string.Join(", ", packed.Order)}");
+        }
     }
     return 0;
 }

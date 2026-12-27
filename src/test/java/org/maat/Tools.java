@@ -91,6 +91,17 @@ final class Tools {
                 new Wrong("maat", List.of("-c2", "-k2", "-r2147483647"), input),
                 // a number of more than 32 bits
                 new Wrong("maat", List.of("-m2147483648"), input),
+                // switches for a short longest row: outside their range, without
+                // a number, for rows that are not whole, and without -c
+                new Wrong("maat", List.of("-c2", "-extra1001"), input),
+                new Wrong("maat", List.of("-c2", "-busy1,1000001"), input),
+                new Wrong("maat", List.of("-c2", "-busy1,,2"), input),
+                new Wrong("maat", List.of("-c2", "-w3"), input),
+                new Wrong("maat", List.of("-c16", "-w4"), input),
+                new Wrong("maat", List.of("-c2", "-w4", "-r6"), input),
+                new Wrong("maat", List.of("-extra0"), input),
+                new Wrong("maat", List.of("-busy5"), input),
+                new Wrong("maat", List.of("-w2"), input),
                 // more columns than an array has entries
                 new Wrong("maat", List.of("-c2147483647"), new byte[0]),
                 // a table of 1,800,209,001 entries

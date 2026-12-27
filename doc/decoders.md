@@ -247,7 +247,9 @@ A period is P rows, the bytes of a refill over those of a value. Each
 column has one turn in a period, and the turn writes the refill of the
 next period. A table of at most P columns has at most one turn a row, and
 a larger one has two or more in some rows: 16 bytes a refill fit a table
-of up to 16 bytes a row, and 32 bytes one of up to 32.
+of up to 16 bytes a row, and 32 bytes one of up to 32. The turn of column j is
+in row j + 1 of a period where C is below P, counted from 0, and otherwise in
+row j·P/C, rounded down.
 
 The state of a column begins with the address of the path of its token in
 hand, so a turn is one jump: a refill inside one token runs a path without

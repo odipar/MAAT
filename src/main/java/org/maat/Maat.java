@@ -7,6 +7,7 @@ import static org.maat.Dmaat.usage;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /** Command-line MAAT packer: standard input in, standard output out, the report on standard error. */
 public final class Maat {
@@ -31,6 +32,10 @@ public final class Maat {
         boolean plain = false;
         boolean pairs = false;
         boolean silent = false;
+        int extra = 0;
+        int width = 1;
+        int[] busy = null;
+        String ofRows = ""; // a flag that goes with -c
         int i = 0;
         for (; i < args.length && args[i].startsWith("-"); i++) {
             String arg = args[i];
@@ -40,6 +45,17 @@ public final class Maat {
                 plain = true;
             } else if (arg.equals("-pairs")) {
                 pairs = true;
+                ofRows = "-pairs";
+            } else if (arg.startsWith("-extra")) {
+                extra = number(arg.substring(6), 0);
+                ofRows = "-extra";
+            } else if (arg.startsWith("-busy")) {
+                busy = Arrays.stream(arg.substring(5).split(",", -1))
+                        .mapToInt(cycles -> number(cycles, 0)).toArray();
+                ofRows = "-busy";
+            } else if (arg.startsWith("-w")) {
+                width = number(arg.substring(2), 1);
+                ofRows = "-w";
             } else if (arg.startsWith("-k")) {
                 unit = number(arg.substring(2), 1);
             } else if (arg.startsWith("-m")) {
@@ -62,8 +78,9 @@ public final class Maat {
         }
         if (i != args.length) {
             usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs]] [-rR] [-dD] [-plain]
-                                [-silent] < input > output.maat
+                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
+                                [-busyN,N,...] [-wW]] [-rR] [-dD] [-plain] [-silent]
+                                < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
                               whole number of them
@@ -88,6 +105,15 @@ public final class Maat {
                       -pairs  Two rings a page (with -c): a ring of up to 128 bytes
                               is for the reader of MAAT_STRIDE = 128, and without
                               -m the best ring is that of the file with its state
+                      -extraN A shorter longest row (with -c): the streams are at
+                              most N thousandths longer, 0 to 1000
+                      -busyN,N,...
+                              The cycles of the caller in each row (with -c), over
+                              again from the first where the table has more rows:
+                              the packer selects the order of the columns for the
+                              shortest longest row
+                      -wW     Width (with -c): a row is W bytes of each column, 1, 2
+                              or 4 (default 1)
                       -silent Leave the report off standard error""");
             return;
         }
@@ -97,11 +123,13 @@ public final class Maat {
         if ((refill > 0 || columns > 0) && period > 0) {
             throw error("-f and -c go without -p and -t");
         }
-        if (pairs && columns == 0) {
-            throw error("-pairs goes with -c");
+        if (!ofRows.isEmpty() && columns == 0) {
+            throw error(ofRows + " goes with -c");
         }
         if (columns > 0) {
-            rows(columns, unit, reach, refill, loop, depth, plain, pairs, silent);
+            rows(RowPacker.Options.DEFAULT.withDepth(depth).withPlain(plain).withPairs(pairs)
+                    .withExtra(extra, busy).withWidth(width), columns, unit, reach, refill, loop,
+                    silent);
             return;
         }
         if (unit == 0) {
@@ -161,18 +189,18 @@ public final class Maat {
 
     /**
      * Packs the columns of a table to a file of version 5. A unit, a reach
-     * and a refill that are not set are 0, -1 and 0.
+     * and a refill that are not set are 0, -1 and 0. The cycles of the caller
+     * in the options are those of the flag, as short or as long as it is
+     * there.
      */
-    private static void rows(int columns, int unit, int reach, int refill, int loop, int depth,
-                             boolean plain, boolean pairs, boolean silent) {
-        RowPacker.Options o = RowPacker.Options.DEFAULT;
+    private static void rows(RowPacker.Options o, int columns, int unit, int reach, int refill,
+                             int loop, boolean silent) {
         int k = unit > 0 ? unit : o.unit();
         if (!RowFile.isUnitSize(k)) {
             throw error("unit size " + k + " is not 1 or 2");
         }
         o = o.at(k, reach > 0 ? times(reach, k) : 0, refill > 0 ? times(refill, k) : o.refill(),
-                loop >= 0 ? times(loop, k) : -1).withDepth(depth).withPlain(plain)
-                .withPairs(pairs);
+                loop >= 0 ? times(loop, k) : -1);
         if (!silent) {
             System.err.println("MAAT: a byte-coded LZ packer, format version " + RowFile.VERSION
                     + ", by Robbert van Dalen");
@@ -194,6 +222,12 @@ public final class Maat {
         for (int j = 0; j < columns; j++) {
             table[j] = Arrays.copyOfRange(input, j * size, (j + 1) * size);
         }
+        int[] busy = o.busy();
+        if (busy != null) {
+            int[] rows = new int[size / o.width()];
+            Arrays.setAll(rows, n -> busy[n % busy.length]);
+            o = o.withExtra(o.extra(), rows);
+        }
         RowPacker.Result result;
         try {
             result = RowPacker.pack(table, o);
@@ -210,6 +244,11 @@ public final class Maat {
                     result.ring(), result.stride() == RowFile.PAIR_MOST ? ", two a page" : "",
                     count(result.tokens(), "token", "tokens"), result.calls(),
                     result.depth(), loop >= 0 ? ", loops from unit " + loop : "");
+            System.err.println("The longest row is " + result.longest() + " cycles");
+            if (busy != null) {
+                System.err.println("The columns in the file: " + Arrays.stream(result.order())
+                        .mapToObj(String::valueOf).collect(Collectors.joining(", ")));
+            }
         }
     }
 

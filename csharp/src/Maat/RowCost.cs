@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Maat;
 
 /// <summary>The kinds of a token of version 5. At offset 0 the units behind
@@ -36,7 +38,7 @@ internal enum RowHalf : byte
 /// method has the name of the label it follows. go/maat/rowcost.go is the
 /// same model.
 /// </summary>
-internal sealed class RowCost
+internal sealed partial class RowCost
 {
     internal readonly int Unit;
     internal readonly int Refill;   // in units
@@ -326,6 +328,7 @@ internal sealed class RowCost
     /// token, and the place of that. first is 1 where the refill begins at q,
     /// and 0 where the token is read behind another one of the same
     /// refill.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal (int Cycles, int Next, int Fresh) Step(int q, int first, in RowToken t)
     {
         int g = (Refill - q % Refill) % Refill;
@@ -409,6 +412,27 @@ internal sealed class RowCost
     /// <summary>A go to, whose first token is read without a test of a
     /// span.</summary>
     internal int Back => 92 + IfBytes(52);
+
+    /// <summary>The cycles of a call of MAAT_rows_next beside its turns of
+    /// columns, in a row of a period. The first row has maat_last, the last
+    /// idle turn of the period before, or where every row has a turn of a
+    /// column maat_period, from the last column to the first. Each turn has the
+    /// 32 of the jump to it.</summary>
+    internal int Beside(int period, int row, int turns)
+    {
+        int more = 78 * Math.Max(0, turns - 1); // maat_more
+        if (row > 0)
+        {
+            return more + (turns == 0 ? 92 : 0); // maat_idle
+        }
+        if (Ring * Unit == RowFile.RingMost)
+        {
+            return turns == 0 ? 120 : more + 52;
+        }
+        int phase = period % (Ring / Refill) * Refill;
+        int wraps = phase + Refill == Ring ? 2 : 0;
+        return turns == 0 ? 150 + wraps : more + 106 + wraps + (phase == 0 ? 14 : 0);
+    }
 
     /// <summary>The cycles that a token one unit longer adds on the same
     /// path.</summary>

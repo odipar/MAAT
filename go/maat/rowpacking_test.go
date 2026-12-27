@@ -92,6 +92,15 @@ func TestRoundsPackTheSame(t *testing.T) {
 			}
 			o.Loop -= o.Loop % o.Unit
 		}
+		if i%5 == 2 || i%5 == 3 {
+			o.Extra = 1 + rnd.Intn(30)
+		}
+		if i%5 == 3 || i%5 == 4 {
+			o.Busy = make([]int, rows)
+			for n := range o.Busy {
+				o.Busy[n] = rnd.Intn(2000)
+			}
+		}
 		want, err := PackRows(table, o)
 		if err != nil {
 			t.Fatalf("%+v: %v", o, err)

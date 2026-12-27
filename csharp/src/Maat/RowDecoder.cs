@@ -80,7 +80,9 @@ public sealed class RowDecoder
     /// Every pass behind them has to be the same. The check ends at a go to
     /// at byte O + N or later that leads to the same byte of the file, at the
     /// same byte of the loop, as one before it: from O + N on the ring has
-    /// bytes of the loop alone.</summary>
+    /// bytes of the loop alone. The bytes of a loop that repeats a part count
+    /// from the start of that part, so a stream whose loop has another length
+    /// ends too.</summary>
     private byte[] Played(int passes)
     {
         List<byte> output = [];
@@ -94,6 +96,12 @@ public sealed class RowDecoder
             return [.. output];
         }
         byte[] section = [.. output[file.Loop..]];
+        int part = 1;
+        while (section.Length % part != 0
+                || !section.AsSpan(part).SequenceEqual(section.AsSpan(0, section.Length - part)))
+        {
+            part++;
+        }
         HashSet<(int Turn, int At)> seen = [];
         while (true)
         {
@@ -101,7 +109,7 @@ public sealed class RowDecoder
             int here = (int)((before - file.Size) % section.Length);
             byte[] next = Next(unit);
             if (turned == before && before >= (long)file.Size + ring.Length
-                    && !seen.Add((turn, here)))
+                    && !seen.Add((turn, here % part)))
             {
                 break;
             }

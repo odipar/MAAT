@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Arrays;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * Version 5: the packer against the reference decoder at both unit sizes and
@@ -146,6 +147,44 @@ final class RowPackerTest {
         assertTrue(result.ring() > 128, "5 columns without a repeat, a ring of " + result.ring());
     }
 
+    /**
+     * The options for a short longest row: the streams are at most so many
+     * thousandths longer than without them, the longest row is at most as
+     * long, and the file has the columns in the order of the result. Without
+     * the cycles of a caller that is the order of the table.
+     */
+    @Test
+    void theLongestRowIsShorter() {
+        Random random = new Random(31);
+        int shorter = 0;
+        for (int i = 0; i < 24; i++) {
+            int columns = 1 + random.nextInt(20);
+            int width = 1 << random.nextInt(3);
+            int rows = 1 + random.nextInt(300);
+            byte[][] table = RowFiles.columns(RowFiles.table(random, columns, rows * width),
+                    columns);
+            int unit = 1 + i % 2;
+            int row = Math.max(unit, width); // a loop begins at a row and at a unit
+            int loop = i % 3 == 0 ? random.nextInt(rows) * width / row * row : -1;
+            RowPacker.Options o = DEFAULT.at(unit, 0, 16 << (i >> 1 & 1), loop)
+                    .withPairs(i % 5 == 1).withWidth(width);
+            int[] busy = i % 4 == 0 ? null : new int[rows]; // of no cycles, to compare the rows
+            int extra = new int[] {0, 5, 10, 100}[random.nextInt(4)];
+            RowPacker.Result free = RowPacker.pack(table, o);
+            RowPacker.Result packed = RowPacker.pack(table, o.withExtra(extra, busy));
+            assertTrue(packed.stream() * 1000L <= free.stream() * (1000L + extra),
+                    packed.stream() + " bytes for " + free.stream() + " at " + extra);
+            assertTrue(packed.longest() <= free.longest(), "the longest row");
+            shorter += packed.longest() < free.longest() ? 1 : 0;
+            byte[][] out = RowDecoder.decode(RowFile.read(packed.file()), 1);
+            for (int turn = 0; turn < columns; turn++) {
+                int j = busy == null ? turn : packed.order()[turn];
+                assertArrayEquals(played(table[j], unit, -1, 1), out[turn], "place " + turn);
+            }
+        }
+        assertTrue(shorter >= 8, shorter + " of 24 tables have a shorter longest row");
+    }
+
     /** Sizes of the state against those of 68k/test/emu/test_maat_rows.py. */
     @Test
     void theStateHasTheSizeOfTheRig() {
@@ -189,7 +228,12 @@ final class RowPackerTest {
             DEFAULT.at(1, 0, 8, -1), DEFAULT.at(1, 16, 16, -1), DEFAULT.at(1, 40, 16, -1),
             DEFAULT.at(1, 272, 16, -1), DEFAULT.at(1, 48, 32, -1), DEFAULT.at(1, 0, 16, 10),
             DEFAULT.at(1, 0, 16, -2), DEFAULT.at(2, 0, 16, 3), DEFAULT.withDepth(0),
-            DEFAULT.withDepth(256)}) {
+            DEFAULT.withDepth(256), DEFAULT.withWidth(0), DEFAULT.withWidth(3),
+            DEFAULT.withExtra(-1, null), DEFAULT.withExtra(1001, null),
+            DEFAULT.withExtra(0, new int[0]), DEFAULT.withExtra(0, new int[9]),
+            DEFAULT.withWidth(4), DEFAULT.at(1, 0, 16, 3).withWidth(2),
+            DEFAULT.withWidth(2).withExtra(0, new int[] {0, 0, -1, 0, 0}),
+            DEFAULT.withWidth(2).withExtra(0, new int[] {0, 0, 1_000_001, 0, 0})}) {
             assertThrows(IllegalArgumentException.class, () -> RowPacker.pack(table, o),
                     o.toString());
         }
@@ -216,14 +260,19 @@ final class RowPackerTest {
                 "a second pass of a table that ends");
     }
 
-    /** The output of each token of doc/SPEC.md 9.3 behind 32 bytes, 100 to 131. */
+    /**
+     * The output of each token of doc/SPEC.md 9.3 behind 32 bytes, 100 to 131.
+     * The loops of the last file meet after 1.6 thousand million bytes, and a
+     * reader finds in a few passes that they write the same.
+     */
     @Test
+    @Timeout(20)
     void everyTokenWritesItsUnits() {
         int[][] behind = {{131, 131, 131}, {101}, {100, 101, 102}, {131, 131, 131}, {100, 101, 102},
             {7, 7, 7}, {7, 101, 102}, {116, 117, 118}, {116, 117, 118}, {100, 101, 102},
             {130, 131, 130, 131}, {102, 103}, {100, 101, 102}, {130, 131, 130, 131}, {100, 101, 102},
             {7, 8, 7, 8, 7, 8}, {7, 8, 102, 103}, {100, 101, 102}, {100, 101, 102}, {100, 101, 102},
-            {131, 131, 131}, {193, 255}, {66, 1}, {258 & 0xFF, 131, 130, 131}};
+            {131, 131, 131}, {193, 255}, {66, 1}, {258 & 0xFF, 131, 130, 131}, {65, 65, 65}};
         int which = 0;
         for (RowFiles.Made made : RowFiles.wellFormed()) {
             byte[] out = RowDecoder.decode(RowFile.read(made.file()), 1)[0];
