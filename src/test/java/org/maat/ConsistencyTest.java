@@ -249,6 +249,8 @@ final class ConsistencyTest {
                 .matcher(Files.readString(Path.of("doc/RELEASES.md")));
         assertTrue(newest.find(), "RELEASES.md does not list a release");
         assertEquals(version, newest.group(1), "the pom's version and the newest release listed");
+        assertEquals(version, Help.version(),
+                "go/internal/help/version.txt is the release of -version");
     }
 
     /** The packers and the decoders have different terms, so each source is in one list. */

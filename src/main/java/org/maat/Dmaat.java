@@ -14,7 +14,22 @@ public final class Dmaat {
 
     private Dmaat() {}
 
+    /** The text of {@code -help}. */
+    private static final String HELP = """
+        Usage: dmaat [-rN] [-silent] < input.maat > output
+          -rN     Play a looping stream's loop N times: the whole pass, then
+                  N-1 repeats of its loop section (default 1, the pass)
+          -silent Leave the report off standard error
+          -help   This text, as do -h and --help
+          -version
+                  The release
+        The output is padded to a whole number of units, and that of a file of
+        version 5 is its columns, one after another.""";
+
     public static void main(String[] args) {
+        if (Help.printed("dmaat", HELP, args)) {
+            return;
+        }
         boolean silent = false;
         int passes = 1;
         int i = 0;
@@ -24,17 +39,11 @@ public final class Dmaat {
             } else if (args[i].startsWith("-r")) {
                 passes = Maat.number(args[i].substring(2), 1);
             } else {
-                throw error("Invalid parameter " + args[i]);
+                throw wrong("Invalid parameter " + args[i]);
             }
         }
         if (i != args.length) {
-            usage("""
-                    Usage: dmaat [-rN] [-silent] < input.maat > output
-                      -rN     Play a looping stream's loop N times: the whole pass, then
-                              N-1 repeats of its loop section (default 1, the pass)
-                      -silent Leave the report off standard error
-                    The output is padded to a whole number of units, and that of a file of
-                    version 5 is its columns, one after another.""");
+            usage(HELP);
             return;
         }
         if (!silent) {
@@ -46,7 +55,7 @@ public final class Dmaat {
         try {
             bytes = System.in.readAllBytes();
         } catch (IOException e) {
-            throw error("Cannot read standard input");
+            throw wrong("Cannot read standard input");
         }
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         int unit;
@@ -79,7 +88,7 @@ public final class Dmaat {
                 throw new IOException();
             }
         } catch (IOException e) {
-            throw error("Cannot write standard output");
+            throw wrong("Cannot write standard output");
         }
         if (!silent) {
             System.err.printf(Locale.ROOT, "Unpacked %d bytes into %s, k=%d%s%s%n", bytes.length,
@@ -92,14 +101,24 @@ public final class Dmaat {
         return count + " " + (count == 1 ? one : many);
     }
 
+    /** Reports an error in the input, and exits with 1. */
     static RuntimeException error(String message) {
+        return exit(1, message);
+    }
+
+    /** Reports a wrong flag, or a read or a write that failed, and exits with 2. */
+    static RuntimeException wrong(String message) {
+        return exit(2, message);
+    }
+
+    private static RuntimeException exit(int code, String message) {
         System.err.println("Error: " + message);
-        System.exit(1);
+        System.exit(code);
         throw new AssertionError("unreachable");
     }
 
     static void usage(String text) {
         System.err.println(text);
-        System.exit(1);
+        System.exit(2);
     }
 }

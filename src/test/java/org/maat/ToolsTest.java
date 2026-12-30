@@ -11,11 +11,11 @@ final class ToolsTest {
     @Test
     void anOutputThatCannotBeWrittenIsAnError() throws Exception {
         for (String tool : List.of("maat", "dmaat")) {
-            assertEquals(new Tools.Ran(1, "Error: Cannot write standard output\n"),
+            assertEquals(new Tools.Ran(2, "Error: Cannot write standard output\n"),
                     Tools.run(Tools.onAFullDisk(String.join(" ", Tools.java(tool))),
                             Tools.large(tool)), tool);
         }
-        assertEquals(new Tools.Ran(1, "Error: Cannot write standard output\n"),
+        assertEquals(new Tools.Ran(2, "Error: Cannot write standard output\n"),
                 Tools.run(Tools.onAFullDisk(String.join(" ", Tools.java("maat")) + " -c4 -plain"),
                         Tools.large("maat")), "maat -c4 -plain");
     }

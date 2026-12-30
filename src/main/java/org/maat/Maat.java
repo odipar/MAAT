@@ -3,6 +3,7 @@ package org.maat;
 import static org.maat.Dmaat.count;
 import static org.maat.Dmaat.error;
 import static org.maat.Dmaat.usage;
+import static org.maat.Dmaat.wrong;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -20,7 +21,59 @@ public final class Maat {
 
     private Maat() {}
 
+    /** The text of {@code -help}. */
+    private static final String HELP = """
+        Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
+                    [-busyN,N,...] [-wW] [-noadded[N]]] [-rR] [-dD] [-plain]
+                    [-silent]
+                    < input > output.maat
+          -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
+                  offsets count units, so the output is padded to a
+                  whole number of them
+          -mN     Reach: a match goes back at most N units, and a ring
+                  of N*K bytes decodes the stream (default 256/K, a
+                  ring of 256 bytes)
+          -pP     Period: a caller refills P units at a time
+          -tC     Cap: at most C tokens begin in one period (with -p)
+          -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
+                  units a call, 1 to 32 at K = 1 and to 16 at K = 2
+                  or 4; the ring of -m is at most 256 bytes
+          -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
+                  C columns of one length, one after another. K is 1 or
+                  2 (default 1), a refill of F units is 16 or 32 bytes
+                  (default 16 bytes), and without -m the ring is the
+                  best one from 64 to 256 bytes
+          -rR     Loop: after the last unit, the output continues
+                  from unit R, forever
+          -dD     Depth: at most D calls open at once; a span may
+                  contain calls where D is above 1 (default 6)
+          -plain  Leave out copies and calls
+          -pairs  Two rings a page (with -c): a ring of up to 128 bytes
+                  is for the reader of MAAT_STRIDE = 128, and without
+                  -m the best ring is that of the file with its state
+          -extraN A shorter longest row (with -c): the streams are at
+                  most N thousandths longer, 0 to 1000
+          -busyN,N,...
+                  The cycles of the caller in each row (with -c), over
+                  again from the first where the table has more rows:
+                  the packer selects the order of the columns for the
+                  shortest longest row
+          -wW     Width (with -c): a row is W bytes of each column, 1, 2
+                  or 4 (default 1)
+          -noadded[N]
+                  Leave out the added match (with -c), for the reader of
+                  MAAT_ADDED = 0, which is shorter: by N bytes, where N
+                  is there, and the file with the fewest bytes together
+                  with its reader and its state is written
+          -silent Leave the report off standard error
+          -help   This text, as do -h and --help
+          -version
+                  The release""";
+
     public static void main(String[] args) {
+        if (Help.printed("maat", HELP, args)) {
+            return;
+        }
         int unit = 0;
         int reach = -1;
         int period = 0;
@@ -81,64 +134,21 @@ public final class Maat {
             } else if (arg.startsWith("-c")) {
                 columns = number(arg.substring(2), 1);
             } else {
-                throw error("Invalid parameter " + arg);
+                throw wrong("Invalid parameter " + arg);
             }
         }
         if (i != args.length) {
-            usage("""
-                    Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
-                                [-busyN,N,...] [-wW] [-noadded[N]]] [-rR] [-dD] [-plain]
-                                [-silent]
-                                < input > output.maat
-                      -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
-                              offsets count units, so the output is padded to a
-                              whole number of them
-                      -mN     Reach: a match goes back at most N units, and a ring
-                              of N*K bytes decodes the stream (default 256/K, a
-                              ring of 256 bytes)
-                      -pP     Period: a caller refills P units at a time
-                      -tC     Cap: at most C tokens begin in one period (with -p)
-                      -fF     Fast: version 4 for 68k/MAAT_fast.S, refilled F
-                              units a call, 1 to 32 at K = 1 and to 16 at K = 2
-                              or 4; the ring of -m is at most 256 bytes
-                      -cC     Columns: version 5 for 68k/MAAT_rows.S. The input is
-                              C columns of one length, one after another. K is 1 or
-                              2 (default 1), a refill of F units is 16 or 32 bytes
-                              (default 16 bytes), and without -m the ring is the
-                              best one from 64 to 256 bytes
-                      -rR     Loop: after the last unit, the output continues
-                              from unit R, forever
-                      -dD     Depth: at most D calls open at once; a span may
-                              contain calls where D is above 1 (default 6)
-                      -plain  Leave out copies and calls
-                      -pairs  Two rings a page (with -c): a ring of up to 128 bytes
-                              is for the reader of MAAT_STRIDE = 128, and without
-                              -m the best ring is that of the file with its state
-                      -extraN A shorter longest row (with -c): the streams are at
-                              most N thousandths longer, 0 to 1000
-                      -busyN,N,...
-                              The cycles of the caller in each row (with -c), over
-                              again from the first where the table has more rows:
-                              the packer selects the order of the columns for the
-                              shortest longest row
-                      -wW     Width (with -c): a row is W bytes of each column, 1, 2
-                              or 4 (default 1)
-                      -noadded[N]
-                              Leave out the added match (with -c), for the reader of
-                              MAAT_ADDED = 0, which is shorter: by N bytes, where N
-                              is there, and the file with the fewest bytes together
-                              with its reader and its state is written
-                      -silent Leave the report off standard error""");
+            usage(HELP);
             return;
         }
         if ((period == 0) != (cap == 0)) {
-            throw error("-p and -t go together");
+            throw wrong("-p and -t go together");
         }
         if ((refill > 0 || columns > 0) && period > 0) {
-            throw error("-f and -c go without -p and -t");
+            throw wrong("-f and -c go without -p and -t");
         }
         if (!ofRows.isEmpty() && columns == 0) {
-            throw error(ofRows + " goes with -c");
+            throw wrong(ofRows + " goes with -c");
         }
         if (columns > 0) {
             rows(RowPacker.Options.DEFAULT.withDepth(depth).withPlain(plain).withPairs(pairs)
@@ -151,7 +161,7 @@ public final class Maat {
         }
         String problem = MaatFormat.checkUnit(unit);
         if (!problem.isEmpty()) {
-            throw error(problem);
+            throw wrong(problem);
         }
         if (reach < 0) {
             reach = RING / unit;
@@ -166,7 +176,7 @@ public final class Maat {
         try {
             input = System.in.readAllBytes();
         } catch (IOException e) {
-            throw error("Cannot read standard input");
+            throw wrong("Cannot read standard input");
         }
         MaatPacker.Result result;
         try {
@@ -211,7 +221,7 @@ public final class Maat {
                              int loop, boolean silent) {
         int k = unit > 0 ? unit : o.unit();
         if (!RowFile.isUnitSize(k)) {
-            throw error("unit size " + k + " is not 1 or 2");
+            throw wrong("unit size " + k + " is not 1 or 2");
         }
         o = o.at(k, reach > 0 ? times(reach, k) : 0, refill > 0 ? times(refill, k) : o.refill(),
                 loop >= 0 ? times(loop, k) : -1);
@@ -223,10 +233,10 @@ public final class Maat {
         try {
             input = System.in.readAllBytes();
         } catch (IOException e) {
-            throw error("Cannot read standard input");
+            throw wrong("Cannot read standard input");
         }
         if (columns > RowFile.COLUMNS_MOST) {
-            throw error(columns + " columns are not 1.." + RowFile.COLUMNS_MOST);
+            throw wrong(columns + " columns are not 1.." + RowFile.COLUMNS_MOST);
         }
         if (input.length % columns != 0) {
             throw error(input.length + " bytes are not " + columns + " columns of one length");
@@ -275,7 +285,7 @@ public final class Maat {
                 throw new IOException();
             }
         } catch (IOException e) {
-            throw error("Cannot write standard output");
+            throw wrong("Cannot write standard output");
         }
     }
 
@@ -298,13 +308,13 @@ public final class Maat {
         } catch (NumberFormatException e) {
             // reported below
         }
-        throw error("Invalid parameter value " + text);
+        throw wrong("Invalid parameter value " + text);
     }
 
     /** The value of a flag in units as a count of bytes, which has to fit in 32 bits. */
     private static int times(int value, int unit) {
         if (value > Integer.MAX_VALUE / unit) {
-            throw error("Invalid parameter value " + value);
+            throw wrong("Invalid parameter value " + value);
         }
         return value * unit;
     }

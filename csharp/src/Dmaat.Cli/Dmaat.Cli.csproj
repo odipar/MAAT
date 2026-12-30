@@ -6,5 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Maat/Maat.csproj" />
+    <Compile Include="../Cli/Help.cs" />
+    <!-- the release, for -version -->
+    <EmbeddedResource Include="../../../go/internal/help/version.txt" LogicalName="version.txt" />
   </ItemGroup>
 </Project>

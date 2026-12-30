@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/odipar/maat/go/internal/help"
 	"github.com/odipar/maat/go/maat"
 )
 
@@ -18,17 +19,31 @@ const usage = `Usage: dmaat [-rN] [-silent] < input.maat > output
   -rN     Play a looping stream's loop N times: the whole pass, then
           N-1 repeats of its loop section (default 1, the pass)
   -silent Leave the report off standard error
+  -help   This text, as do -h and --help
+  -version
+          The release
 The output is padded to a whole number of units, and that of a file of
 version 5 is its columns, one after another.`
 
+// fail reports an error in the input, and exits with 1.
 func fail(message string) {
 	fmt.Fprintln(os.Stderr, "Error: "+message)
 	os.Exit(1)
 }
 
+// wrong reports a wrong flag, or a read or a write that failed, and exits
+// with 2.
+func wrong(message string) {
+	fmt.Fprintln(os.Stderr, "Error: "+message)
+	os.Exit(2)
+}
+
 func main() {
 	silent, passes := false, 1
 	args := os.Args[1:]
+	if help.Printed("dmaat", usage, args) {
+		return
+	}
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		switch {
@@ -37,16 +52,16 @@ func main() {
 		case strings.HasPrefix(args[i], "-r"):
 			value, err := strconv.ParseInt(args[i][2:], 10, 32)
 			if err != nil || value < 1 {
-				fail("Invalid parameter value " + args[i][2:])
+				wrong("Invalid parameter value " + args[i][2:])
 			}
 			passes = int(value)
 		default:
-			fail("Invalid parameter " + args[i])
+			wrong("Invalid parameter " + args[i])
 		}
 	}
 	if i != len(args) {
 		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(1)
+		os.Exit(2)
 	}
 	if !silent {
 		fmt.Fprintf(os.Stderr, "DMAAT: a byte-coded LZ unpacker, format versions %d to %d, by Robbert van Dalen\n",
@@ -54,7 +69,7 @@ func main() {
 	}
 	in, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		fail("Cannot read standard input")
+		wrong("Cannot read standard input")
 	}
 	var out []byte
 	unit, looping := 0, ""
@@ -86,7 +101,7 @@ func main() {
 		}
 	}
 	if _, err := os.Stdout.Write(out); err != nil {
-		fail("Cannot write standard output")
+		wrong("Cannot write standard output")
 	}
 	if !silent {
 		bytesWord := "bytes"

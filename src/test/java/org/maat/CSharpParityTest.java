@@ -113,6 +113,17 @@ final class CSharpParityTest {
         }
     }
 
+    @Test
+    void theHelpAndTheReleaseAreTheSameInBothTrees() throws Exception {
+        for (String tool : List.of("maat", "dmaat")) {
+            for (String flag : Tools.PRINTING) {
+                assertEquals(Tools.printed(Tools.java(tool), flag),
+                        Tools.printed(List.of("dotnet", built.resolve(tool + ".dll").toString()),
+                                flag), tool + " " + flag);
+            }
+        }
+    }
+
     /** The exit status of {@code tool} on {@code input}. */
     private static int status(String tool, byte[] input) throws IOException, InterruptedException {
         Process ran = new ProcessBuilder(List.of("dotnet", built.resolve(tool + ".dll").toString(), "-silent")).start();
@@ -125,7 +136,7 @@ final class CSharpParityTest {
 
     /**
      * Command lines, files with a wrong size, and streams that cannot be read
-     * or written: both trees print the same line and exit with 1.
+     * or written: both trees print the same line and exit with the same code.
      */
     @Test
     void everyErrorIsTheSameInBothTrees() throws Exception {
@@ -138,9 +149,9 @@ final class CSharpParityTest {
         }
         for (String tool : List.of("maat", "dmaat")) {
             String command = "dotnet '" + built.resolve(tool + ".dll") + "' -silent";
-            assertEquals(new Tools.Ran(1, "Error: Cannot read standard input\n"),
+            assertEquals(new Tools.Ran(2, "Error: Cannot read standard input\n"),
                     Tools.run(List.of("sh", "-c", command + " < ."), new byte[0]), tool);
-            assertEquals(new Tools.Ran(1, "Error: Cannot write standard output\n"),
+            assertEquals(new Tools.Ran(2, "Error: Cannot write standard output\n"),
                     Tools.run(Tools.onAFullDisk(command), Tools.large(tool)), tool);
         }
     }
