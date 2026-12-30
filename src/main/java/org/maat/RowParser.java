@@ -577,7 +577,7 @@ final class RowParser {
             }
             literal(p, q, fresh, source(l.skips[q + 1], 0), 1);
         }
-        for (int k = 4 * q; k < 4 * q + 4; k++) {
+        for (int k = 4 * q; cost.added && k < 4 * q + 4; k++) {
             attempt(p, q, fresh, RowCost.ADDED, l.adds[k] & 0xFF, l.sums[k], 2,
                     Math.min(codes.addMost(), l.adds[k] >> 8), 0);
         }
@@ -1235,6 +1235,11 @@ final class RowParser {
     /** The calls among them. */
     int callCount() {
         return (int) tokens.stream().filter(t -> t.token().kind() == RowCost.CALL).count();
+    }
+
+    /** The added matches among them. */
+    int addedCount() {
+        return (int) tokens.stream().filter(t -> t.token().kind() == RowCost.ADDED).count();
     }
 
     /** The most frames open at once. */

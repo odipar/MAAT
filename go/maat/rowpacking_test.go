@@ -49,6 +49,9 @@ func inRounds(t *testing.T, rnd *rand.Rand, table [][]byte, o RowOptions) RowRes
 	}
 	for left := first.Left(); ; {
 		r := open()
+		if left > 0 && r.Jobs() == 0 && o.Shorter > 0 {
+			left = 0 // the file does not have the added match
+		}
 		if r.Left() != left {
 			t.Fatalf("%+v: %d jobs left, not %d", o, r.Left(), left)
 		}
@@ -73,8 +76,8 @@ func inRounds(t *testing.T, rnd *rand.Rand, table [][]byte, o RowOptions) RowRes
 
 // TestRoundsPackTheSame packs tables in rounds and at once: both units and
 // refills, a ring of the options and the one of the least price, one ring a
-// page and two, with and without calls, and loops longer than the ring and in
-// it.
+// page and two, with and without calls, loops longer than the ring and in it,
+// and for a reader that is shorter without the added match.
 func TestRoundsPackTheSame(t *testing.T) {
 	rnd := rand.New(rand.NewSource(11))
 	for i := range 48 {
@@ -91,6 +94,9 @@ func TestRoundsPackTheSame(t *testing.T) {
 				o.Loop = max(0, rows-1-rnd.Intn(200))
 			}
 			o.Loop -= o.Loop % o.Unit
+		}
+		if i%2 == 0 {
+			o.Shorter = 1 + rnd.Intn(500)
 		}
 		if i%5 == 2 || i%5 == 3 {
 			o.Extra = 1 + rnd.Intn(30)

@@ -4,7 +4,7 @@
 // the packer counts go to standard error.
 //
 //	pack5 [-cN] [-kK] [-nN] [-fF] [-rR] [-wW] [-dD] [-passesN] [-plain] [-pairs]
-//	      [-noadded] [-extraN] [-widthN] [-busyN,N,...]
+//	      [-noadded[N]] [-extraN] [-widthN] [-busyN,N,...]
 //
 // -c is the number of columns, -k the unit size, -n the ring and -f the
 // refill in bytes, and -r the byte of a column where the loop begins. -extra
@@ -30,8 +30,8 @@ func main() {
 	fields := []struct {
 		name string
 		at   *int
-	}{{"-passes", &o.Passes}, {"-c", &columns}, {"-k", &o.Unit}, {"-n", &o.Ring}, {"-f", &o.Refill},
-		{"-r", &o.Loop}, {"-width", &o.Width}, {"-w", &o.Weight}, {"-d", &o.Depth},
+	}{{"-passes", &o.Passes}, {"-c", &columns}, {"-k", &o.Unit}, {"-noadded", &o.Shorter}, {"-n", &o.Ring},
+		{"-f", &o.Refill}, {"-r", &o.Loop}, {"-width", &o.Width}, {"-w", &o.Weight}, {"-d", &o.Depth},
 		{"-extra", &o.Extra}}
 	var busy []int
 arguments:

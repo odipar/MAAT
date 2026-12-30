@@ -6,7 +6,7 @@ using Maat;
 
 const string usage = """
 Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
-            [-busyN,N,...] [-wW] [-noadded]] [-rR] [-dD] [-plain]
+            [-busyN,N,...] [-wW] [-noadded[N]]] [-rR] [-dD] [-plain]
             [-silent]
             < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
@@ -42,9 +42,11 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
           shortest longest row
   -wW     Width (with -c): a row is W bytes of each column, 1, 2
           or 4 (default 1)
-  -noadded
+  -noadded[N]
           Leave out the added match (with -c), for the reader of
-          MAAT_ADDED = 0, which is shorter
+          MAAT_ADDED = 0, which is shorter: by N bytes, where N
+          is there, and the file with the fewest bytes together
+          with its reader and its state is written
   -silent Leave the report off standard error
 """;
 
@@ -56,6 +58,7 @@ int unit = 0, reach = -1, period = 0, capped = 0, loop = -1, depth = MaatPacker.
 int refill = 0, columns = 0, extra = 0, width = 1;
 int[]? busy = null;
 bool plain = false, pairs = false, silent = false, noAdded = false;
+int shorter = 0;
 string ofRows = "";
 int i = 0;
 for (; i < args.Length && args[i].StartsWith('-'); i++)
@@ -76,6 +79,10 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     else if (arg == "-noadded")
     {
         (noAdded, ofRows) = (true, "-noadded");
+    }
+    else if (arg.StartsWith("-noadded", StringComparison.Ordinal))
+    {
+        (shorter, ofRows) = (Number(arg[8..], 1), "-noadded");
     }
     else if (arg.StartsWith("-extra", StringComparison.Ordinal))
     {
@@ -223,7 +230,7 @@ int Rows()
     RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? Times(reach, k) : 0,
             Refill: refill > 0 ? Times(refill, k) : 16, Loop: loop >= 0 ? Times(loop, k) : -1,
             Depth: depth, Plain: plain, Pairs: pairs, Extra: extra, Width: width,
-            NoAdded: noAdded);
+            NoAdded: noAdded, Shorter: shorter);
     if (!silent)
     {
         Console.Error.WriteLine($"MAAT: a byte-coded LZ packer, format version {RowFile.Version}, by Robbert van Dalen");

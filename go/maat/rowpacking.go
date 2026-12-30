@@ -26,6 +26,7 @@ type RowPacking struct {
 	pass    int        // the passes written
 	before  *rowParser // the last of them
 	kept    rowPacked  // the cheapest of them
+	first   rowPacked  // the cheapest with the added match, where others follow
 }
 
 // NewRowPacking is the packing of a table before its first round. It reads
@@ -106,9 +107,13 @@ func (r *RowPacking) Jobs() int {
 	return 0
 }
 
-// Left is the number of jobs of the next round and of the rounds behind it.
+// Left is the most jobs of the next round and of the rounds behind it. The
+// rounds without the added match are left out where the file does not have it.
 func (r *RowPacking) Left() int {
 	left := (r.o.Passes - r.pass) * len(r.columns)
+	if r.o.Shorter > 0 && !r.o.NoAdded && r.pass < r.o.Passes {
+		left += r.passesAgain() * len(r.columns)
+	}
 	if r.o.Ring == 0 {
 		left += r.Jobs()
 	}
@@ -243,11 +248,38 @@ func (r *RowPacking) Next(outputs [][]byte) error {
 		}
 		c.written(l, plans)
 		return nil
-	}); err != nil || !shortens {
+	}); err != nil {
 		return err
 	}
-	r.shorten(columns, last)
+	if shortens {
+		r.shorten(columns, last)
+	}
+	r.again()
 	return nil
+}
+
+// again begins the passes without the added match, where the options are for
+// the shorter reader and the passes written end with that token in the file.
+func (r *RowPacking) again() {
+	if r.pass == r.o.Passes && r.o.Shorter > 0 && !r.o.NoAdded && r.kept.added > 0 {
+		r.first, r.kept = r.kept, rowPacked{price: never}
+		r.o.NoAdded = true
+		r.o.Passes += r.passesAgain()
+		if r.o.Plain {
+			r.before = nil
+		}
+	}
+}
+
+// passesAgain is the passes without the added match behind those with it. The
+// first of them is planned with the calls of the last pass before, so two of
+// them end at files as short as those of all the passes.
+func (r *RowPacking) passesAgain() int { return when(r.o.Plain, 1) + when(!r.o.Plain, 2) }
+
+// size is the bytes of the streams and of the state of a reader.
+func (r *RowPacking) size(p *rowPacked) int {
+	return len(p.stream) + RowStateBytes(len(r.columns), p.depth, r.o.Refill, r.o.Ring,
+		r.o.stride(r.o.Ring))
 }
 
 // matched is the columns with the matches of their units.
@@ -297,6 +329,9 @@ func (r *RowPacking) Result() (RowResult, error) {
 		return RowResult{}, fmt.Errorf("a packing with %d jobs left", r.Left())
 	}
 	o, p, n := r.o, r.kept, len(r.columns)
+	if len(r.first.stream) > 0 && r.size(&r.first)+o.Shorter < r.size(&p) {
+		p = r.first
+	}
 	f := RowFile{Unit: o.Unit, Size: PaddedLength(len(r.columns[0]), o.Unit), Loop: o.Loop,
 		Ring: o.Ring, Refill: o.Refill, Depth: p.depth, Starts: make([]int, n)}
 	order, columns := make([]int, n), make([][]byte, n)
@@ -314,7 +349,7 @@ func (r *RowPacking) Result() (RowResult, error) {
 
 // rowStateVersion is the version of the state, the first number in it. It
 // goes up with each change of the fields below.
-const rowStateVersion = 3
+const rowStateVersion = 4
 
 // MarshalBinary returns the state between two rounds, for a program of the
 // same version.
@@ -403,7 +438,7 @@ func (s *rowState) options(o *RowOptions) {
 	plain, pairs, lacks := when(o.Plain, 1), when(o.Pairs, 1), when(o.NoAdded, 1)
 	rows := len(o.Busy) + when(o.Busy == nil, -1)
 	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
-		&o.Passes, &plain, &pairs, &lacks, &o.Extra, &o.Width, &rows} {
+		&o.Passes, &plain, &pairs, &lacks, &o.Extra, &o.Width, &o.Shorter, &rows} {
 		number(s, n)
 	}
 	if s.reads {
@@ -414,21 +449,23 @@ func (s *rowState) options(o *RowOptions) {
 	}
 }
 
-// packing is the state of a packing: the options and the columns, the pass
+// packing is the state of a packing: the options and the columns, the passes
 // kept, and the tokens of the last pass.
 func (s *rowState) packing(r *RowPacking) {
-	k := &r.kept
 	s.options(&r.o)
-	for _, n := range []*int{&r.pass, &k.tokens, &k.calls, &k.depth, &k.cycles, &k.price,
-		&k.longest} {
-		number(s, n)
-	}
+	number(s, &r.pass)
 	list(s, &r.columns, s.bytes)
 	list(s, &r.order, func(j *int) { number(s, j) })
-	s.bytes(&k.stream)
-	list(s, &k.starts, func(at *int) { number(s, at) })
-	list(s, &k.turns, func(turn *int) { number(s, turn) })
-	if r.pass == 0 || r.Jobs() == 0 {
+	for _, k := range []*rowPacked{&r.kept, &r.first} {
+		for _, n := range []*int{&k.tokens, &k.calls, &k.added, &k.depth, &k.cycles, &k.price,
+			&k.longest} {
+			number(s, n)
+		}
+		s.bytes(&k.stream)
+		list(s, &k.starts, func(at *int) { number(s, at) })
+		list(s, &k.turns, func(turn *int) { number(s, turn) })
+	}
+	if r.pass == 0 || r.Jobs() == 0 || r.o.Plain { // without calls, a pass does not read them
 		return
 	}
 	if s.reads {

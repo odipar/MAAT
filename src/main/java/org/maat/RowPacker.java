@@ -24,6 +24,13 @@ public final class RowPacker {
     /** The passes of the defaults. */
     public static final int PASSES = 4;
 
+    /**
+     * The passes without the added match behind those with it. The first of
+     * them is planned with the calls of the last pass before, so two of them
+     * end at files as short as those of all the passes.
+     */
+    private static final int PASSES_AGAIN = 2;
+
     /** The most of {@link Options#extra}. */
     public static final int EXTRA_MOST = 1000;
 
@@ -74,6 +81,11 @@ public final class RowPacker {
      * @param added  whether a file can have the added match. Without it the
      *               file is for the reader's build of MAAT_ADDED = 0, which
      *               is shorter
+     * @param shorter the bytes of that difference, for a caller that has the
+     *               reader and one table: a file with the added match is then
+     *               packed again without it, at the same ring, and the file is
+     *               the one of the least bytes with its reader and its state.
+     *               At 0 the file can have the added match
      * @param extra  the most bytes that a shorter longest row may add to the
      *               streams, in thousandths of them
      * @param busy   the cycles of the caller in each row, beside the call of
@@ -82,7 +94,7 @@ public final class RowPacker {
      */
     public record Options(int unit, int ring, int refill, int loop, int weight, int depth,
                           int tries, int passes, boolean plain, boolean pairs, boolean added,
-                          int extra, int @Nullable [] busy, int width) {
+                          int shorter, int extra, int @Nullable [] busy, int width) {
 
         /**
          * k = 1, a refill of 16 bytes and the ring length of the least price,
@@ -90,35 +102,47 @@ public final class RowPacker {
          */
         public static final Options DEFAULT =
                 new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false, true, 0,
-                        null, 1);
+                        0, null, 1);
 
         /** These options at a unit size, a ring, a refill and a loop point. */
         public Options at(int unit, int ring, int refill, int loop) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, added, extra, busy, width);
+                    pairs, added, shorter, extra, busy, width);
         }
 
         public Options withDepth(int value) {
             return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain,
-                    pairs, added, extra, busy, width);
+                    pairs, added, shorter, extra, busy, width);
         }
 
         /** These options without calls, where {@code value} is true. */
         public Options withPlain(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value,
-                    pairs, added, extra, busy, width);
+                    pairs, added, shorter, extra, busy, width);
         }
 
         /** These options with two rings a page, where {@code value} is true. */
         public Options withPairs(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    value, added, extra, busy, width);
+                    value, added, shorter, extra, busy, width);
         }
 
         /** These options with the added match, where {@code value} is true. */
         public Options withAdded(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, value, extra, busy, width);
+                    pairs, value, shorter, extra, busy, width);
+        }
+
+        /** These options for a reader so many bytes shorter without the added match. */
+        public Options withShorter(int value) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    pairs, added, value, extra, busy, width);
+        }
+
+        /** These options for the passes without the added match behind those with it. */
+        private Options again() {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, PASSES_AGAIN, plain,
+                    pairs, false, 0, extra, busy, width);
         }
 
         /**
@@ -127,13 +151,13 @@ public final class RowPacker {
          */
         public Options withExtra(int value, int @Nullable [] cycles) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, added, value, cycles, width);
+                    pairs, added, shorter, value, cycles, width);
         }
 
         /** These options with rows of so many bytes of each column. */
         public Options withWidth(int value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, added, extra, busy, value);
+                    pairs, added, shorter, extra, busy, value);
         }
 
         /** Whether the packer looks for a shorter longest row. */
@@ -171,6 +195,9 @@ public final class RowPacker {
             }
             if (extra < 0 || extra > EXTRA_MOST) {
                 return extra + " thousandths more bytes are not 0.." + EXTRA_MOST;
+            }
+            if (shorter < 0) {
+                return "a reader that is " + shorter + " bytes shorter";
             }
             if (busy != null && busy.length != size / width) {
                 return "the cycles of " + busy.length + " rows are not those of a column of "
@@ -309,16 +336,40 @@ public final class RowPacker {
      * tokens of the columns before it, in passes: each pass after the first
      * is planned with the calls of the pass before, and the cheapest is kept.
      * The end token follows the streams of a table without a loop. Behind the
-     * passes comes the search for a shorter longest row.
+     * passes comes the search for a shorter longest row, and behind that the
+     * passes without the added match, where the options are for the shorter
+     * reader.
      */
     private static RowLongest.Try pack(int[][] units, Options o, int ring, int loop, int size) {
         RowParser matcher = new RowParser(o, ring);
         RowParser.Column[] columns = Arrays.stream(units).parallel()
                 .map(column -> matcher.column(column, loop)).toArray(RowParser.Column[]::new);
+        Passes first = passes(columns, o, ring, loop, size, null);
+        if (o.shorter() == 0 || !o.added() || first.packed.parser.addedCount() == 0) {
+            return first.packed;
+        }
+        RowLongest.Try other = passes(columns, o.again(), ring, loop, size,
+                o.plain() ? null : first.last).packed;
+        return bytes(first.packed, o, ring) + o.shorter() < bytes(other, o, ring)
+                ? first.packed : other;
+    }
+
+    /** The bytes of the streams and of the state of a reader. */
+    private static int bytes(RowLongest.Try packed, Options o, int ring) {
+        RowParser p = packed.parser;
+        return p.stream.size() + RowFile.stateBytes(packed.turns.length, p.frames(), o.refill(),
+                ring, o.stride(ring));
+    }
+
+    /** The table of some passes, and the last of them. */
+    private record Passes(RowLongest.Try packed, RowParser last) {}
+
+    /** The passes of the options. The first is planned with the calls of {@code before}. */
+    private static Passes passes(RowParser.Column[] columns, Options o, int ring, int loop,
+                                 int size, @Nullable RowParser before) {
         int passes = o.plain() ? 1 : o.passes();
         RowParser[] last = new RowParser[columns.length]; // the plans of the last pass
         RowParser kept = null;
-        RowParser before = null;
         for (int pass = 0; pass < passes; pass++) {
             RowParser parser = new RowParser(o, ring);
             Deque<ForkJoinTask<RowParser>> plans = new ArrayDeque<>();
@@ -346,7 +397,7 @@ public final class RowPacker {
         }
         RowLongest rows = new RowLongest(o, ring, columns, size);
         RowLongest.Try packed = rows.rows(kept);
-        return o.shortens() ? rows.shorten(packed, before, last) : packed;
+        return new Passes(o.shortens() ? rows.shorten(packed, before, last) : packed, before);
     }
 
     /**

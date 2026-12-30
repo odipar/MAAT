@@ -531,7 +531,7 @@ internal sealed partial class RowParser
             }
             Literal(p, q, fresh, new Source(l.Skips[q + 1], 0), 1);
         }
-        foreach (Source s in l.Adds(q))
+        foreach (Source s in cost.Added ? l.Adds(q) : [])
         {
             Attempt(p, q, fresh, new RowToken(RowKind.Added, 0, s.Off, s.Add), 2,
                     Math.Min(codes.AddMost, s.N));
@@ -1001,6 +1001,9 @@ internal sealed partial class RowParser
 
     /// <summary>The calls among them.</summary>
     internal int CallCount => tokens.Count(t => t.Token.Kind == RowKind.Call);
+
+    /// <summary>The added matches among them.</summary>
+    internal int AddedCount => tokens.Count(t => t.Token.Kind == RowKind.Added);
 
     /// <summary>The most frames open at once.</summary>
     internal int Frames()

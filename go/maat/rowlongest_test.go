@@ -326,7 +326,8 @@ func TestTheRowsOfTheFirstPlays(t *testing.T) {
 			t.Fatalf("%+v: %v", o, err)
 		}
 		r.o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		columns, plans := r.passes()
+		columns := r.matched()
+		plans := r.passes(columns)
 		s := r.turnsOf(columns)
 		play, again := (columns[0].loop.end-columns[0].loop.first)*o.Unit/o.Width, 1
 		for again*play%s.period != 0 {

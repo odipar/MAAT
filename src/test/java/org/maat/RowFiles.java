@@ -110,6 +110,10 @@ final class RowFiles {
                 table(random, 8, 700)));
         out.add(new Table(List.of("-c20", "-f32", "-extra20", "-noadded"),
                 table(random, 20, 500)));
+        out.add(new Table(List.of("-c4", "-pairs", "-noadded200"), table(random, 4, 900)));
+        out.add(new Table(List.of("-c6", "-k2", "-r120", "-noadded9000", busy(random, 350)),
+                table(random, 6, 700)));
+        out.add(new Table(List.of("-c5", "-plain", "-noadded300"), table(random, 5, 600)));
         return out;
     }
 

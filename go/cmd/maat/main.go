@@ -14,7 +14,7 @@ import (
 )
 
 const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
-            [-busyN,N,...] [-wW] [-noadded]] [-rR] [-dD] [-plain]
+            [-busyN,N,...] [-wW] [-noadded[N]]] [-rR] [-dD] [-plain]
             [-silent]
             < input > output.maat
   -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
@@ -50,9 +50,11 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-ext
           shortest longest row
   -wW     Width (with -c): a row is W bytes of each column, 1, 2
           or 4 (default 1)
-  -noadded
+  -noadded[N]
           Leave out the added match (with -c), for the reader of
-          MAAT_ADDED = 0, which is shorter
+          MAAT_ADDED = 0, which is shorter: by N bytes, where N
+          is there, and the file with the fewest bytes together
+          with its reader and its state is written
   -silent Leave the report off standard error`
 
 func fail(message string) {
@@ -99,7 +101,7 @@ func main() {
 	unit, reach, period, capped, loop := 0, -1, 0, 0, -1
 	depth, refill, columns := maat.Depth, 0, 0
 	plain, pairs, silent, noAdded := false, false, false, false
-	extra, width, busy, ofRows := 0, 1, []int(nil), ""
+	extra, width, shorter, busy, ofRows := 0, 1, 0, []int(nil), ""
 	args := os.Args[1:]
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
@@ -113,6 +115,8 @@ func main() {
 			pairs, ofRows = true, "-pairs"
 		case arg == "-noadded":
 			noAdded, ofRows = true, "-noadded"
+		case strings.HasPrefix(arg, "-noadded"):
+			shorter, ofRows = number(arg[8:], 1), "-noadded"
 		case strings.HasPrefix(arg, "-extra"):
 			extra, ofRows = number(arg[6:], 0), "-extra"
 		case strings.HasPrefix(arg, "-busy"):
@@ -158,7 +162,7 @@ func main() {
 	if columns > 0 {
 		o := maat.DefaultRowOptions()
 		o.Depth, o.Plain, o.Pairs, o.Extra, o.Width, o.Busy = depth, plain, pairs, extra, width, busy
-		o.NoAdded = noAdded
+		o.NoAdded, o.Shorter = noAdded, shorter
 		rows(o, columns, unit, reach, refill, loop, silent)
 		return
 	}

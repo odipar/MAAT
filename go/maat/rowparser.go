@@ -446,7 +446,11 @@ func (c *rowParser) tokensAt(l *rowColumn, p *rowPlan, q, fresh int) {
 		c.literal(p, q, fresh, m[4], int(max(near, m[2].n, m[3].n))+1)
 		c.literal(p, q, fresh, rowSource{n: l.skips[q+1]}, 1)
 	}
-	for _, m := range l.adds[q] {
+	adds := l.adds[q][:]
+	if !c.added {
+		adds = nil
+	}
+	for _, m := range adds {
 		c.span(p, q, fresh, rowToken{kind: rowAdded, off: int32(m.off), add: int32(m.add)}, 2,
 			min(c.codes.addMost, int(m.n)), 0)
 	}

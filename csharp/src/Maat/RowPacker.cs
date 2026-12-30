@@ -18,6 +18,11 @@ public static class RowPacker
     /// once.</summary>
     private const int Plans = 4;
 
+    /// <summary>The passes without the added match behind those with it. The
+    /// first of them is planned with the calls of the last pass before, so two
+    /// of them end at files as short as those of all the passes.</summary>
+    private const int PassesAgain = 2;
+
     /// <summary>At most Plans jobs at once.</summary>
     internal static readonly ParallelOptions AtOnce = new() { MaxDegreeOfParallelism = Plans };
 
@@ -34,7 +39,11 @@ public static class RowPacker
     /// call is tried at, and Passes the passes of the parse, each planned with
     /// the calls the pass before found. Plain leaves the calls out. NoAdded
     /// leaves the added match out, for the reader's build of MAAT_ADDED = 0,
-    /// which is shorter.
+    /// which is shorter. Shorter is the bytes of that difference, for a caller
+    /// that has the reader and one table: a file with the added match is then
+    /// packed again without it, at the same ring, and the file is the one of
+    /// the least bytes with its reader and its state. At 0 the file can have
+    /// the added match.
     ///
     /// Pairs is for a table whose reader has a state for it alone: a ring of
     /// up to RowFile.PairMost bytes is one of two in a page, which is the
@@ -53,7 +62,7 @@ public static class RowPacker
     public sealed record Options(int Unit = 1, int Ring = 0, int Refill = 16, int Loop = -1,
             int Weight = 160, int Depth = 6, int Tries = 64, int Passes = 4, bool Plain = false,
             bool Pairs = false, int[]? Busy = null, int Extra = 0, int Width = 1,
-            bool NoAdded = false)
+            bool NoAdded = false, int Shorter = 0)
     {
         /// <summary>The bytes from one ring to the next in the reader of a
         /// file, at a ring of so many bytes.</summary>
@@ -96,6 +105,10 @@ public static class RowPacker
             if (Extra is < 0 or > ExtraMost)
             {
                 return $"{Extra} thousandths more bytes are not 0..{ExtraMost}";
+            }
+            if (Shorter < 0)
+            {
+                return $"a reader that is {Shorter} bytes shorter";
             }
             if (Busy != null && Busy.Length != size / Width)
             {
@@ -227,9 +240,29 @@ public static class RowPacker
     {
         RowParser matcher = new(o, ring);
         RowParser.Column[] columns = [.. units.Select(column => matcher.Matched(column, loop))];
+        (RowTurns.Try first, RowParser last) = Written(columns, o, ring, loop, size, null);
+        if (o.Shorter == 0 || o.NoAdded || first.Parser.AddedCount == 0)
+        {
+            return first;
+        }
+        Options again = o with { NoAdded = true, Passes = PassesAgain };
+        (RowTurns.Try other, _) = Written(columns, again, ring, loop, size, o.Plain ? null : last);
+        return Bytes(first, o, ring) + o.Shorter < Bytes(other, o, ring) ? first : other;
+    }
+
+    /// <summary>The bytes of the streams and of the state of a
+    /// reader.</summary>
+    private static int Bytes(RowTurns.Try packed, Options o, int ring) => packed.Parser.Stream.Count
+            + RowFile.StateBytes(packed.Turns.Length, packed.Parser.Frames(), o.Refill, ring,
+                    o.Stride(ring));
+
+    /// <summary>The table of the passes of the options, and the last of them.
+    /// The first is planned with the calls of before.</summary>
+    private static (RowTurns.Try Packed, RowParser Last) Written(RowParser.Column[] columns,
+            Options o, int ring, int loop, int size, RowParser? before)
+    {
         int passes = o.Plain ? 1 : o.Passes;
         RowParser? kept = null;
-        RowParser? before = null;
         Stack<RowParser.Plan[]> written = []; // the plans of written columns, for the next ones
         RowParser.Plan[][] last = new RowParser.Plan[columns.Length][]; // those of the last pass
         for (int pass = 0; pass < passes; pass++)
@@ -267,7 +300,7 @@ public static class RowPacker
         }
         RowTurns turns = new(o, ring, columns, size);
         RowTurns.Try packed = turns.Rows(kept);
-        return o.Shortens ? turns.Shorten(packed, before, last) : packed;
+        return (o.Shortens ? turns.Shorten(packed, before, last) : packed, before);
     }
 
     /// <summary>Reads a file back: three passes of a loop against the columns,

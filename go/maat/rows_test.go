@@ -519,3 +519,45 @@ func TestWithoutAddedMatches(t *testing.T) {
 		t.Fatalf("%d of 24 files have an added match", some)
 	}
 }
+
+// TestShorterPacksTheLeastBytes packs tables for a reader that is shorter
+// without the added match: a file with that token is the one of the default
+// options, and a file without it is at most that difference longer, both with
+// their states.
+func TestShorterPacksTheLeastBytes(t *testing.T) {
+	rnd := rand.New(rand.NewSource(31))
+	with, without := 0, 0
+	for i := range 24 {
+		o := DefaultRowOptions()
+		o.Unit, o.Pairs, o.Plain = 1+i&1, i%3 == 1, i%7 == 3
+		columns := rowTable(rnd, 4, 400)
+		size := func(o RowOptions) (int, bool) {
+			packed, err := PackRows(columns, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, _ := ReadRows(packed.File)
+			added, err := f.Added()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(packed.File) + RowStateBytes(len(columns), f.Depth, f.Refill, f.Ring,
+				packed.Stride), added
+		}
+		first, added := size(o)
+		o.Shorter = 1 + rnd.Intn(60)
+		least, has := size(o)
+		switch {
+		case has && (least != first || !added), !added && least != first,
+			added && !has && least > first+o.Shorter:
+			t.Fatalf("%+v: %d bytes, %v, and %d, %v", o, first, added, least, has)
+		case has:
+			with++
+		case added:
+			without++
+		}
+	}
+	if with < 3 || without < 3 {
+		t.Fatalf("%d files keep the added match and %d do not", with, without)
+	}
+}
