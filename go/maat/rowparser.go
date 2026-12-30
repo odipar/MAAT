@@ -171,7 +171,7 @@ type rowParser struct {
 // column 0.
 func newRowParser(o RowOptions, ring int) *rowParser {
 	at := func(half rowHalf) *rowCost {
-		return newRowCost(o.Unit, o.Refill/o.Unit, ring/o.Unit, half)
+		return newRowCost(o.Unit, o.Refill/o.Unit, ring/o.Unit, half, !o.NoAdded)
 	}
 	c := &rowParser{codes: rowCodesAt(o.Unit), weight: o.Weight, depth: o.Depth, tries: o.Tries,
 		calls: !o.Plain, index: map[uint32][]int32{}}
@@ -308,8 +308,11 @@ func (c *rowParser) addAt(l *rowColumn, i, off int) (n int, by int16) {
 
 // findAdds is the longest added match of the units from from up to to, in four
 // classes: whether the source passes the ring's end, and whether its offset is
-// slow.
+// slow. It leaves them empty where the options leave the added match out.
 func (c *rowParser) findAdds(l *rowColumn, from, to int) {
+	if !c.added {
+		return
+	}
 	for off := 1; off < c.ring && off < l.end; off++ {
 		n, by := c.addAt(l, to, off)
 		slow := when(c.slow(off), 2)

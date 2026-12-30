@@ -351,10 +351,12 @@ final class RowParser {
         int units = ring / o.unit();
         int turn = o.refill() / o.unit();
         if (o.stride(ring) == RowFile.PAIR_MOST) {
-            halves = new RowCost[] {new RowCost(o.unit(), turn, units, RowCost.Half.FIRST),
-                    new RowCost(o.unit(), turn, units, RowCost.Half.SECOND)};
+            halves = new RowCost[] {new RowCost(o.unit(), turn, units, RowCost.Half.FIRST,
+                    o.added()),
+                    new RowCost(o.unit(), turn, units, RowCost.Half.SECOND,
+                            o.added())};
         } else {
-            RowCost whole = new RowCost(o.unit(), turn, units, RowCost.Half.WHOLE);
+            RowCost whole = new RowCost(o.unit(), turn, units, RowCost.Half.WHOLE, o.added());
             halves = new RowCost[] {whole, whole};
         }
         cost = halves[0];
@@ -451,11 +453,15 @@ final class RowParser {
 
     /**
      * The longest added match of every unit in four classes: whether the
-     * source passes the ring's end, and whether its offset is slow.
+     * source passes the ring's end, and whether its offset is slow. There
+     * are none where the options leave the added match out.
      */
     private void findAdds(Column l) {
         l.adds = new int[4 * (l.end + 1)];
         l.sums = new short[4 * (l.end + 1)];
+        if (!cost.added) {
+            return;
+        }
         for (int off = 1; off < cost.ring && off < l.end; off++) {
             int n = 0;
             int by = 0;

@@ -35,7 +35,8 @@ const (
 // The parse finds the least price: Weight cycles a byte, plus the cycles of
 // the reader. Depth is the most calls open at once, Tries the tokens a call
 // is tried at, and Passes the passes of the parse, each planned with the
-// calls the pass before found. Plain leaves the calls out.
+// calls the pass before found. Plain leaves the calls out. NoAdded leaves the
+// added match out, for the reader's build of MAAT_ADDED = 0, which is shorter.
 //
 // Pairs is for a table whose reader has a state for it alone: a ring of up to
 // RowPairMost bytes is one of two in a page, which is the reader's build of
@@ -53,7 +54,7 @@ const (
 type RowOptions struct {
 	Unit, Ring, Refill, Loop     int
 	Weight, Depth, Tries, Passes int
-	Plain, Pairs                 bool
+	Plain, Pairs, NoAdded        bool
 	Busy                         []int
 	Extra, Width                 int
 }

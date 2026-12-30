@@ -25,7 +25,7 @@ final class RowCostTest {
             for (int refill = 16 / unit; refill <= 32 / unit; refill *= 2) {
                 for (RowCost.Half half : RowCost.Half.values()) {
                     for (int ring = 2 * refill; ring <= half.most() / unit; ring += refill) {
-                        added += adds(random, new RowCost(unit, refill, ring, half));
+                        added += adds(random, new RowCost(unit, refill, ring, half, true));
                     }
                 }
             }
@@ -86,7 +86,7 @@ final class RowCostTest {
         for (int refill = 16; refill <= 32; refill *= 2) {
             for (RowCost.Half half : RowCost.Half.values()) {
                 for (int ring = 2 * refill; ring <= half.most(); ring += refill) {
-                    inHand(new RowCost(1, refill, ring, half));
+                    inHand(new RowCost(1, refill, ring, half, true));
                 }
             }
         }

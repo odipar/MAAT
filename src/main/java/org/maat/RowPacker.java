@@ -71,6 +71,9 @@ public final class RowPacker {
      *               pass before found
      * @param plain  whether the calls are left out
      * @param pairs  whether a short ring is one of two in a page
+     * @param added  whether a file can have the added match. Without it the
+     *               file is for the reader's build of MAAT_ADDED = 0, which
+     *               is shorter
      * @param extra  the most bytes that a shorter longest row may add to the
      *               streams, in thousandths of them
      * @param busy   the cycles of the caller in each row, beside the call of
@@ -78,37 +81,44 @@ public final class RowPacker {
      * @param width  the bytes of a column in a row, 1, 2 or 4
      */
     public record Options(int unit, int ring, int refill, int loop, int weight, int depth,
-                          int tries, int passes, boolean plain, boolean pairs, int extra,
-                          int @Nullable [] busy, int width) {
+                          int tries, int passes, boolean plain, boolean pairs, boolean added,
+                          int extra, int @Nullable [] busy, int width) {
 
         /**
          * k = 1, a refill of 16 bytes and the ring length of the least price,
          * without a loop.
          */
         public static final Options DEFAULT =
-                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false, 0, null, 1);
+                new Options(1, 0, 16, -1, WEIGHT, DEPTH, TRIES, PASSES, false, false, true, 0,
+                        null, 1);
 
         /** These options at a unit size, a ring, a refill and a loop point. */
         public Options at(int unit, int ring, int refill, int loop) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, extra, busy, width);
+                    pairs, added, extra, busy, width);
         }
 
         public Options withDepth(int value) {
             return new Options(unit, ring, refill, loop, weight, value, tries, passes, plain,
-                    pairs, extra, busy, width);
+                    pairs, added, extra, busy, width);
         }
 
         /** These options without calls, where {@code value} is true. */
         public Options withPlain(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, value,
-                    pairs, extra, busy, width);
+                    pairs, added, extra, busy, width);
         }
 
         /** These options with two rings a page, where {@code value} is true. */
         public Options withPairs(boolean value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    value, extra, busy, width);
+                    value, added, extra, busy, width);
+        }
+
+        /** These options with the added match, where {@code value} is true. */
+        public Options withAdded(boolean value) {
+            return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
+                    pairs, value, extra, busy, width);
         }
 
         /**
@@ -117,13 +127,13 @@ public final class RowPacker {
          */
         public Options withExtra(int value, int @Nullable [] cycles) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, value, cycles, width);
+                    pairs, added, value, cycles, width);
         }
 
         /** These options with rows of so many bytes of each column. */
         public Options withWidth(int value) {
             return new Options(unit, ring, refill, loop, weight, depth, tries, passes, plain,
-                    pairs, extra, busy, value);
+                    pairs, added, extra, busy, value);
         }
 
         /** Whether the packer looks for a shorter longest row. */

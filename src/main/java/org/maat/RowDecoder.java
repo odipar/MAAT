@@ -26,6 +26,7 @@ public final class RowDecoder {
     private long written;   // the bytes written so far
     private int at;         // the next byte of the file
     private int deepest;
+    private boolean added;  // whether an added match was read
     private boolean moved;  // whether a go to was read behind the last unit
     private long turned;    // the bytes written before the last go to, 0 without one
     private int turn;       // the byte of the file to which it leads
@@ -77,6 +78,27 @@ public final class RowDecoder {
             }
         }
         return out;
+    }
+
+    /**
+     * Whether a column of the file has an added match. A file without one
+     * plays on the reader's build of MAAT_ADDED = 0.
+     *
+     * @throws IllegalStateException where a stream breaks a rule
+     */
+    public static boolean added(RowFile file) {
+        for (int j = 0; j < file.columns(); j++) {
+            RowDecoder decoder = new RowDecoder(file, j);
+            try {
+                decoder.played(1);
+            } catch (IllegalStateException e) {
+                throw new IllegalStateException("column " + j + ": " + e.getMessage(), e);
+            }
+            if (decoder.added) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -267,6 +289,7 @@ public final class RowDecoder {
                     literals(n);
                 } else {
                     match(n, b, readWord());
+                    added = true;
                 }
             } else if (c > 96) {
                 literals(n - 48);
@@ -278,6 +301,7 @@ public final class RowDecoder {
                     throw bad("an added match with an offset byte of 0");
                 }
                 match(n - codes.repeats() + 1, b, (byte) read());
+                added = true;
             }
             Frame open = frames.peek();
             // the units of a literal run and of a literal match are in the span

@@ -400,14 +400,14 @@ func (s *rowState) bytes(b *[]byte) {
 
 // options is the options of a packing.
 func (s *rowState) options(o *RowOptions) {
-	plain, pairs := when(o.Plain, 1), when(o.Pairs, 1)
+	plain, pairs, lacks := when(o.Plain, 1), when(o.Pairs, 1), when(o.NoAdded, 1)
 	rows := len(o.Busy) + when(o.Busy == nil, -1)
 	for _, n := range []*int{&o.Unit, &o.Ring, &o.Refill, &o.Loop, &o.Weight, &o.Depth, &o.Tries,
-		&o.Passes, &plain, &pairs, &o.Extra, &o.Width, &rows} {
+		&o.Passes, &plain, &pairs, &lacks, &o.Extra, &o.Width, &rows} {
 		number(s, n)
 	}
 	if s.reads {
-		o.Plain, o.Pairs = plain == 1, pairs == 1
+		o.Plain, o.Pairs, o.NoAdded = plain == 1, pairs == 1, lacks == 1
 	}
 	if rows >= 0 {
 		list(s, &o.Busy, func(cycles *int) { number(s, cycles) })

@@ -32,7 +32,9 @@ public static class RowPacker
     /// The parse finds the least price: Weight cycles a byte, plus the cycles
     /// of the reader. Depth is the most calls open at once, Tries the tokens a
     /// call is tried at, and Passes the passes of the parse, each planned with
-    /// the calls the pass before found. Plain leaves the calls out.
+    /// the calls the pass before found. Plain leaves the calls out. NoAdded
+    /// leaves the added match out, for the reader's build of MAAT_ADDED = 0,
+    /// which is shorter.
     ///
     /// Pairs is for a table whose reader has a state for it alone: a ring of
     /// up to RowFile.PairMost bytes is one of two in a page, which is the
@@ -50,7 +52,8 @@ public static class RowPacker
     /// </summary>
     public sealed record Options(int Unit = 1, int Ring = 0, int Refill = 16, int Loop = -1,
             int Weight = 160, int Depth = 6, int Tries = 64, int Passes = 4, bool Plain = false,
-            bool Pairs = false, int[]? Busy = null, int Extra = 0, int Width = 1)
+            bool Pairs = false, int[]? Busy = null, int Extra = 0, int Width = 1,
+            bool NoAdded = false)
     {
         /// <summary>The bytes from one ring to the next in the reader of a
         /// file, at a ring of so many bytes.</summary>

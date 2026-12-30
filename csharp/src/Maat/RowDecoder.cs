@@ -45,6 +45,8 @@ public sealed class RowDecoder
     /// <summary>The most frames open at once so far.</summary>
     public int Deepest { get; private set; }
 
+    private bool added; // whether an added match was read
+
     /// <summary>The columns of a file for so many passes: the output of each
     /// column, and then its loop from the loop point on passes - 1 times. More
     /// than 1 pass of a file that does not loop is an
@@ -71,6 +73,29 @@ public sealed class RowDecoder
             }
         }
         return columns;
+    }
+
+    /// <summary>Whether a column of the file has an added match. A file without
+    /// one plays on the reader's build of MAAT_ADDED = 0.</summary>
+    public static bool Added(RowFile file)
+    {
+        for (int j = 0; j < file.Columns; j++)
+        {
+            RowDecoder decoder = new(file, j);
+            try
+            {
+                decoder.Played(1);
+            }
+            catch (InvalidDataException e)
+            {
+                throw new InvalidDataException($"column {j}: {e.Message}", e);
+            }
+            if (decoder.added)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>The bytes of a column that Played decodes at a time.</summary>
@@ -285,6 +310,7 @@ public sealed class RowDecoder
                 else
                 {
                     Match(n, b, ReadWord());
+                    added = true;
                 }
             }
             else if (c > 96)
@@ -303,6 +329,7 @@ public sealed class RowDecoder
                     throw Bad("an added match with an offset byte of 0");
                 }
                 Match(n - codes.Repeats + 1, b, (sbyte)Read());
+                added = true;
             }
             // the units of a literal run and of a literal match are in the span
             if (frames.TryPeek(out Frame open) && at + (literal ? left * unit : 0) > open.End)

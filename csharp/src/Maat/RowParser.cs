@@ -289,7 +289,8 @@ internal sealed partial class RowParser
         tokens = before?.tokens ?? [];
         firsts = before?.firsts ?? [];
         index = before?.index ?? [];
-        RowCost At(RowHalf half) => new(o.Unit, o.Refill / o.Unit, ring / o.Unit, half);
+        RowCost At(RowHalf half) => new(o.Unit, o.Refill / o.Unit, ring / o.Unit, half,
+                !o.NoAdded);
         if (o.Stride(ring) == RowFile.PairMost)
         {
             halves = [At(RowHalf.First), At(RowHalf.Second)];
@@ -399,9 +400,14 @@ internal sealed partial class RowParser
 
     /// <summary>The longest added match of every unit in four classes: whether
     /// the source passes the ring's end, and whether its offset is
-    /// slow.</summary>
+    /// slow. There are none where the options leave the added match
+    /// out.</summary>
     private void FindAdds(Column l)
     {
+        if (!cost.Added)
+        {
+            return;
+        }
         for (int off = 1; off < cost.Ring && off < l.End; off++)
         {
             int n = 0, by = 0, slow = cost.Slow(off) ? 2 : 0;

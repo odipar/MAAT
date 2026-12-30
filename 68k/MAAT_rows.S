@@ -13,9 +13,13 @@
 ;       MAAT_REFILL     equ     16      ; the bytes of a refill, 16 or 32
 ;       MAAT_WIDTH      equ     1       ; the bytes of a value, 1, 2 or 4
 ;       MAAT_STRIDE     equ     256     ; from one ring to the next, or 128
+;       MAAT_ADDED      equ     1       ; 0 leaves the added match out
 ;               include "MAAT_rows.S"
 ;
-; A symbol that is not set is the default: the four above. The ring length
+; A symbol that is not set is the default: the five above. A build without
+; the added match is up to 528 bytes shorter, and reads the files that lack
+; that token: those of the packer's -noadded, and any other for which its
+; RowFile.Added reports false. The ring length
 ; N and the number of columns are fields of the file. One build reads files
 ; of any number of columns, and of any N up to MAAT_STRIDE that is a multiple
 ; of MAAT_REFILL, from twice that on. The code is PC relative and is not
@@ -117,6 +121,11 @@ MAAT_WIDTH      equ     1
         .if ^^defined MAAT_STRIDE
         .else
 MAAT_STRIDE     equ     256
+        .endif
+
+        .if ^^defined MAAT_ADDED
+        .else
+MAAT_ADDED      equ     1
         .endif
 
         .if MAAT_UNIT<>1
@@ -613,14 +622,20 @@ maat_odd:
         not.b   d1                      ; 4
         .if MAAT_UNIT=1
         cmpi.b  #-96,d1                 ; 8     j up to 48: a repeat, or an
-        bge.w   maat_short              ; 12, 10  added match
+        .if MAAT_ADDED                  ;       added match
+        bge.w   maat_short              ; 12, 10
+        .else
+        bge.w   maat_repeat             ; 12, 10
+        .endif
         addi.b  #96,d1                  ; 8
         .else
         move.b  (a0)+,d2                ; 8
+        .if MAAT_ADDED
         .if MAAT_REFILL=32
         bne.w   maat_added              ; 12, 10
         .else
         bne.s   maat_added              ; 8, 10
+        .endif
         .endif
         .endif
 ; A literal run of d1 units, just read.
@@ -639,6 +654,7 @@ maat_lcut:
         lea     maat_literals(pc),a2    ; 8
         bra.w   maat_save               ; 10
 
+        .if MAAT_ADDED
 ; The ladder of an added match, before the jump into it: 6 bytes a unit.
         .rept   MAAT_MOVES
         MAAT_SUM                        ; 20
@@ -766,6 +782,8 @@ maat_sum:                               ; whole 32 + 160 + 10 MAAT_REFILL
         .endif
         bls.s   .go                     ; 10, 8
         bra.w   maat_sum_ends           ; 10    the token path, 32 + 140
+
+        .endif
 
         .if MAAT_UNIT=1
 ; A match in hand of an odd offset of 3 or more: the token path, for the

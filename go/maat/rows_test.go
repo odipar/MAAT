@@ -230,7 +230,7 @@ func TestAMatchInHandIsEachOfItsRefills(t *testing.T) {
 func inHandByRefills(t *testing.T, half rowHalf) {
 	for _, refill := range []int{16, 32} {
 		for ring := 2 * refill; ring <= half.most(); ring += refill {
-			c := newRowCost(1, refill, ring, half)
+			c := newRowCost(1, refill, ring, half, true)
 			c.last = never
 			for off := 3; off < ring; off += 2 {
 				for q := 0; q < ring; q += refill {
@@ -477,5 +477,45 @@ func TestRowOptions(t *testing.T) {
 		t.Fatal(err)
 	} else if _, err := DecodeRows(f, 2); err == nil {
 		t.Error("a table that ends plays a second pass")
+	}
+}
+
+// TestWithoutAddedMatches packs small tables with and without the added match:
+// both files have the columns of the table, and only a file that was packed
+// with it can have that token.
+func TestWithoutAddedMatches(t *testing.T) {
+	rnd := rand.New(rand.NewSource(30))
+	some := 0
+	for i := range 24 {
+		o := DefaultRowOptions()
+		o.Unit, o.Refill, o.Pairs = 1+i&1, 16<<(i>>1&1), i%3 == 1
+		columns := rowTable(rnd, 3, 300)
+		if i%4 == 0 {
+			o.Loop = 100
+		}
+		for _, o.NoAdded = range []bool{false, true} {
+			packed, err := PackRows(columns, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := ReadRows(packed.File)
+			if err != nil {
+				t.Fatal(err)
+			}
+			added, err := f.Added()
+			if err != nil || added && o.NoAdded {
+				t.Fatalf("%+v: an added match is %v, %v", o, added, err)
+			}
+			some += when(added, 1)
+			decoded, err := DecodeRows(f, 1)
+			for j := range columns {
+				if err != nil || !bytes.Equal(decoded[j], columns[j]) {
+					t.Fatalf("%+v: column %d differs, %v", o, j, err)
+				}
+			}
+		}
+	}
+	if some < 8 {
+		t.Fatalf("%d of 24 files have an added match", some)
 	}
 }

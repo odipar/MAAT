@@ -35,6 +35,7 @@ final class RowCost {
     final int ring;       // in units
     final Half half;
     final boolean bytes;  // k = 1
+    final boolean added;  // the reader has the added match
     private final boolean below; // a ring that ends before its page, or its half of one
     private final int near;      // the second test of a source in the ring: 0, or 8 with two rings a page
 
@@ -51,12 +52,13 @@ final class RowCost {
     /** The units in hand behind a refill, or -1 where the token ends in it. */
     int left;
 
-    RowCost(int unit, int refill, int ring, Half half) {
+    RowCost(int unit, int refill, int ring, Half half, boolean added) {
         this.unit = unit;
         this.refill = refill;
         this.ring = ring;
         this.half = half;
         bytes = unit == 1;
+        this.added = added;
         below = ring * unit < half.most();
         near = half == Half.WHOLE ? 0 : 8;
         int turns = ring / refill;
@@ -350,10 +352,10 @@ final class RowCost {
                         : 232 + test + 12 * g + cut(off) + inHand(MATCH, off, q + g, n - g);
             }
             case REPEAT -> {
-                return after(118 + from(q, 1, n, g), MATCH, 1, q, n, g);
+                return after((added ? 118 : 100) + from(q, 1, n, g), MATCH, 1, q, n, g);
             }
             case LITERALS -> {
-                int head = bytes ? 100 : refill * unit == 32 ? 92 : 88;
+                int head = bytes ? 100 : !added ? 80 : refill * unit == 32 ? 92 : 88;
                 return n <= g ? to(head + 32 + 12 * n, q + n, 0)
                         : head + 162 + 12 * g + inHand(LITERALS, 0, q + g, n - g);
             }
