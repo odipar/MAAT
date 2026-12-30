@@ -30,7 +30,8 @@ final class ConsistencyTest {
             "^\\| \\[(MAAT\\w*\\.S)\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\| (\\d+) B \\|");
 
     private static final Pattern READER = Pattern.compile(
-            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|");
+            "^\\| \\[MAAT_rows\\.S\\]\\([^)]*\\) \\| (\\d+) \\| (\\d+) \\| (\\d+) B \\| (\\d+) B \\|"
+            + " (\\d+) B \\| (\\d+) B \\|");
 
     /**
      * The bytes of 68k/{@code name} at {@code unit}, built at MAAT_DEPTH
@@ -88,6 +89,11 @@ final class ConsistencyTest {
                 int stride = Integer.parseInt(row.group(2));
                 builds.add(List.of(refill, stride));
                 for (int unit : new int[] {1, 2}) {
+                    assertEquals(Integer.parseInt(row.group(4 + unit)),
+                            assembled("MAAT_rows.S", unit, "MAAT_REFILL equ " + refill
+                                    + "\nMAAT_STRIDE equ " + stride + "\nMAAT_ADDED equ 0\n"),
+                            "k = " + unit + ", a refill of " + refill + ", a stride of "
+                                    + stride + ", without the added match");
                     for (int width : new int[] {1, 2, 4}) {
                         assertEquals(Integer.parseInt(row.group(2 + unit)),
                                 assembled("MAAT_rows.S", unit, "MAAT_REFILL equ " + refill

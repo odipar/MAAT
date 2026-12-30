@@ -2,7 +2,8 @@
 
 ## maat
 
-    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN] [-busyN,N,...] [-wW]]
+    bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN] [-busyN,N,...] [-wW]
+              [-noadded[N]]]
              [-rR] [-dD] [-plain] [-silent] < input > output.maat
 
 Packs standard input into a MAAT file on standard output. The report goes
@@ -23,6 +24,7 @@ to standard error.
 | `-extraN` | a shorter longest row, with `-c`: the streams are at most N thousandths longer than without it, 0 to 1000 |
 | `-busyN,N,...` | the cycles of the caller in each row, with `-c`: the packer selects the order of the columns for the shortest longest row. A table with more rows has the numbers over again from the first |
 | `-wW` | the width, with `-c`: a row is W bytes of each column, 1, 2 or 4; the default is 1 |
+| `-noadded[N]` | leave out the added match, with `-c`, for the build of MAAT_rows.S at a `MAAT_ADDED` of 0. With an N, the bytes that this build is shorter, only where the file, its reader and its state are smaller together |
 | `-silent` | leave the report out |
 
 A loop of at most N units ends in the loop token. A longer loop is a rewind:
@@ -57,6 +59,13 @@ With it the columns can be in another order in the file, so that a long refill
 is in a row with few other cycles. The report lists the column of the input at
 each place in the file. `-w` is the `MAAT_WIDTH` of the reader, on which the
 row of each refill depends ([decoders.md](decoders.md)).
+
+`-noaddedN` is for a program that has the reader for one table. The packer
+writes the table with the added match. Where a column has that token, it
+packs the table again without it: two passes at the same ring, the first of
+them with the calls of the last pass before. A file with the token counts N
+bytes more, and the packer keeps the file with the fewest bytes together with
+its state. The sizes of the builds are in [decoders.md](decoders.md).
 
 The packer reads every file back with the reference decoder before it
 writes it, for three passes where it loops, and checks the cap a period at

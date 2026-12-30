@@ -400,7 +400,7 @@ internal sealed partial class RowParser
 
     /// <summary>The longest added match of every unit in four classes: whether
     /// the source passes the ring's end, and whether its offset is
-    /// slow. There are none where the options leave the added match
+    /// slow. Each length is 0 where the options leave the added match
     /// out.</summary>
     private void FindAdds(Column l)
     {

@@ -453,8 +453,8 @@ final class RowParser {
 
     /**
      * The longest added match of every unit in four classes: whether the
-     * source passes the ring's end, and whether its offset is slow. There
-     * are none where the options leave the added match out.
+     * source passes the ring's end, and whether its offset is slow. Each
+     * length is 0 where the options leave the added match out.
      */
     private void findAdds(Column l) {
         l.adds = new int[4 * (l.end + 1)];

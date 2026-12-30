@@ -522,8 +522,8 @@ func TestWithoutAddedMatches(t *testing.T) {
 
 // TestShorterPacksTheLeastBytes packs tables for a reader that is shorter
 // without the added match: a file with that token is the one of the default
-// options, and a file without it is at most that difference longer, both with
-// their states.
+// options, and a file without it is at most that difference longer. The state of
+// each reader is in these sizes.
 func TestShorterPacksTheLeastBytes(t *testing.T) {
 	rnd := rand.New(rand.NewSource(31))
 	with, without := 0, 0
