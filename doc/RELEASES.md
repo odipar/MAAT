@@ -37,6 +37,24 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.9, 2026-12-30
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.9>, built from the
+commit tagged `go/v0.5.9`.
+
+The packers write the files of 0.5.8, and the decoders in 68k/ have the same
+code.
+
+- **Help and release.** `maat` and `dmaat` print their flags with `-help`,
+  `-h` or `--help`, and their release with `-version` or `--version`.
+- **Exit codes.** A wrong flag, and a read or a write that failed, exits with
+  2. An error in the input still exits with 1 ([tools.md](tools.md)). A script
+  that checks for 1 after a wrong flag needs a change.
+- **Fewer public Go names.** Package `maat` has 43 public names instead of
+  91: the API of [tools.md](tools.md), the names that DTX and YMXR use, and
+  the types in their signatures. `Signature` and `Cost` are removed. A Go
+  program that uses a removed name needs a change.
+
 ### go/v0.5.8, 2026-12-30
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.8>, built from the
