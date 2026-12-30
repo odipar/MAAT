@@ -121,7 +121,7 @@ final class RowLongest {
             busy[n] = busy[n - loop];
         }
         RowCost cost = new RowCost(o.unit(), o.refill() / o.unit(), ring / o.unit(),
-                RowCost.Half.WHOLE);
+                RowCost.Half.WHOLE, o.added());
         for (int n = 0; n < counted; n++) {
             busy[n] += cost.beside(n / period, n % period, turns[n % period]);
         }

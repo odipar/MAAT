@@ -35,7 +35,12 @@ const (
 // The parse finds the least price: Weight cycles a byte, plus the cycles of
 // the reader. Depth is the most calls open at once, Tries the tokens a call
 // is tried at, and Passes the passes of the parse, each planned with the
-// calls the pass before found. Plain leaves the calls out.
+// calls the pass before found. Plain leaves the calls out. NoAdded leaves the
+// added match out, for the reader's build of MAAT_ADDED = 0, which is shorter.
+// Shorter is the bytes of that difference, for a caller that has the reader
+// and one table: a file with the added match is then packed again without it,
+// at the same ring, and the file is the one of the least bytes with its reader
+// and its state. At 0 the file can have the added match.
 //
 // Pairs is for a table whose reader has a state for it alone: a ring of up to
 // RowPairMost bytes is one of two in a page, which is the reader's build of
@@ -53,9 +58,9 @@ const (
 type RowOptions struct {
 	Unit, Ring, Refill, Loop     int
 	Weight, Depth, Tries, Passes int
-	Plain, Pairs                 bool
+	Plain, Pairs, NoAdded        bool
 	Busy                         []int
-	Extra, Width                 int
+	Extra, Width, Shorter        int
 }
 
 // stride is the bytes from one ring to the next in the reader of a file, at a
@@ -104,16 +109,18 @@ func PackRows(columns [][]byte, o RowOptions) (RowResult, error) {
 	if r.o.Ring == 0 {
 		r.o.Ring = r.bestRing()
 	}
-	if matched, last := r.passes(); last != nil {
-		r.shorten(matched, last)
+	for columns := r.matched(); r.pass < r.o.Passes; {
+		if last := r.passes(columns); last != nil {
+			r.shorten(columns, last)
+		}
+		r.again()
 	}
 	return r.Result()
 }
 
-// passes writes every pass. It returns the columns with their matches, and the
-// plans of the last pass where the options are for a short longest row.
-func (r *RowPacking) passes() (columns []*rowColumn, last []*[2]rowPlan) {
-	columns = r.matched()
+// passes writes every pass up to o.Passes. It returns the plans of the last
+// one where the options are for a short longest row.
+func (r *RowPacking) passes(columns []*rowColumn) (last []*[2]rowPlan) {
 	for r.pass < r.o.Passes {
 		plans, done := r.plans(columns)
 		if r.shortens() {
@@ -129,7 +136,7 @@ func (r *RowPacking) passes() (columns []*rowColumn, last []*[2]rowPlan) {
 			return nil
 		})
 	}
-	return columns, last
+	return last
 }
 
 // checkRowOptions returns an error where the columns are not a table, or an
@@ -164,6 +171,8 @@ func checkRowOptions(columns [][]byte, o RowOptions) error {
 		return fmt.Errorf("the loop point %d is not a row of %d bytes", o.Loop, o.Width)
 	case o.Extra < 0 || o.Extra > RowExtraMost:
 		return fmt.Errorf("%d thousandths more bytes are not 0..%d", o.Extra, RowExtraMost)
+	case o.Shorter < 0:
+		return fmt.Errorf("a reader that is %d bytes shorter", o.Shorter)
 	case o.Busy != nil && len(o.Busy)*o.Width != size:
 		return fmt.Errorf("the cycles of %d rows are not those of a column of %d bytes",
 			len(o.Busy), size)
@@ -215,7 +224,7 @@ type rowPacked struct {
 	starts, turns        []int
 	tokens, calls, depth int
 	cycles, price        int
-	longest              int
+	longest, added       int
 }
 
 // packed is the streams of the columns written.
@@ -229,6 +238,7 @@ func (t *rowTry) packed() rowPacked {
 	for i := range c.tokens {
 		p.tokens += when(c.tokens[i].kind != rowSection, 1)
 		p.calls += when(c.tokens[i].kind == rowCall, 1)
+		p.added += when(c.tokens[i].kind == rowAdded, 1)
 	}
 	return p
 }

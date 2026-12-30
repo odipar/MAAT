@@ -103,7 +103,8 @@ internal sealed class RowTurns
         {
             busy[n] = busy[n - loop];
         }
-        RowCost cost = new(o.Unit, o.Refill / o.Unit, ring / o.Unit, RowHalf.Whole);
+        RowCost cost = new(o.Unit, o.Refill / o.Unit, ring / o.Unit, RowHalf.Whole,
+                !o.NoAdded);
         for (int n = 0; n < all; n++)
         {
             busy[n] += cost.Beside(n / period, n % period, turns[n % period]);

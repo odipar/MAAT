@@ -17,6 +17,7 @@ type RowDecoder struct {
 	ends    []int
 	backs   []int
 	deepest int
+	added   bool // whether an added match was read
 	moved   bool // whether a go to was read behind the last unit
 	turned  int  // the bytes written before the last go to, 0 without one
 	turn    int  // the byte of the file to which it leads
@@ -57,6 +58,21 @@ func DecodeRows(f RowFile, passes int) ([][]byte, error) {
 		out[j] = column
 	}
 	return out, nil
+}
+
+// Added reports whether a column of the file has an added match. A file
+// without one plays on the reader's build of MAAT_ADDED = 0.
+func (f RowFile) Added() (bool, error) {
+	for j := range f.Columns() {
+		d := f.Column(j)
+		if _, err := d.played(1); err != nil {
+			return false, fmt.Errorf("column %d: %w", j, err)
+		}
+		if d.added {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // played returns the output of the column and passes - 1 repeats of its loop,
@@ -224,6 +240,7 @@ func (d *RowDecoder) token() {
 				d.left, d.literal = (c+1)/2, true
 			} else {
 				d.match((c+1)/2, b, d.word())
+				d.added = true
 			}
 		case c > 96:
 			d.left, d.literal = (c+1)/2-48, true
@@ -235,6 +252,7 @@ func (d *RowDecoder) token() {
 				panic(bad("an added match with an offset byte of 0"))
 			}
 			d.match((c+1)/2-codes.repeats+1, b, int(int8(d.next())))
+			d.added = true
 		}
 		if len(d.ends) > 0 {
 			// the units of a literal run and of a literal match are in the span

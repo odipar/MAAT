@@ -44,6 +44,7 @@ internal sealed partial class RowCost
     internal readonly int Refill;   // in units
     internal readonly int Ring;     // in units
     internal readonly bool Bytes;   // k = 1
+    internal readonly bool Added;   // the reader has the added match
     private readonly RowHalf half;
     private readonly bool below;    // a ring that ends before its page, or its half of one
     private readonly int near;      // the second test of a source in the ring: 0, or 8 with two rings a page
@@ -55,12 +56,13 @@ internal sealed partial class RowCost
     /// <summary>The refills of the section in hand end here.</summary>
     internal int Last { get; set; }
 
-    internal RowCost(int unit, int refill, int ring, RowHalf half)
+    internal RowCost(int unit, int refill, int ring, RowHalf half, bool added)
     {
         Unit = unit;
         Refill = refill;
         Ring = ring;
         Bytes = unit == 1;
+        Added = added;
         this.half = half;
         below = ring * unit < Most(half);
         near = half == RowHalf.Whole ? 0 : 8;
@@ -363,10 +365,10 @@ internal sealed partial class RowCost
                 return n <= g ? (80 + test + 12 * n, q + n, 0)
                         : Cut(232 + test + 12 * g + Cut(off), t.Kind, off, q + g, n - g);
             case RowKind.Repeat:
-                return After(118, From(q, 1, n, g), RowKind.Match, 1, q, n, g);
+                return After(Added ? 118 : 100, From(q, 1, n, g), RowKind.Match, 1, q, n, g);
             case RowKind.Literals:
             {
-                int head = Bytes ? 100 : Refill * Unit == 32 ? 92 : 88;
+                int head = Bytes ? 100 : !Added ? 80 : Refill * Unit == 32 ? 92 : 88;
                 return n <= g ? (head + 32 + 12 * n, q + n, 0)
                         : Cut(head + 162 + 12 * g, t.Kind, 0, q + g, n - g);
             }

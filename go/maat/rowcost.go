@@ -41,15 +41,16 @@ type rowCost struct {
 	unit, refill, ring int
 	half               rowHalf
 	bytes              bool    // k = 1
+	added              bool    // the reader has the added match
 	short              bool    // a ring that ends before its page, or its half of one
 	near               int     // the second test of a source in the ring: 0, or 8 with two rings a page
 	rounds             [][]int // by offset, the cycles of whole refills over two rounds of the ring
 	last               int     // the refills of the section end here
 }
 
-func newRowCost(unit, refill, ring int, half rowHalf) *rowCost {
+func newRowCost(unit, refill, ring int, half rowHalf, added bool) *rowCost {
 	c := &rowCost{unit: unit, refill: refill, ring: ring, half: half, bytes: unit == 1,
-		short: ring*unit < half.most(), near: when(half != rowWhole, 8)}
+		added: added, short: ring*unit < half.most(), near: when(half != rowWhole, 8)}
 	c.rounds = make([][]int, ring)
 	turns := ring / refill
 	for off := 1; off < ring; off++ {
@@ -350,11 +351,14 @@ func (c *rowCost) step(q, fresh int, t *rowToken) (cycles, next, then int) {
 		return c.after(232+test+12*g+c.cut(off), n-g, rowMatch, off, q, n, g)
 	case rowRepeat:
 		v, left := c.from(q, 1, n, g)
-		return c.after(118+v, left, rowMatch, 1, q, n, g)
+		return c.after(100+when(c.added, 18)+v, left, rowMatch, 1, q, n, g)
 	case rowLiterals:
-		head := 88 + when(r*c.unit == 32, 4)
-		if c.bytes {
+		head := 80 // k = 2
+		switch {
+		case c.bytes:
 			head = 100
+		case c.added:
+			head = 88 + when(r*c.unit == 32, 4)
 		}
 		if n <= g {
 			return head + 32 + 12*n, q + n, 0

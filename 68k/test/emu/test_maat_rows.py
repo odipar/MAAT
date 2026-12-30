@@ -141,9 +141,10 @@ def state_in_the_document():
 
 class Player:
     """A file of version 5 under MAAT_rows.S, before its first row. The build
-    is for the refill of the file, or for `refill` bytes."""
+    is for the refill of the file, or for `refill` bytes, and without the added
+    match where `added` is 0."""
 
-    def __init__(self, file, width=1, offset=0, stride=256, refill=None):
+    def __init__(self, file, width=1, offset=0, stride=256, refill=None, added=1):
         signature, self.size, self.loop = struct.unpack(">IIi", file[:12])
         self.ring, packed, self.columns, self.depth = struct.unpack(">4H", file[12:20])
         self.refill = refill or packed
@@ -151,8 +152,10 @@ class Player:
         assert signature == SIGNATURE + self.unit, "the signature differs"
         self.turns = self.refill // width
         self.code, labels = m.assemble("MAAT_rows.S", self.unit, MAAT_REFILL=self.refill,
-                                       MAAT_WIDTH=width, MAAT_STRIDE=stride)
-        if self.refill == 16 and width == 1 and self.unit == 1 and stride == 256:
+                                       MAAT_WIDTH=width, MAAT_STRIDE=stride,
+                                       MAAT_ADDED=added)
+        if self.refill == 16 and width == 1 and self.unit == 1 and stride == 256 \
+                and added:
             assert self.code == m.assemble("MAAT_rows.S", None)[0], \
                 "the symbols at their defaults differ from the default"
         self.at = {n: a for n, a in labels.items()
@@ -264,11 +267,12 @@ def rows_counted(p, size):
     return size // p.width + (passes - 1) * rows
 
 
-def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refill=None):
+def play(file, columns, width=1, offset=0, passes=3, seeks=(), stride=256, refill=None,
+         added=1):
     """The player of a file at the end of its table, or of `passes` passes of
     its loop, with the cycles of every row, and every row compared. Behind them
     the rows go on, up to those the packer counts."""
-    p = Player(file, width, offset, stride, refill)
+    p = Player(file, width, offset, stride, refill, added)
     padded = [m.padded(c, p.unit) for c in columns]
     behind = rows_counted(p, len(padded[0]))
     if p.loop >= 0:
@@ -397,7 +401,7 @@ def one(pack, data, flags, width, rnd, busy=()):
     try:
         p, costs, counted = play(file, data, width, 2 * rnd.randrange(130),
                                  seeks=(0, rnd.randrange(len(data[0]) // width)),
-                                 stride=figures["stride"])
+                                 stride=figures["stride"], added="-noadded" not in flags)
     except AssertionError as problem:
         raise SystemExit("%s: %s" % (name, problem))
     if p.loop < 0 and counted != figures["cycles"]:
@@ -422,7 +426,7 @@ def one(pack, data, flags, width, rnd, busy=()):
 def main():
     state_in_the_document()
     rnd = random.Random(5)
-    files = loops = rows = wide = halves = short = 0
+    files = loops = rows = wide = halves = short = lacks = 0
     deepest = 0
     with tempfile.TemporaryDirectory() as work:
         pack = packer(work)
@@ -445,6 +449,8 @@ def main():
                             flags += ["-r%d" % begin]
                         if rnd.randrange(8) == 0:
                             flags += ["-plain"]
+                        if rnd.randrange(3) == 0:
+                            flags += ["-noadded"]
                         busy = ()
                         if rnd.randrange(3) == 0:
                             flags += ["-extra%d" % rnd.choice((10, 30, 200))]
@@ -460,6 +466,7 @@ def main():
                             wide += p.columns > p.turns
                             halves += p.stride == 128
                             short += "-extra" in " ".join(flags)
+                            lacks += "-noadded" in flags
                             deepest = max(deepest, p.depth)
                             del p
                             gc.collect()  # the emulator, before the next pack5 is forked
@@ -469,10 +476,10 @@ def main():
     assert deepest > 1, "no file opened a call inside a span"
     assert wide, "every table had a turn a row at most"
     print("test_maat_rows: %d files play as packed, %d of them with a loop for three passes, "
-          "%d with more columns than rows in a refill, %d with two rings a page, and %d packed "
-          "for a short longest row: %d rows, %d with the state on every even address of a page, "
+          "%d with more columns than rows in a refill, %d with two rings a page, %d packed "
+          "for a short longest row, and %d without the added match: %d rows, %d with the state on every even address of a page, "
           "and %d in the build of the other refill" % (
-              files, loops, wide, halves, short, rows, places, others))
+              files, loops, wide, halves, short, lacks, rows, places, others))
     return 0
 
 

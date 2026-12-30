@@ -74,7 +74,8 @@ final class RowFiles {
      * selects, one ring a page and two, a loop longer than the ring and one
      * that fits in it, calls to a depth of 1 and 6 and none, one column and the
      * most, columns whose last added match ends at its last row, and a short
-     * longest row, with the cycles of a caller and without them.
+     * longest row, with the cycles of a caller and without them, and files
+     * without the added match.
      */
     static List<Table> tables() {
         Random random = new Random(5);
@@ -104,6 +105,15 @@ final class RowFiles {
         out.add(new Table(List.of("-c7", "-m64", "-pairs", "-extra20", busy(random, 1000)),
                 table(random, 7, 1000)));
         out.add(new Table(List.of("-c5", "-w4", "-r200", "-extra1000"), table(random, 5, 600)));
+        out.add(new Table(List.of("-c6", "-noadded"), table(random, 6, 900)));
+        out.add(new Table(List.of("-c8", "-k2", "-r120", "-pairs", "-noadded"),
+                table(random, 8, 700)));
+        out.add(new Table(List.of("-c20", "-f32", "-extra20", "-noadded"),
+                table(random, 20, 500)));
+        out.add(new Table(List.of("-c4", "-pairs", "-noadded200"), table(random, 4, 900)));
+        out.add(new Table(List.of("-c6", "-k2", "-r120", "-noadded9000", busy(random, 350)),
+                table(random, 6, 700)));
+        out.add(new Table(List.of("-c5", "-plain", "-noadded300"), table(random, 5, 600)));
         return out;
     }
 

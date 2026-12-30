@@ -289,7 +289,8 @@ internal sealed partial class RowParser
         tokens = before?.tokens ?? [];
         firsts = before?.firsts ?? [];
         index = before?.index ?? [];
-        RowCost At(RowHalf half) => new(o.Unit, o.Refill / o.Unit, ring / o.Unit, half);
+        RowCost At(RowHalf half) => new(o.Unit, o.Refill / o.Unit, ring / o.Unit, half,
+                !o.NoAdded);
         if (o.Stride(ring) == RowFile.PairMost)
         {
             halves = [At(RowHalf.First), At(RowHalf.Second)];
@@ -399,9 +400,14 @@ internal sealed partial class RowParser
 
     /// <summary>The longest added match of every unit in four classes: whether
     /// the source passes the ring's end, and whether its offset is
-    /// slow.</summary>
+    /// slow. Each length is 0 where the options leave the added match
+    /// out.</summary>
     private void FindAdds(Column l)
     {
+        if (!cost.Added)
+        {
+            return;
+        }
         for (int off = 1; off < cost.Ring && off < l.End; off++)
         {
             int n = 0, by = 0, slow = cost.Slow(off) ? 2 : 0;
@@ -525,7 +531,7 @@ internal sealed partial class RowParser
             }
             Literal(p, q, fresh, new Source(l.Skips[q + 1], 0), 1);
         }
-        foreach (Source s in l.Adds(q))
+        foreach (Source s in cost.Added ? l.Adds(q) : [])
         {
             Attempt(p, q, fresh, new RowToken(RowKind.Added, 0, s.Off, s.Add), 2,
                     Math.Min(codes.AddMost, s.N));
@@ -995,6 +1001,9 @@ internal sealed partial class RowParser
 
     /// <summary>The calls among them.</summary>
     internal int CallCount => tokens.Count(t => t.Token.Kind == RowKind.Call);
+
+    /// <summary>The added matches among them.</summary>
+    internal int AddedCount => tokens.Count(t => t.Token.Kind == RowKind.Added);
 
     /// <summary>The most frames open at once.</summary>
     internal int Frames()

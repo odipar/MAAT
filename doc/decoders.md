@@ -201,7 +201,7 @@ pass, as for MAAT_wrap.S.
 ## MAAT_rows.S, version 5
 
 MAAT_rows.S reads files of version 5, the columns of a table (SPEC.md 9).
-A call returns one row, and refills the ring of one column. Four symbols
+A call returns one row, and refills the ring of one column. Five symbols
 set the build:
 
 | symbol | values | where it is not set |
@@ -210,6 +210,7 @@ set the build:
 | `MAAT_REFILL` | the bytes of a refill, 16 or 32 | 16 |
 | `MAAT_WIDTH` | the bytes of a value, 1, 2 or 4 | 1 |
 | `MAAT_STRIDE` | the bytes from one ring to the next, 256 for one ring a page and 128 for two | 256 |
+| `MAAT_ADDED` | 1 for a reader with the added match, and 0 for one without it | 1 |
 
 The ring length N, the columns and D are fields of the file. One build reads
 files with any number of columns and any D, and with a ring of up to
@@ -221,12 +222,18 @@ multiple of 32, from 64 on. At any other N its rows are wrong, or the program
 crashes. A table for the build of 32 is therefore packed with `-f32`, or with
 `-f16` at k = 2 ([tools.md](tools.md)).
 
-| reader | `MAAT_REFILL` | `MAAT_STRIDE` | k = 1 | k = 2 | calls |
-|---|---:|---:|---:|---:|---|
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 256 | 1874 B | 1518 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 256 | 2290 B | 1776 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 128 | 1934 B | 1576 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
-| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 128 | 2350 B | 1834 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+At a `MAAT_ADDED` of 0 the reader does not have the code of the added match
+(SPEC.md 9). It plays the files without that token: those of `-noadded`, and
+any other for which `RowFile.Added` reports false. At a token of that kind its
+rows are wrong, or the program crashes. The cycles of the other tokens are the
+same.
+
+| reader | `MAAT_REFILL` | `MAAT_STRIDE` | k = 1 | k = 2 | k = 1, without the added match | k = 2, without it | calls |
+|---|---:|---:|---:|---:|---:|---:|---|
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 256 | 1874 B | 1518 B | 1500 B | 1240 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 256 | 2290 B | 1776 B | 1772 B | 1400 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 16 | 128 | 1934 B | 1576 B | 1552 B | 1290 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
+| [MAAT_rows.S](../68k/MAAT_rows.S) | 32 | 128 | 2350 B | 1834 B | 1824 B | 1450 B | `MAAT_rows_init`, `MAAT_rows_next`, `MAAT_rows_seek` |
 
 A build is the same size at each `MAAT_WIDTH`.
 

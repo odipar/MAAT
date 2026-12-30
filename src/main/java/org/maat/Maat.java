@@ -31,6 +31,8 @@ public final class Maat {
         int columns = 0;
         boolean plain = false;
         boolean pairs = false;
+        boolean added = true;
+        int shorter = 0;
         boolean silent = false;
         int extra = 0;
         int width = 1;
@@ -46,6 +48,12 @@ public final class Maat {
             } else if (arg.equals("-pairs")) {
                 pairs = true;
                 ofRows = "-pairs";
+            } else if (arg.equals("-noadded")) {
+                added = false;
+                ofRows = "-noadded";
+            } else if (arg.startsWith("-noadded")) {
+                shorter = number(arg.substring(8), 1);
+                ofRows = "-noadded";
             } else if (arg.startsWith("-extra")) {
                 extra = number(arg.substring(6), 0);
                 ofRows = "-extra";
@@ -79,7 +87,8 @@ public final class Maat {
         if (i != args.length) {
             usage("""
                     Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
-                                [-busyN,N,...] [-wW]] [-rR] [-dD] [-plain] [-silent]
+                                [-busyN,N,...] [-wW] [-noadded[N]]] [-rR] [-dD] [-plain]
+                                [-silent]
                                 < input > output.maat
                       -kK     Unit size: 1, 2 or 4 bytes (default 2). Lengths and
                               offsets count units, so the output is padded to a
@@ -114,6 +123,11 @@ public final class Maat {
                               shortest longest row
                       -wW     Width (with -c): a row is W bytes of each column, 1, 2
                               or 4 (default 1)
+                      -noadded[N]
+                              Leave out the added match (with -c), for the reader of
+                              MAAT_ADDED = 0, which is shorter: by N bytes, where N
+                              is there, and the file with the fewest bytes together
+                              with its reader and its state is written
                       -silent Leave the report off standard error""");
             return;
         }
@@ -128,8 +142,8 @@ public final class Maat {
         }
         if (columns > 0) {
             rows(RowPacker.Options.DEFAULT.withDepth(depth).withPlain(plain).withPairs(pairs)
-                    .withExtra(extra, busy).withWidth(width), columns, unit, reach, refill, loop,
-                    silent);
+                    .withAdded(added).withShorter(shorter).withExtra(extra, busy).withWidth(width),
+                    columns, unit, reach, refill, loop, silent);
             return;
         }
         if (unit == 0) {
