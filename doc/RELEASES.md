@@ -37,6 +37,27 @@ contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
 
 ## Published
 
+### go/v0.5.8, 2026-12-30
+
+<https://github.com/odipar/MAAT/releases/tag/go/v0.5.8>, built from the
+commit tagged `go/v0.5.8`.
+
+MAAT_rows.S can be smaller for a table without the added match, a token of
+version 5 ([decoders.md](decoders.md)). At a `MAAT_ADDED` of 0 the reader is
+278 to 526 bytes smaller, and the cycles of the other tokens are the same.
+`maat -noadded` packs such a table.
+
+`-noaddedN` is for a program that has the reader for one table
+([tools.md](tools.md)). N is the difference between the two readers in bytes.
+If the file has the token, the packer packs the table twice more without it,
+and keeps the file that is smaller together with its state and its reader.
+
+The options in the API are `NoAdded` and `Shorter` in Go and C#, and
+`withAdded` and `withShorter` in Java. The constructor of `RowPacker.Options`
+in Java has two more parameters. `RowFile.Added` in Go, and `added` of
+`RowDecoder` in Java and C#, report whether a file has the token. Without the
+options the files are those of 0.5.7.
+
 ### go/v0.5.7, 2026-12-27
 
 <https://github.com/odipar/MAAT/releases/tag/go/v0.5.7>, built from the
