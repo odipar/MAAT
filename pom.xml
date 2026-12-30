@@ -36,6 +36,17 @@
     </dependencies>
 
     <build>
+        <resources>
+            <!-- the release, for -version, which the Go tree embeds from the
+                 same file (go/internal/help/help.go) -->
+            <resource>
+                <directory>go/internal/help</directory>
+                <targetPath>org/maat</targetPath>
+                <includes>
+                    <include>version.txt</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

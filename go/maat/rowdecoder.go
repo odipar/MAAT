@@ -225,7 +225,7 @@ func (d *RowDecoder) token() {
 		case c == 128:
 			b := d.next()
 			w := 65536 - d.word()
-			if w%2 != 0 || w < 2 || w/2 > RowLongMost {
+			if w%2 != 0 || w < 2 || w/2 > rowLongMost {
 				panic(bad("a long form of $%04X", 65536-w))
 			}
 			d.match(w/2, b, 0)

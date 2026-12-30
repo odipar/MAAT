@@ -1,5 +1,15 @@
 # Tools
 
+`maat` and `dmaat` read standard input and write standard output. With
+`-help`, `-h` or `--help` a tool prints its flags, and with `-version` or
+`--version` its release.
+
+| exit code | result |
+|---|---|
+| 0 | the output is written |
+| 1 | the input has an error, or a value does not fit it |
+| 2 | a flag is wrong, or reading or writing failed |
+
 ## maat
 
     bin/maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN] [-busyN,N,...] [-wW]

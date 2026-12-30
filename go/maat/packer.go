@@ -7,9 +7,9 @@ import (
 
 // D of DefaultOptions, and the latest tokens a call is tried at.
 const (
-	Depth     = 6  // D of DefaultOptions
-	Tries     = 64 // the tokens a call is tried at, where D is above 1
-	FlatTries = 16 // the tokens a call is tried at, where D is 1
+	Depth      = 6  // D of DefaultOptions
+	parseTries = 64 // the tokens a call is tried at, where D is above 1
+	flatTries  = 16 // the tokens a call is tried at, where D is 1
 )
 
 // Options is how a stream is packed: the unit size, the reach in units,
@@ -18,10 +18,10 @@ const (
 // at once. D of the file is the most frames open at once, Depth at most. A
 // Depth of 0 is 1.
 //
-// Near is the furthest offset of the one-byte form in units, NearMost
-// where it is 0. Longest is the longest match or copy in units, MatchMost
-// where it is 0, and LongestRun the longest literal run in units,
-// RunMostAt(Unit) where it is 0. At k = 2 a Near of 127, a Longest of 63
+// Near is the furthest offset of the one-byte form in units, 255
+// where it is 0. Longest is the longest match or copy in units, 127 where
+// it is 0, and LongestRun the longest literal run in units, 64 at k = 1
+// and 255 at k = 2 or 4 where it is 0. At k = 2 a Near of 127, a Longest of 63
 // and a LongestRun of 127 keep every token inside the jump form that
 // doc/SPEC.md 3.9 defines. Weight above 0 parses for the cycles of
 // 68k/MAAT_fast.S as well as the bytes, at Weight cycles a byte, for
@@ -33,7 +33,7 @@ const (
 //
 // Version 4 writes a file of version 4: the jump form of doc/SPEC.md 3.9,
 // with the repeat and the literal match. It caps Near at 254 bytes,
-// JumpNearMost(Unit) units, Longest at 63 units and LongestRun at 127, or
+// 254/Unit units, Longest at 63 units and LongestRun at 127, or
 // 16 at k = 1, and a LongestRun of 0 is that cap. A Version of 0 writes
 // version 1 or 3, as D sets.
 //
@@ -53,7 +53,7 @@ type Options struct {
 
 // DefaultOptions is the widest reach, without a cap or a loop, D = 6.
 func DefaultOptions(unit int) Options {
-	return Options{Unit: unit, Reach: ReachMost(unit), Loop: -1, Calls: true, Copies: true,
+	return Options{Unit: unit, Reach: reachMost(unit), Loop: -1, Calls: true, Copies: true,
 		Depth: Depth}
 }
 
@@ -61,14 +61,14 @@ func DefaultOptions(unit int) Options {
 // bytes and cycles a tune is the least from a weight of 128 to 256, and
 // four passes write the bytes of nine (proto/README.md).
 const (
-	JumpWeight = 128
-	JumpPasses = 4
+	jumpWeight = 128
+	jumpPasses = 4
 )
 
 // JumpOptions is the options of version 4 for 68k/MAAT_fast.S at unit
 // size unit, through a ring of ring bytes, refilled refill units at a
-// time: a reach of the ring, the parse weighed at JumpWeight cycles a byte
-// in JumpPasses passes, D = 6, without a cap or a loop. The ring is a
+// time: a reach of the ring, the parse weighed at 128 cycles a byte
+// in 4 passes, D = 6, without a cap or a loop. The ring is a
 // multiple of the unit size, at most 256 bytes, and the refill is 1 to the
 // budget of a call of the decoder, 32 units at k = 1 and 16 at k = 2 or 4.
 func JumpOptions(unit, ring, refill int) (Options, error) {
@@ -83,8 +83,8 @@ func JumpOptions(unit, ring, refill int) (Options, error) {
 		return Options{}, fmt.Errorf("a refill of %d units is not 1..%d", refill, budget)
 	}
 	o := DefaultOptions(unit)
-	o.Reach, o.Version, o.Passes = ring/unit, JumpVersion, JumpPasses
-	o.Weight, o.Refill, o.Ring = JumpWeight, refill, ring/unit
+	o.Reach, o.Version, o.Passes = ring/unit, JumpVersion, jumpPasses
+	o.Weight, o.Refill, o.Ring = jumpWeight, refill, ring/unit
 	return o, nil
 }
 
@@ -107,9 +107,9 @@ type Result struct {
 	MostReads                  int
 }
 
-// TableMost is the most entries of the table for a parse under a cap, which
+// tableMost is the most entries of the table for a parse under a cap, which
 // has one for each unit and number of tokens. It is 2 GB in this tree.
-const TableMost = 1 << 27
+const tableMost = 1 << 27
 
 // Pack packs data, reads the file back, and returns it.
 func Pack(data []byte, o Options) (Result, error) {
@@ -120,8 +120,8 @@ func Pack(data []byte, o Options) (Result, error) {
 	if len(data) == 0 {
 		return Result{}, fmt.Errorf("an empty input")
 	}
-	if o.Reach < 1 || o.Reach > ReachMost(unit) {
-		return Result{}, fmt.Errorf("a reach of %d is not 1..%d units", o.Reach, ReachMost(unit))
+	if o.Reach < 1 || o.Reach > reachMost(unit) {
+		return Result{}, fmt.Errorf("a reach of %d is not 1..%d units", o.Reach, reachMost(unit))
 	}
 	if (o.Period == 0) != (o.Cap == 0) || o.Period < 0 || o.Period > 65535 ||
 		o.Cap < 0 || o.Cap > 65535 {
@@ -130,14 +130,14 @@ func Pack(data []byte, o Options) (Result, error) {
 	if o.Depth < 0 || o.Depth > DepthMost {
 		return Result{}, fmt.Errorf("a D of %d is not 1..%d", o.Depth, DepthMost)
 	}
-	if o.Near < 0 || o.Near > NearMost {
-		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, NearMost)
+	if o.Near < 0 || o.Near > nearMost {
+		return Result{}, fmt.Errorf("a one-byte reach of %d is not 0..%d", o.Near, nearMost)
 	}
-	runMost := RunMostAt(unit)
+	runMost := runMostAt(unit)
 	if o.Version == JumpVersion {
-		runMost = max(runMost, JumpRunMost)
+		runMost = max(runMost, jumpRunMost)
 	}
-	if o.Longest < 0 || o.Longest > MatchMost || o.LongestRun < 0 || o.LongestRun > runMost {
+	if o.Longest < 0 || o.Longest > matchMost || o.LongestRun < 0 || o.LongestRun > runMost {
 		return Result{}, fmt.Errorf("a longest match of %d and run of %d units", o.Longest, o.LongestRun)
 	}
 	if o.Weight < 0 || o.Refill < 0 || o.Ring < 0 || (o.Weight > 0 && o.Refill == 0) {
@@ -151,7 +151,7 @@ func Pack(data []byte, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("%d passes", o.Passes)
 	}
 	o.Depth = max(o.Depth, 1)
-	units := Split(data, unit)
+	units := split(data, unit)
 	n := len(units)
 	if o.Loop >= n {
 		return Result{}, fmt.Errorf("the loop point %d is not a unit of the input, which is %d units",
@@ -169,9 +169,9 @@ func Pack(data []byte, o Options) (Result, error) {
 		if free.MostReads <= o.Cap {
 			return free, nil
 		}
-		if entries := int64(o.Cap+1) * int64(n+1); entries > TableMost {
+		if entries := int64(o.Cap+1) * int64(n+1); entries > tableMost {
 			return Result{}, fmt.Errorf("a cap of %d tokens over %d units is a table of %d"+
-				" entries, more than %d", o.Cap, n, entries, TableMost)
+				" entries, more than %d", o.Cap, n, entries, tableMost)
 		}
 	}
 	return parse(data, units, o, true)
@@ -192,7 +192,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 		result, total, found, err := parseOnce(data, units, o, capped, edges, pass+1 < passes)
 		if err == errTooDeep {
 			if pass == 0 {
-				// Where the stream would go on more than BackMost bytes past
+				// Where the stream would go on more than backMost bytes past
 				// the span of a call that is the last token of a span, it is
 				// packed again without calls inside calls.
 				o.Depth = 1
@@ -212,7 +212,7 @@ func parse(data []byte, units []uint32, o Options, capped bool) (Result, error) 
 	return kept, nil
 }
 
-// errTooDeep is a stream that goes on more than BackMost bytes past the span
+// errTooDeep is a stream that goes on more than backMost bytes past the span
 // of a call that is the last token of a span.
 var errTooDeep = fmt.Errorf("a stream too far past the span of a call")
 
@@ -227,25 +227,25 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	if capped {
 		period, cap = o.Period, o.Cap
 	}
-	tries := FlatTries
+	tries := flatTries
 	if o.Depth > 1 {
-		tries = Tries
+		tries = parseTries
 	}
 	near, longest, longestRun := o.Near, o.Longest, o.LongestRun
 	if near == 0 {
-		near = NearMost
+		near = nearMost
 	}
 	if longest == 0 {
-		longest = MatchMost
+		longest = matchMost
 	}
 	if longestRun == 0 {
-		longestRun = RunMostAt(unit)
+		longestRun = runMostAt(unit)
 		if o.Version == JumpVersion {
-			longestRun = JumpRunMost
+			longestRun = jumpRunMost
 		}
 	}
 	if o.Version == JumpVersion {
-		near, longest = min(near, JumpNearMost(unit)), min(longest, JumpMost)
+		near, longest = min(near, jumpNearMost(unit)), min(longest, jumpMost)
 		longestRun = min(longestRun, jumpAt(unit).runMost())
 	}
 	from, loop := -1, 0
@@ -269,7 +269,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 		if _, err := r.write(r.plan(0, n, make([]int, levels)), 0, false); err != nil {
 			return Result{}, 0, nil, err
 		}
-		r.tail(Token{Kind: End})
+		r.tail(streamToken{Kind: endKind})
 	case n-o.Loop <= o.Reach:
 		terminal := make([]int, levels)
 		if cap > 0 {
@@ -279,7 +279,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 		if _, err := r.write(r.plan(0, n, terminal), 0, false); err != nil {
 			return Result{}, 0, nil, err
 		}
-		r.tail(Token{Kind: Loop, Value: loopUnits})
+		r.tail(streamToken{Kind: loopKind, Value: loopUnits})
 	default:
 		rewind = o.Loop
 		tail := r.plan(o.Loop, n, make([]int, levels))
@@ -299,7 +299,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 		if _, err := r.write(tail, begun, false); err != nil {
 			return Result{}, 0, nil, err
 		}
-		r.tail(Token{Kind: End})
+		r.tail(streamToken{Kind: endKind})
 	}
 	stream := r.stream.Bytes()
 	rewindBytes := NoRewind
@@ -311,7 +311,7 @@ func parseOnce(data []byte, units []uint32, o Options, capped bool,
 	version, depth := FlatVersion, 1
 	if r.deepest > 1 {
 		frames, furthest := folds(stream, unit, o.Version == JumpVersion)
-		if furthest > BackMost {
+		if furthest > backMost {
 			return Result{}, 0, r.found, errTooDeep
 		}
 		version, depth = Version, max(1, frames)

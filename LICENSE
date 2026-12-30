@@ -10,12 +10,12 @@ It follows the dual licensing structure of ST4
 
 1. THE COMPRESSOR - the Java packers and parsers (MaatPacker, MaatParser,
    Matches, MaatStream, RowPacker, RowParser, RowCost, RowLongest, RowWays,
-   Token, Units and Maat), the Go packers and parsers (go/maat/packer.go,
+   Token, Units, Maat and Help), the Go packers and parsers (go/maat/packer.go,
    parser.go, stream.go, rowpacker.go, rowpacking.go, rowparser.go,
-   rowcost.go, rowbelow.go, rowlongest.go and go/cmd/maat) and the C# packers
-   and parsers (csharp/src/Maat/MaatPacker.cs, MaatParser.cs, MaatStream.cs,
+   rowcost.go, rowbelow.go, rowlongest.go, go/cmd/maat and go/internal/help)
+   and the C# packers and parsers (csharp/src/Maat/MaatPacker.cs, MaatParser.cs, MaatStream.cs,
    RowPacker.cs, RowParser.cs, RowCost.cs, RowBelow.cs, RowLongest.cs and
-   csharp/src/Maat.Cli) - is available under the BSD 3-Clause License below.
+   csharp/src/Maat.Cli and csharp/src/Cli) - is available under the BSD 3-Clause License below.
    In practice this is relevant only if you modify its source code and/or
    incorporate the compressor within your own products; if you only run it
    to compress files, you can ignore these conditions.

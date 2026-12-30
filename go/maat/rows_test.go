@@ -90,7 +90,7 @@ func leastPrice(c *rowParser, l *rowColumn) int {
 						c.try(p, q, fresh, rowToken{kind: rowRepeat, n: int32(n), off: 1})
 					}
 				}
-				for n := 1; n <= RowMatchMost && q+1+n <= l.end && l.same(q+n, off); n++ {
+				for n := 1; n <= rowMatchMost && q+1+n <= l.end && l.same(q+n, off); n++ {
 					c.try(p, q, fresh, rowToken{kind: rowLiteralMatch, n: int32(n + 1), off: o})
 				}
 				if off == c.ring || q >= l.rows {
@@ -132,7 +132,7 @@ func TestTheRowParseIsNearTheLeastPrice(t *testing.T) {
 		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
 		for j, column := range rowTable(rnd, 3, 20+rnd.Intn(400)) {
 			c := newRowParser(o, o.Ring).columnAt(j)
-			l := c.column(Split(column, o.Unit), -1)
+			l := c.column(split(column, o.Unit), -1)
 			got, want := c.planned(l), leastPrice(c, l)
 			if got < want {
 				t.Fatalf("%+v: a price of %d, below the least of %d", o, got, want)
@@ -163,7 +163,7 @@ func TestASpanIsEachOfItsLengths(t *testing.T) {
 		o.Ring, o.Pairs = o.Refill*(2+rnd.Intn(256/o.Refill-1)), rnd.Intn(2) == 0
 		c := newRowParser(o, o.Ring).columnAt(rnd.Intn(2))
 		q, token := rnd.Intn(3*c.ring), rowToken{kind: kinds[rnd.Intn(len(kinds))]}
-		most := RowMatchMost
+		most := rowMatchMost
 		switch token.kind {
 		case rowRepeat:
 			token.off = 1
@@ -182,8 +182,8 @@ func TestASpanIsEachOfItsLengths(t *testing.T) {
 		}
 		// the lengths a span has are all of the short form or all of the long one
 		to := from + rnd.Intn(64)
-		if from <= RowMatchMost && (token.kind == rowMatch || token.kind == rowSkip) {
-			to = min(to, RowMatchMost)
+		if from <= rowMatchMost && (token.kind == rowMatch || token.kind == rowSkip) {
+			to = min(to, rowMatchMost)
 		}
 		p := &rowPlan{}
 		for fresh := range p.value {
@@ -344,7 +344,7 @@ func TestRowStateBytes(t *testing.T) {
 // the file with the options and the columns.
 func readsBackInRows(t *testing.T, table [][]byte, o RowOptions) {
 	t.Helper()
-	size := PaddedLength(len(table[0]), o.Unit)
+	size := paddedLength(len(table[0]), o.Unit)
 	r, err := PackRows(table, o)
 	if err != nil {
 		t.Fatalf("%+v: %v", o, err)

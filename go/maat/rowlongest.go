@@ -65,7 +65,7 @@ func (r *RowPacking) turnsOf(columns []*rowColumn) *rowTurns {
 		}
 		s.turns[s.row[turn]]++
 	}
-	s.first = PaddedLength(len(r.columns[0]), r.o.Unit) / r.o.Width
+	s.first = paddedLength(len(r.columns[0]), r.o.Unit) / r.o.Width
 	s.busy = make([]int, s.first)
 	copy(s.busy, r.o.Busy)
 	if l := columns[0].loop; l != nil {

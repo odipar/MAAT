@@ -57,7 +57,7 @@ func everyToken(c *rowParser, l *rowColumn, q int, try func(t rowToken)) {
 				try(rowToken{kind: rowRepeat, n: int32(n), off: 1})
 			}
 		}
-		for n := 1; n <= RowMatchMost && q+1+n <= l.end && l.same(q+n, off); n++ {
+		for n := 1; n <= rowMatchMost && q+1+n <= l.end && l.same(q+n, off); n++ {
 			try(rowToken{kind: rowLiteralMatch, n: int32(n + 1), off: o})
 		}
 		if off == c.ring || q >= l.rows {
@@ -93,7 +93,7 @@ func TestTheWaysOfARefill(t *testing.T) {
 		o.Unit, o.Refill, o.Plain, o.Pairs = 1+rnd.Intn(2), 16<<rnd.Intn(2), true, rnd.Intn(2) == 0
 		o.Ring = o.Refill * (2 + rnd.Intn(3))
 		c := newRowParser(o, o.Ring).columnAt(rnd.Intn(2))
-		l := c.column(Split(rowTable(rnd, 3, 200)[2], o.Unit), -1)
+		l := c.column(split(rowTable(rnd, 3, 200)[2], o.Unit), -1)
 		c.planned(l)
 		p := &c.plans[0]
 		i := rnd.Intn(l.last / c.refill)
@@ -158,9 +158,9 @@ func TestTheMatchesOfARefill(t *testing.T) {
 		o := DefaultRowOptions()
 		o.Unit, o.Refill = 1+i&1, 16<<(i>>1&1)
 		o.Ring = o.Refill * (2 + rnd.Intn(256/o.Refill-1))
-		units := Split(rowTable(rnd, 3, 900)[2], o.Unit)
+		units := split(rowTable(rnd, 3, 900)[2], o.Unit)
 		if i%8 >= 6 {
-			for range 2 * RowLongMost {
+			for range 2 * rowLongMost {
 				units = append(units, units[len(units)-1]+uint32(i&1))
 			}
 			units = append(units, 7, 9)
@@ -196,7 +196,7 @@ func TestTheRefillsHaveTheCyclesOfTheirTokens(t *testing.T) {
 		one, other := newRowParser(o, o.Ring), newRowParser(o, o.Ring)
 		sum, sumBelow := 0, 0
 		for j, units := range rowTable(rnd, 6, 1+rnd.Intn(900)) {
-			l := one.columnAt(j).column(Split(units, o.Unit), -1)
+			l := one.columnAt(j).column(split(units, o.Unit), -1)
 			one.planned(l)
 			one.written(l, &one.plans)
 			used, cycles := one.refills(l, j, l.last/one.refill)

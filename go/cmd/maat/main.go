@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/odipar/maat/go/internal/help"
 	"github.com/odipar/maat/go/maat"
 )
 
@@ -55,17 +56,28 @@ const usage = `Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-ext
           MAAT_ADDED = 0, which is shorter: by N bytes, where N
           is there, and the file with the fewest bytes together
           with its reader and its state is written
-  -silent Leave the report off standard error`
+  -silent Leave the report off standard error
+  -help   This text, as do -h and --help
+  -version
+          The release`
 
+// fail reports an error in the input, and exits with 1.
 func fail(message string) {
 	fmt.Fprintln(os.Stderr, "Error: "+message)
 	os.Exit(1)
 }
 
+// wrong reports a wrong flag, or a read or a write that failed, and exits
+// with 2.
+func wrong(message string) {
+	fmt.Fprintln(os.Stderr, "Error: "+message)
+	os.Exit(2)
+}
+
 func number(text string, least int) int {
 	value, err := strconv.ParseInt(text, 10, 32)
 	if err != nil || int(value) < least {
-		fail("Invalid parameter value " + text)
+		wrong("Invalid parameter value " + text)
 	}
 	return int(value)
 }
@@ -74,7 +86,7 @@ func number(text string, least int) int {
 // the other trees.
 func times(value, unit int) int {
 	if value > math.MaxInt32/unit {
-		fail(fmt.Sprintf("Invalid parameter value %d", value))
+		wrong(fmt.Sprintf("Invalid parameter value %d", value))
 	}
 	return value * unit
 }
@@ -103,6 +115,9 @@ func main() {
 	plain, pairs, silent, noAdded := false, false, false, false
 	extra, width, shorter, busy, ofRows := 0, 1, 0, []int(nil), ""
 	args := os.Args[1:]
+	if help.Printed("maat", usage, args) {
+		return
+	}
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		arg := args[i]
@@ -143,21 +158,21 @@ func main() {
 		case strings.HasPrefix(arg, "-c"):
 			columns = number(arg[2:], 1)
 		default:
-			fail("Invalid parameter " + arg)
+			wrong("Invalid parameter " + arg)
 		}
 	}
 	if i != len(args) {
 		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(1)
+		os.Exit(2)
 	}
 	if (period == 0) != (capped == 0) {
-		fail("-p and -t go together")
+		wrong("-p and -t go together")
 	}
 	if (refill > 0 || columns > 0) && period > 0 {
-		fail("-f and -c go without -p and -t")
+		wrong("-f and -c go without -p and -t")
 	}
 	if ofRows != "" && columns == 0 {
-		fail(ofRows + " goes with -c")
+		wrong(ofRows + " goes with -c")
 	}
 	if columns > 0 {
 		o := maat.DefaultRowOptions()
@@ -170,7 +185,7 @@ func main() {
 		unit = unitSize
 	}
 	if problem := maat.CheckUnit(unit); problem != "" {
-		fail(problem)
+		wrong(problem)
 	}
 	if reach < 0 {
 		reach = ring / unit
@@ -184,7 +199,7 @@ func main() {
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		fail("Cannot read standard input")
+		wrong("Cannot read standard input")
 	}
 	o := maat.Options{Unit: unit, Reach: reach, Period: period, Cap: capped, Loop: loop,
 		Calls: !plain, Copies: !plain, Depth: depth}
@@ -199,7 +214,7 @@ func main() {
 		fail(err.Error())
 	}
 	if _, err := os.Stdout.Write(result.File); err != nil {
-		fail("Cannot write standard output")
+		wrong("Cannot write standard output")
 	}
 	if silent {
 		return
@@ -238,7 +253,7 @@ func rows(o maat.RowOptions, columns, unit, reach, refill, loop int, silent bool
 		o.Unit = unit
 	}
 	if !maat.RowUnit(o.Unit) {
-		fail(fmt.Sprintf("unit size %d is not 1 or 2", o.Unit))
+		wrong(fmt.Sprintf("unit size %d is not 1 or 2", o.Unit))
 	}
 	if reach > 0 {
 		o.Ring = times(reach, o.Unit)
@@ -255,10 +270,10 @@ func rows(o maat.RowOptions, columns, unit, reach, refill, loop int, silent bool
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		fail("Cannot read standard input")
+		wrong("Cannot read standard input")
 	}
 	if columns > maat.RowColumnsMost {
-		fail(fmt.Sprintf("%d columns are not 1..%d", columns, maat.RowColumnsMost))
+		wrong(fmt.Sprintf("%d columns are not 1..%d", columns, maat.RowColumnsMost))
 	}
 	if len(input)%columns != 0 {
 		fail(fmt.Sprintf("%d bytes are not %d columns of one length", len(input), columns))
@@ -279,7 +294,7 @@ func rows(o maat.RowOptions, columns, unit, reach, refill, loop int, silent bool
 		fail(err.Error())
 	}
 	if _, err := os.Stdout.Write(result.File); err != nil {
-		fail("Cannot write standard output")
+		wrong("Cannot write standard output")
 	}
 	if silent {
 		return

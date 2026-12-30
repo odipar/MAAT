@@ -4,16 +4,24 @@
 
 using System.Globalization;
 using Maat;
+using Maat.CommandLine;
 
 const string usage = """
 Usage: dmaat [-rN] [-silent] < input.maat > output
   -rN     Play a looping stream's loop N times: the whole pass, then
           N-1 repeats of its loop section (default 1, the pass)
   -silent Leave the report off standard error
+  -help   This text, as do -h and --help
+  -version
+          The release
 The output is padded to a whole number of units, and that of a file of
 version 5 is its columns, one after another.
 """;
 
+if (Help.Printed("dmaat", usage, args))
+{
+    return 0;
+}
 bool silent = false;
 int passes = 1;
 int i = 0;
@@ -28,19 +36,19 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
         if (!int.TryParse(args[i][2..], NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture, out int value) || value < 1)
         {
-            return Fail("Invalid parameter value " + args[i][2..]);
+            return Wrong("Invalid parameter value " + args[i][2..]);
         }
         passes = value;
     }
     else
     {
-        return Fail("Invalid parameter " + args[i]);
+        return Wrong("Invalid parameter " + args[i]);
     }
 }
 if (i != args.Length)
 {
     Console.Error.WriteLine(usage);
-    return 1;
+    return 2;
 }
 if (!silent)
 {
@@ -48,7 +56,7 @@ if (!silent)
 }
 if (Input() is not byte[] input)
 {
-    return Fail("Cannot read standard input");
+    return Wrong("Cannot read standard input");
 }
 byte[] output;
 int unit;
@@ -84,7 +92,7 @@ catch (OutOfMemoryException)
 }
 if (!Written(output))
 {
-    return Fail("Cannot write standard output");
+    return Wrong("Cannot write standard output");
 }
 if (!silent)
 {
@@ -127,8 +135,16 @@ static bool Written(byte[] file)
     }
 }
 
+// An error in the input: the exit code is 1.
 static int Fail(string message)
 {
     Console.Error.WriteLine("Error: " + message);
     return 1;
+}
+
+// A wrong flag, or a read or a write that failed: the exit code is 2.
+static int Wrong(string message)
+{
+    Console.Error.WriteLine("Error: " + message);
+    return 2;
 }

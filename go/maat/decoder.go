@@ -60,14 +60,14 @@ func catch(err *error) {
 // NewDecoder returns a decoder of stream at unit size unit through a ring
 // of ringSize bytes, D = 1.
 func NewDecoder(stream []byte, unit, ringSize int) *Decoder {
-	return NewDecoderDepth(stream, unit, ringSize, 1)
+	return newDecoderDepth(stream, unit, ringSize, 1)
 }
 
-// NewDecoderDepth returns a decoder of stream at unit size unit through a
+// newDecoderDepth returns a decoder of stream at unit size unit through a
 // ring of ringSize bytes, with at most depth frames open, of the version
-// VersionOf(depth).
-func NewDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
-	return NewDecoderVersion(stream, unit, ringSize, depth, VersionOf(depth))
+// versionOf(depth).
+func newDecoderDepth(stream []byte, unit, ringSize, depth int) *Decoder {
+	return NewDecoderVersion(stream, unit, ringSize, depth, versionOf(depth))
 }
 
 // NewDecoderVersion returns a decoder of a stream of format version version
@@ -196,7 +196,7 @@ func (d *Decoder) token() bool {
 				d.left = 65535
 				return true
 			}
-			if word < 1 || word > BackMost || d.at-word < 0 {
+			if word < 1 || word > backMost || d.at-word < 0 {
 				panic(bad("a call before the stream, at %d", start))
 			}
 			if d.at-word+span > start {
@@ -205,9 +205,9 @@ func (d *Decoder) token() bool {
 			// A call that is the last token of a span: the call around it
 			// goes on behind the span this one calls, in the same frame.
 			if open := len(d.spanEnds); d.fold && open > 0 && d.at == d.spanEnds[open-1] {
-				if d.backs[open-1]-(d.at-word+span) > BackMost {
+				if d.backs[open-1]-(d.at-word+span) > backMost {
 					panic(bad("the stream goes on more than %d bytes past the span of the"+
-						" call at %d", BackMost, start))
+						" call at %d", backMost, start))
 				}
 				d.reads++
 				d.at -= word
@@ -442,14 +442,14 @@ func Decode(f File, passes int) (out []byte, err error) {
 	return out, nil
 }
 
-// OutputMost is the most bytes that a decoder returns for a file.
-const OutputMost = 1<<31 - 1
+// outputMost is the most bytes that a decoder returns for a file.
+const outputMost = 1<<31 - 1
 
-// passesFit reports passes of a file that are more than OutputMost bytes,
+// passesFit reports passes of a file that are more than outputMost bytes,
 // where the first pass is first bytes, and each other one loop bytes.
 func passesFit(passes int, first, loop int64) error {
-	if first > OutputMost || (passes > 1 && int64(passes-1) > (OutputMost-first)/loop) {
-		return fmt.Errorf("%d passes of the file are more than %d bytes", passes, OutputMost)
+	if first > outputMost || (passes > 1 && int64(passes-1) > (outputMost-first)/loop) {
+		return fmt.Errorf("%d passes of the file are more than %d bytes", passes, outputMost)
 	}
 	return nil
 }
@@ -471,15 +471,15 @@ func (d *Decoder) whole(units int) []byte {
 	return out
 }
 
-// Frames is the most frames open at once in a stream of version 3 at unit,
+// frames is the most frames open at once in a stream of version 3 at unit,
 // read from its first token to its end code or loop token: a call that is
 // the last token of a span goes on in the frame of the call around it.
-func Frames(stream []byte, unit int) int {
+func frames(stream []byte, unit int) int {
 	frames, _ := folds(stream, unit, false)
 	return frames
 }
 
-// folds is Frames, and the furthest the stream goes on past the span of a
+// folds is frames, and the furthest the stream goes on past the span of a
 // call that is the last token of a span, of a stream in the jump form of
 // version 4 where jump is true.
 func folds(stream []byte, unit int, jump bool) (int, int) {

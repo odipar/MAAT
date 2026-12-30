@@ -147,7 +147,7 @@ final class GoParityTest {
 
     /**
      * Command lines, and files with a wrong size, that end in an error: both
-     * trees print the same line and exit with 1.
+     * trees print the same line and exit with the same code.
      */
     @Test
     void everyErrorIsTheSameInBothTrees() throws Exception {
@@ -157,6 +157,19 @@ final class GoParityTest {
             command.addAll(wrong.flags());
             assertEquals(Tools.java(wrong), Tools.run(command, wrong.input()),
                     wrong.tool() + " " + wrong.flags());
+        }
+    }
+
+    @Test
+    void theHelpAndTheReleaseAreTheSameInBothTrees() throws Exception {
+        for (String tool : List.of("maat", "dmaat")) {
+            for (String flag : Tools.PRINTING) {
+                String said = Tools.printed(Tools.java(tool), flag);
+                assertEquals(said, Tools.printed(List.of(built.resolve(tool).toString()), flag),
+                        tool + " " + flag);
+                assertTrue(said.startsWith(flag.contains("version")
+                        ? tool + " " + Help.version() + "\n" : "Usage: " + tool + " "), said);
+            }
         }
     }
 

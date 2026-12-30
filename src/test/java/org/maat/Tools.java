@@ -36,6 +36,24 @@ final class Tools {
         return new Ran(ran.waitFor(), said.replace("\r\n", "\n"));
     }
 
+    /** The flags that print the help or the release. */
+    static final List<String> PRINTING =
+            List.of("-help", "-h", "--help", "-version", "--version");
+
+    /** What {@code command} prints on standard output with {@code flag}, and exits with 0. */
+    static String printed(List<String> command, String flag)
+            throws IOException, InterruptedException {
+        List<String> argv = new ArrayList<>(command);
+        argv.add(flag);
+        Process ran = new ProcessBuilder(argv).start();
+        ran.getOutputStream().close();
+        String said = new String(ran.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (ran.waitFor() != 0) {
+            throw new IllegalStateException(argv + " exits with " + ran.exitValue());
+        }
+        return said;
+    }
+
     /** The command that starts a Java tool. */
     static List<String> java(String tool) {
         return List.of("java", "-cp", "target/classes",
@@ -86,6 +104,14 @@ final class Tools {
             letters[i] = (byte) ('A' + random.nextInt(4));
         }
         return List.of(
+                // wrong flags, and a file name
+                new Wrong("maat", List.of("-zz"), input),
+                new Wrong("maat", List.of("-p16"), input),
+                new Wrong("maat", List.of("-k3"), input),
+                new Wrong("maat", List.of("-c300"), input),
+                new Wrong("maat", List.of("file"), input),
+                new Wrong("dmaat", List.of("-r0"), input),
+                new Wrong("dmaat", List.of("file"), input),
                 // a product of 32 bits
                 new Wrong("maat", List.of("-k4", "-f16", "-m1073741856"), input),
                 new Wrong("maat", List.of("-c2", "-k2", "-r2147483647"), input),

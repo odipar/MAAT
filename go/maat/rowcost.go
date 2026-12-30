@@ -331,12 +331,12 @@ func (c *rowCost) step(q, fresh int, t *rowToken) (cycles, next, then int) {
 		v, next, then = c.addInHand(off, q+g, left, t.add)
 		return cycles + v, next, then
 	case rowSkip:
-		if n > RowMatchMost {
+		if n > rowMatchMost {
 			return c.skipped(130+when(c.bytes, 20), q, n, g)
 		}
 		return c.skipped(92, q, n, g)
 	case rowMatch:
-		if n > RowMatchMost {
+		if n > rowMatchMost {
 			v, left := c.from(q, off, n, g)
 			return c.after(100+when(inside, 36)+when(c.bytes, 20)+test+v, left, rowMatch, off, q, n,
 				g)
@@ -461,5 +461,5 @@ func (c *rowCost) size(t *rowToken) int {
 	case rowCall:
 		return 4
 	}
-	return 2 + when(t.n > RowMatchMost, 2) // a match or a skip
+	return 2 + when(t.n > rowMatchMost, 2) // a match or a skip
 }

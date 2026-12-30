@@ -12,9 +12,9 @@ const (
 	RowRingMost    = 256   // the longest ring, in bytes, and a page
 	RowPairMost    = 128   // the longest ring of two in a page, and half a page
 	RowColumnsMost = 256   // the most columns of a file
-	RowDepthMost   = 255   // the largest D, the most frames open at once
-	RowMatchMost   = 63    // the longest match, skip and match of a literal match, in units
-	RowLongMost    = 16383 // the longest match and skip of the long form
+	rowDepthMost   = 255   // the largest D, the most frames open at once
+	rowMatchMost   = 63    // the longest match, skip and match of a literal match, in units
+	rowLongMost    = 16383 // the longest match and skip of the long form
 	rowHeader      = 20    // the bytes before the starts of the columns
 	rowGoto        = 6     // the bytes of a go to and of the end token
 )
@@ -59,7 +59,7 @@ func (f RowFile) Bytes() []byte { return append([]byte(nil), f.bytes...) }
 func writeRows(f RowFile, streams []byte) []byte {
 	head := rowHeader + 4*len(f.Starts)
 	out := make([]byte, head, head+len(streams))
-	binary.BigEndian.PutUint32(out[0:], SignatureOf(f.Unit, RowVersion))
+	binary.BigEndian.PutUint32(out[0:], signatureOf(f.Unit, RowVersion))
 	binary.BigEndian.PutUint32(out[4:], uint32(f.Size))
 	binary.BigEndian.PutUint32(out[8:], uint32(int32(f.Loop)))
 	binary.BigEndian.PutUint16(out[12:], uint16(f.Ring))
@@ -117,7 +117,7 @@ func RowStateBytes(columns, depth, period, ring, stride int) int {
 
 // IsRows reports whether the bytes begin with the signature of version 5.
 func IsRows(b []byte) bool {
-	return len(b) >= 4 && binary.BigEndian.Uint32(b)&0xFFFFFF00 == Magic|RowVersion<<8
+	return len(b) >= 4 && binary.BigEndian.Uint32(b)&0xFFFFFF00 == magic|RowVersion<<8
 }
 
 // ReadRows reads a file of version 5 and checks its header, with the reason
@@ -128,7 +128,7 @@ func ReadRows(b []byte) (RowFile, error) {
 		return none, fmt.Errorf("too short to be a MAAT file")
 	}
 	signature := binary.BigEndian.Uint32(b)
-	if signature&0xFFFF0000 != Magic {
+	if signature&0xFFFF0000 != magic {
 		return none, fmt.Errorf("not a MAAT file")
 	}
 	if version := signature >> 8 & 0xFF; version != RowVersion {
@@ -154,8 +154,8 @@ func ReadRows(b []byte) (RowFile, error) {
 			f.Refill, 2*f.Refill, RowRingMost)
 	case columns < 1 || columns > RowColumnsMost:
 		return none, fmt.Errorf("%d columns are not 1..%d", columns, RowColumnsMost)
-	case f.Depth > RowDepthMost:
-		return none, fmt.Errorf("a D of %d is not 0..%d", f.Depth, RowDepthMost)
+	case f.Depth > rowDepthMost:
+		return none, fmt.Errorf("a D of %d is not 0..%d", f.Depth, rowDepthMost)
 	case len(b) < rowHeader+4*columns:
 		return none, fmt.Errorf("too short for the starts of %d columns", columns)
 	}

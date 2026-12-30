@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Maat;
+using Maat.CommandLine;
 
 const string usage = """
 Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
@@ -48,7 +49,15 @@ Usage: maat [-kK] [-mN] [-pP -tC | -fF | -cC [-fF] [-pairs] [-extraN]
           is there, and the file with the fewest bytes together
           with its reader and its state is written
   -silent Leave the report off standard error
+  -help   This text, as do -h and --help
+  -version
+          The release
 """;
+
+if (Help.Printed("maat", usage, args))
+{
+    return 0;
+}
 
 // The unit size without -k, and the ring without -m, in bytes: a reach of
 // Ring/K units.
@@ -130,25 +139,25 @@ for (; i < args.Length && args[i].StartsWith('-'); i++)
     }
     else
     {
-        return Fail("Invalid parameter " + arg);
+        return Wrong("Invalid parameter " + arg);
     }
 }
 if (i != args.Length)
 {
     Console.Error.WriteLine(usage);
-    return 1;
+    return 2;
 }
 if ((period == 0) != (capped == 0))
 {
-    return Fail("-p and -t go together");
+    return Wrong("-p and -t go together");
 }
 if ((refill > 0 || columns > 0) && period > 0)
 {
-    return Fail("-f and -c go without -p and -t");
+    return Wrong("-f and -c go without -p and -t");
 }
 if (ofRows != "" && columns == 0)
 {
-    return Fail(ofRows + " goes with -c");
+    return Wrong(ofRows + " goes with -c");
 }
 if (columns > 0)
 {
@@ -160,7 +169,7 @@ if (unit == 0)
 }
 if (MaatFormat.CheckUnit(unit) is string problem)
 {
-    return Fail(problem);
+    return Wrong(problem);
 }
 if (reach < 0)
 {
@@ -174,7 +183,7 @@ if (!silent)
 }
 if (Input() is not byte[] input)
 {
-    return Fail("Cannot read standard input");
+    return Wrong("Cannot read standard input");
 }
 MaatPacker.Result result;
 try
@@ -195,7 +204,7 @@ catch (Exception e) when (e is ArgumentException or InvalidOperationException
 }
 if (!Written(result.File))
 {
-    return Fail("Cannot write standard output");
+    return Wrong("Cannot write standard output");
 }
 if (silent)
 {
@@ -225,7 +234,7 @@ int Rows()
     int k = unit > 0 ? unit : 1;
     if (!RowFile.IsUnitSize(k))
     {
-        return Fail($"unit size {k} is not 1 or 2");
+        return Wrong($"unit size {k} is not 1 or 2");
     }
     RowPacker.Options o = new(Unit: k, Ring: reach > 0 ? Times(reach, k) : 0,
             Refill: refill > 0 ? Times(refill, k) : 16, Loop: loop >= 0 ? Times(loop, k) : -1,
@@ -237,11 +246,11 @@ int Rows()
     }
     if (Input() is not byte[] table)
     {
-        return Fail("Cannot read standard input");
+        return Wrong("Cannot read standard input");
     }
     if (columns > RowFile.ColumnsMost)
     {
-        return Fail($"{columns} columns are not 1..{RowFile.ColumnsMost}");
+        return Wrong($"{columns} columns are not 1..{RowFile.ColumnsMost}");
     }
     if (table.Length % columns != 0)
     {
@@ -267,7 +276,7 @@ int Rows()
     }
     if (!Written(packed.File))
     {
-        return Fail("Cannot write standard output");
+        return Wrong("Cannot write standard output");
     }
     if (!silent)
     {
@@ -334,11 +343,12 @@ static int Times(int value, int unit)
 {
     if (value > int.MaxValue / unit)
     {
-        Fail($"Invalid parameter value {value}");
+        Wrong($"Invalid parameter value {value}");
     }
     return value * unit;
 }
 
+// An error in the input: the exit code is 1.
 static int Fail(string message)
 {
     Console.Error.WriteLine("Error: " + message);
@@ -346,12 +356,20 @@ static int Fail(string message)
     return 1;
 }
 
+// A wrong flag, or a read or a write that failed: the exit code is 2.
+static int Wrong(string message)
+{
+    Console.Error.WriteLine("Error: " + message);
+    Environment.Exit(2);
+    return 2;
+}
+
 static int Number(string text, int least)
 {
     if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture,
             out int value) || value < least)
     {
-        Fail("Invalid parameter value " + text);
+        Wrong("Invalid parameter value " + text);
     }
     return value;
 }
