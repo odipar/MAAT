@@ -63,7 +63,6 @@ func main() {
 		o.Reach = reach
 	}
 	o.Loop, o.Depth, o.Version = loop, depth, maat.JumpVersion
-	o.Near, o.Longest, o.LongestRun = maat.JumpNearMost(unit), maat.JumpMost, maat.JumpRunMost
 	if weight > 0 {
 		o.Weight, o.Refill, o.Ring = weight, refill, o.Reach
 	}

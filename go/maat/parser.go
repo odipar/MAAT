@@ -189,7 +189,7 @@ func (o parseOptions) repeat(n int) (int, int) {
 func (o parseOptions) head(n int) int {
 	switch {
 	case !o.jump:
-		return RunHead(o.unit)
+		return runHead(o.unit)
 	case o.codes.odd(n, false) > 0:
 		return 1
 	}
@@ -207,18 +207,18 @@ func (o parseOptions) price(bytes, cycles, cut, at, n int) int {
 }
 
 // replayed is the cycles of a token a call replays at unit at.
-func (o parseOptions) replayed(t Token, at int) int {
+func (o parseOptions) replayed(t streamToken, at int) int {
 	cycles, cut := o.c.far, o.c.cutFar
 	switch t.Kind {
-	case Literals:
+	case literalsKind:
 		cycles, cut = o.c.literals, o.c.cutLiterals
-	case Repeat:
+	case repeatKind:
 		cycles, cut = o.repeat(t.Length)
-	case LiteralMatch:
+	case literalMatchKind:
 		cycles, cut = o.c.literalMatch+o.wraps(at+1, t.Length-1, t.Value), o.c.cutLiteralMatch
-	case Copy:
+	case copyKind:
 		cycles, cut = o.c.copy, o.c.cutCopy
-	case Match:
+	case matchKind:
 		if t.Value <= o.near {
 			cycles, cut = o.c.near+o.wraps(at, t.Length, t.Value), o.c.cutNear
 		}
@@ -248,8 +248,8 @@ func (p *plan) value(begun int) int { return p.cost[begun][0] }
 type parser struct {
 	input     []uint32
 	o         parseOptions
-	stream    *Stream
-	tokens    []Token
+	stream    *tokenStream
+	tokens    []streamToken
 	placed    []int
 	sizes     []int
 	firsts    []int // the first token of a call, or -1
@@ -271,7 +271,7 @@ func newParser(input []uint32, o parseOptions) *parser {
 	if o.jump {
 		o.codes = jumpAt(o.unit)
 	}
-	stream := NewStream(input, o.unit)
+	stream := newStream(input, o.unit)
 	stream.near = o.near
 	stream.jump = o.jump
 	stream.codes = o.codes
@@ -321,7 +321,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		case r.o.jump:
 			repeat, repeatBytes = min(m.run[q0], r.o.longest), 2
 		case unit == 1:
-			repeat = min(m.run[q0], RunMost)
+			repeat = min(m.run[q0], shortRunMost)
 		}
 		literalMatch, literalOffset := 0, 0
 		if r.o.jump && q0+1 < size && m.nearOffset[q0+1] <= r.o.near {
@@ -330,7 +330,7 @@ func (r *parser) plan(from, to int, terminal []int) *plan {
 		}
 		near, nearOffset := m.nearLength[q0], m.nearOffset[q0]
 		far := m.farLength[q0]
-		farCost := costNear(Match, 1, m.farOffset[q0], unit, r.o.near)
+		farCost := costNear(matchKind, 1, m.farOffset[q0], unit, r.o.near)
 		literals := min(runMost, size-q0)
 		for t := range levels {
 			if r.o.capped() && t == r.o.cap {
@@ -419,19 +419,19 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 			// stream of this pass has it
 			best, pick = p.tokenCost[q0], p.tokenChoice[q0]
 		}
-		var token Token
+		var token streamToken
 		switch pick & 7 {
 		case chooseLiterals:
-			token = Token{Kind: Literals, Length: pick >> 3, Value: at}
+			token = streamToken{Kind: literalsKind, Length: pick >> 3, Value: at}
 		case chooseRepeat:
-			token = Token{Kind: Repeat, Length: pick >> 3, Value: 1}
+			token = streamToken{Kind: repeatKind, Length: pick >> 3, Value: 1}
 		case chooseNear:
-			token = Token{Kind: Match, Length: pick >> 3, Value: p.m.nearOffset[q0]}
+			token = streamToken{Kind: matchKind, Length: pick >> 3, Value: p.m.nearOffset[q0]}
 		case chooseLiteralMatch:
-			token = Token{Kind: LiteralMatch, Length: pick>>3 + 1, Value: p.m.nearOffset[q0+1],
+			token = streamToken{Kind: literalMatchKind, Length: pick>>3 + 1, Value: p.m.nearOffset[q0+1],
 				Span: at}
 		default:
-			token = Token{Kind: Match, Length: pick >> 3, Value: p.m.farOffset[q0]}
+			token = streamToken{Kind: matchKind, Length: pick >> 3, Value: p.m.farOffset[q0]}
 		}
 		tokenEnd, first, deep := -1, -1, 0
 		if r.o.copies {
@@ -442,7 +442,7 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 					for n := length; n >= 1; n-- {
 						if v := r.o.price(4, r.o.c.copy, r.o.c.cutCopy, at, n) + p.cost[r.after(at, n, t)][q0+n]; v < best {
 							best = v
-							token = Token{Kind: Copy, Length: n, Value: source}
+							token = streamToken{Kind: copyKind, Length: n, Value: source}
 						}
 					}
 				}
@@ -463,7 +463,7 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 						}
 						if v := call + p.cost[reach[k+2]][reach[k]-p.from]; v < best {
 							best = v
-							token = Token{Kind: Call, Length: reach[k] - at,
+							token = streamToken{Kind: callKind, Length: reach[k] - at,
 								Value: r.placed[from], Span: reach[k+1]}
 							tokenEnd = reach[k+2]
 							first = from
@@ -477,7 +477,7 @@ func (r *parser) write(p *plan, begun int, closed bool) (int, error) {
 			r.findCalls(p, at, token.Length, closed)
 		}
 		r.emit(token, at, first, deep)
-		if token.Kind == Call {
+		if token.Kind == callKind {
 			t = tokenEnd
 		} else {
 			t = r.after(at, token.Length, t)
@@ -515,7 +515,7 @@ func (r *parser) findCalls(p *plan, at, n int, closed bool) {
 	}
 }
 
-func (r *parser) tail(t Token) {
+func (r *parser) tail(t streamToken) {
 	r.stream.Write(t)
 	r.tokens = append(r.tokens, t)
 	r.firsts = append(r.firsts, -1)
@@ -529,18 +529,18 @@ func (r *parser) tail(t Token) {
 // or at the cap; a call of the span is replayed whole or not at all.
 func (r *parser) replay(first, at, begun int, p *plan) []int {
 	var out []int
-	if r.stream.Size()+4-r.placed[first] > BackMost {
+	if r.stream.Size()+4-r.placed[first] > backMost {
 		return nil
 	}
 	here, span, deep, count, cycles := at, 0, 0, begun+1, 0 // the call
 	var sequence []int
 	for which := first; which < len(r.tokens); which++ {
 		token := r.tokens[which]
-		if span+r.sizes[which] > SpanMost {
+		if span+r.sizes[which] > spanMost {
 			break
 		}
 		sequence = append(sequence[:0], which)
-		if token.Kind == Call {
+		if token.Kind == callKind {
 			if r.depths[which] >= r.o.depth {
 				break
 			}
@@ -553,7 +553,7 @@ func (r *parser) replay(first, at, begun int, p *plan) []int {
 				fits = false
 				break
 			}
-			if leaf.Kind == Call {
+			if leaf.Kind == callKind {
 				c++
 				y += r.o.c.call
 				continue
@@ -583,7 +583,7 @@ func (r *parser) replay(first, at, begun int, p *plan) []int {
 func (r *parser) leaves(first, span int, out []int) []int {
 	for k, got := first, 0; got < span; k++ {
 		out = append(out, k)
-		if r.tokens[k].Kind == Call {
+		if r.tokens[k].Kind == callKind {
 			out = r.leaves(r.firsts[k], r.tokens[k].Span, out)
 		}
 		got += r.sizes[k]
@@ -593,22 +593,22 @@ func (r *parser) leaves(first, span int, out []int) []int {
 
 // writes reports whether a token other than a call, replayed at unit here,
 // writes the input there.
-func (r *parser) writes(token Token, here int, p *plan) bool {
+func (r *parser) writes(token streamToken, here int, p *plan) bool {
 	length := token.Length
 	if here+length > p.from+p.size {
 		return false
 	}
 	switch token.Kind {
-	case Literals:
+	case literalsKind:
 		return r.sameUnits(here, token.Value, length)
-	case Copy:
+	case copyKind:
 		return r.sameBytes(here, token.Value, length)
-	case Repeat:
+	case repeatKind:
 		return here-1 >= p.from && r.sameUnits(here, here-1, length)
-	case LiteralMatch:
+	case literalMatchKind:
 		return r.input[here] == r.input[token.Span] && here+1-token.Value >= p.from &&
 			r.sameUnits(here+1, here+1-token.Value, length-1)
-	case Match:
+	case matchKind:
 		return here-token.Value >= p.from && r.sameUnits(here, here-token.Value, length)
 	}
 	return false
@@ -639,7 +639,7 @@ func (r *parser) sameBytes(here, source, length int) bool {
 
 func (r *parser) copyLength(source, at int, p *plan) int {
 	unit := r.o.unit
-	if r.stream.Size()+4-source > BackMost {
+	if r.stream.Size()+4-source > backMost {
 		return 0
 	}
 	most := min(r.o.longest, p.from+p.size-at, (r.stream.Size()-source)/unit)
@@ -650,18 +650,18 @@ func (r *parser) copyLength(source, at int, p *plan) int {
 	return length
 }
 
-func (r *parser) emit(token Token, at, first, deep int) {
+func (r *parser) emit(token streamToken, at, first, deep int) {
 	unit := r.o.unit
 	start := r.stream.Write(token)
 	size := r.stream.Size() - start
 	switch token.Kind {
-	case Copy:
+	case copyKind:
 		r.copies++
-	case Call:
+	case callKind:
 		r.calls++
 		r.deepest = max(r.deepest, deep)
 	}
-	if token.Kind == Literals && r.o.copies {
+	if token.Kind == literalsKind && r.o.copies {
 		step := 2
 		if unit == 1 {
 			step = 1
@@ -674,12 +674,12 @@ func (r *parser) emit(token Token, at, first, deep int) {
 			remember(r.copyIndex, key, s, 32)
 		}
 	}
-	if token.Kind != Call || r.o.depth > 1 {
+	if token.Kind != callKind || r.o.depth > 1 {
 		if key, ok := r.key(at); ok {
 			remember(r.callIndex, key, len(r.tokens), r.o.tries)
 		}
 	}
-	if token.Kind != Call {
+	if token.Kind != callKind {
 		first, deep = -1, 0
 	}
 	r.tokens = append(r.tokens, token)

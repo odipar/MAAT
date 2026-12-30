@@ -54,7 +54,7 @@ func NewRowPacking(columns [][]byte, o RowOptions) (*RowPacking, error) {
 
 // units is the units of column j, and loop the unit where the loop begins, or
 // -1.
-func (r *RowPacking) units(j int) []uint32 { return Split(r.columns[j], r.o.Unit) }
+func (r *RowPacking) units(j int) []uint32 { return split(r.columns[j], r.o.Unit) }
 func (r *RowPacking) loop() int {
 	if r.o.Loop < 0 {
 		return -1
@@ -332,7 +332,7 @@ func (r *RowPacking) Result() (RowResult, error) {
 	if len(r.first.stream) > 0 && r.size(&r.first)+o.Shorter < r.size(&p) {
 		p = r.first
 	}
-	f := RowFile{Unit: o.Unit, Size: PaddedLength(len(r.columns[0]), o.Unit), Loop: o.Loop,
+	f := RowFile{Unit: o.Unit, Size: paddedLength(len(r.columns[0]), o.Unit), Loop: o.Loop,
 		Ring: o.Ring, Refill: o.Refill, Depth: p.depth, Starts: make([]int, n)}
 	order, columns := make([]int, n), make([][]byte, n)
 	for j, turn := range p.turns {

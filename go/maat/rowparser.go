@@ -211,7 +211,7 @@ func (l *rowColumn) fit() {
 // matchAt is the units a match off units back can write from unit i on.
 func (l *rowColumn) matchAt(i, off int) int {
 	n := 0
-	for i+n < l.end && n < RowLongMost && l.same(i+n, off) {
+	for i+n < l.end && n < rowLongMost && l.same(i+n, off) {
 		n++
 	}
 	return n
@@ -230,7 +230,7 @@ func (c *rowParser) findMatches(l *rowColumn, from, to int) {
 				n = 0
 				continue
 			}
-			n = min(n+1, RowLongMost)
+			n = min(n+1, rowLongMost)
 			if off == c.ring {
 				l.skips[i] = int16(n)
 				continue
@@ -293,7 +293,7 @@ func (c *rowParser) ahead(l *rowColumn, off int, add int16) int {
 // and its constant.
 func (c *rowParser) addAt(l *rowColumn, i, off int) (n int, by int16) {
 	end := min(l.end, l.rows)
-	for ; i+n < end && n < RowLongMost; n++ {
+	for ; i+n < end && n < rowLongMost; n++ {
 		v, ok := c.changed(l, i+n, off)
 		if !ok || n > 0 && v != by {
 			return n, by
@@ -301,7 +301,7 @@ func (c *rowParser) addAt(l *rowColumn, i, off int) (n int, by int16) {
 		by = v
 	}
 	if n > 0 && i+n == l.rows {
-		n = min(n+c.ahead(l, off, by), RowLongMost)
+		n = min(n+c.ahead(l, off, by), rowLongMost)
 	}
 	return n, by
 }
@@ -325,7 +325,7 @@ func (c *rowParser) findAdds(l *rowColumn, from, to int) {
 			case i == l.rows-1:
 				n = 1 + c.ahead(l, off, v)
 			case v == by:
-				n = min(n+1, RowLongMost)
+				n = min(n+1, rowLongMost)
 			default:
 				n = 1
 			}
@@ -460,14 +460,14 @@ func (c *rowParser) tokensAt(l *rowColumn, p *rowPlan, q, fresh int) {
 // on, and the longest of a long form by where they end in a refill.
 func (c *rowParser) lengths(p *rowPlan, q, fresh int, k rowKind, m rowSource, from int) {
 	t, to := rowToken{kind: k, off: int32(m.off)}, int(m.n)
-	c.span(p, q, fresh, t, from, min(RowMatchMost, to), 0)
-	c.span(p, q, fresh, t, max(RowMatchMost, to-c.refill)+1, to, 1)
+	c.span(p, q, fresh, t, from, min(rowMatchMost, to), 0)
+	c.span(p, q, fresh, t, max(rowMatchMost, to-c.refill)+1, to, 1)
 }
 
 // literal tries a literal match, at every length from from on.
 func (c *rowParser) literal(p *rowPlan, q, fresh int, m rowSource, from int) {
 	c.span(p, q, fresh, rowToken{kind: rowLiteralMatch, off: int32(m.off)}, from+1,
-		min(RowMatchMost, int(m.n))+1, 0)
+		min(rowMatchMost, int(m.n))+1, 0)
 }
 
 // key is the 4 bytes of the column at a unit, for the index of the tokens.
@@ -573,7 +573,7 @@ func (c *rowParser) before(which int, key uint32) []int32 {
 // from first to end may end.
 func (c *rowParser) replay(l *rowColumn, first, end, at, q, fresh int, out []rowEnd) []rowEnd {
 	out = out[:0]
-	if at+4-int(c.tokens[first].at) > BackMost {
+	if at+4-int(c.tokens[first].at) > backMost {
 		return out
 	}
 	span, deep := 0, 0
@@ -586,7 +586,7 @@ func (c *rowParser) replay(l *rowColumn, first, end, at, q, fresh int, out []row
 	for which := first; which < end; which++ {
 		t := &c.tokens[which]
 		q, fresh := r.q, r.fresh
-		if span+int(t.size) > SpanMost || int(t.deep) >= c.depth || l.over(q, fresh) ||
+		if span+int(t.size) > spanMost || int(t.deep) >= c.depth || l.over(q, fresh) ||
 			!c.run(&r, which, false) {
 			break
 		}
@@ -718,7 +718,7 @@ func (c *rowParser) emit(l *rowColumn, t rowToken, q, next, deep int) {
 			c.put(2*n-1, back, int(t.add>>8), int(t.add))
 		}
 	case rowMatch, rowSkip:
-		if n <= RowMatchMost {
+		if n <= rowMatchMost {
 			c.put(256-2*n, back)
 		} else {
 			c.put(0x80, back, (65536-2*n)>>8, 65536-2*n)

@@ -47,7 +47,7 @@ func main() {
 	if *weight < 0 {
 		*weight = 0
 		if *v4 {
-			*weight = maat.JumpWeight
+			*weight = 128
 		}
 	}
 	out := flag.Arg(0)
@@ -97,10 +97,10 @@ func main() {
 			o.Loop = loop
 			o.Period, o.Cap = budget, 65535
 			if *fast || *v4 {
-				o.Near, o.Longest = maat.JumpNearMost(unit), maat.JumpMost
-				o.LongestRun = min(maat.JumpRunMost, maat.RunMostAt(unit))
+				o.Near, o.Longest = 254/unit, 63
+				o.LongestRun = min(127, 64*unit)
 				if *v4 {
-					o.LongestRun = maat.JumpRunMost
+					o.LongestRun = 127
 				}
 			}
 			if *weight > 0 {

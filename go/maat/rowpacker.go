@@ -11,15 +11,15 @@ import (
 // The most RowOptions.Extra, and the most cycles of a row in RowOptions.Busy.
 const (
 	RowExtraMost = 1000
-	RowBusyMost  = 1000000
+	rowBusyMost  = 1000000
 )
 
 // The weight, the depth, the tries and the passes of DefaultRowOptions.
 const (
-	RowWeight = 160 // cycles a byte
-	RowDepth  = 6
-	RowTries  = 64
-	RowPasses = 4
+	rowWeight = 160 // cycles a byte
+	rowDepth  = 6
+	rowTries  = 64
+	rowPasses = 4
 )
 
 // RowOptions is how the columns of a table are packed to a file of version 5
@@ -75,8 +75,8 @@ func (o *RowOptions) stride(ring int) int {
 // DefaultRowOptions is k = 1, a refill of 16 bytes and the ring length of the
 // least price, without a loop.
 func DefaultRowOptions() RowOptions {
-	return RowOptions{Unit: 1, Refill: 16, Loop: -1, Weight: RowWeight, Depth: RowDepth,
-		Tries: RowTries, Passes: RowPasses, Width: 1}
+	return RowOptions{Unit: 1, Refill: 16, Loop: -1, Weight: rowWeight, Depth: rowDepth,
+		Tries: rowTries, Passes: rowPasses, Width: 1}
 }
 
 // RowResult is a packed file and its figures: the ring, the refill and the
@@ -161,7 +161,7 @@ func checkRowOptions(columns [][]byte, o RowOptions) error {
 	case o.Ring != 0 && (o.Ring < 2*o.Refill || o.Ring > RowRingMost || o.Ring%o.Refill != 0):
 		return fmt.Errorf("a ring of %d bytes is not a multiple of %d, from %d to %d", o.Ring,
 			o.Refill, 2*o.Refill, RowRingMost)
-	case o.Loop < -1 || o.Loop >= PaddedLength(size, o.Unit) || (o.Loop >= 0 && o.Loop%o.Unit != 0):
+	case o.Loop < -1 || o.Loop >= paddedLength(size, o.Unit) || (o.Loop >= 0 && o.Loop%o.Unit != 0):
 		return fmt.Errorf("the loop point %d is not a unit of a column of %d bytes", o.Loop, size)
 	case o.Width != 1 && o.Width != 2 && o.Width != 4:
 		return fmt.Errorf("a row of %d bytes a column is not 1, 2 or 4", o.Width)
@@ -176,10 +176,10 @@ func checkRowOptions(columns [][]byte, o RowOptions) error {
 	case o.Busy != nil && len(o.Busy)*o.Width != size:
 		return fmt.Errorf("the cycles of %d rows are not those of a column of %d bytes",
 			len(o.Busy), size)
-	case o.Busy != nil && (slices.Min(o.Busy) < 0 || slices.Max(o.Busy) > RowBusyMost):
+	case o.Busy != nil && (slices.Min(o.Busy) < 0 || slices.Max(o.Busy) > rowBusyMost):
 		return fmt.Errorf("a row of %d to %d cycles is not in 0..%d", slices.Min(o.Busy),
-			slices.Max(o.Busy), RowBusyMost)
-	case o.Weight < 0 || o.Depth < 1 || o.Depth > RowDepthMost || o.Tries < 1 || o.Passes < 1:
+			slices.Max(o.Busy), rowBusyMost)
+	case o.Weight < 0 || o.Depth < 1 || o.Depth > rowDepthMost || o.Tries < 1 || o.Passes < 1:
 		return fmt.Errorf("a weight of %d, a depth of %d, %d tries and %d passes", o.Weight,
 			o.Depth, o.Tries, o.Passes)
 	}

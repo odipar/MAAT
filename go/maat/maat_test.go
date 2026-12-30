@@ -120,7 +120,7 @@ func TestTheExampleOfTheSpecification(t *testing.T) {
 			t.Fatalf("version %d opens %d calls at once (%v)", c.version, d.Deepest(), err)
 		}
 	}
-	if got := Frames(nested, 1); got != 1 {
+	if got := frames(nested, 1); got != 1 {
 		t.Fatalf("the example's frames are %d", got)
 	}
 	f := File{Unit: 1, Size: 14, Rewind: NoRewind, Reach: 256, Depth: 1,
@@ -151,7 +151,7 @@ func TestEveryInputReadsBackAtEveryD(t *testing.T) {
 					t.Fatalf("k=%d d=%d: a file of D = %d, a result of %d", unit, depth,
 						f.Depth, r.Depth)
 				}
-				if want := VersionOf(f.Depth); int(r.File[2]) != want {
+				if want := versionOf(f.Depth); int(r.File[2]) != want {
 					t.Fatalf("k=%d d=%d: version %d at D = %d", unit, depth, r.File[2], f.Depth)
 				}
 				out, err := Decode(f, 1)
@@ -176,7 +176,7 @@ func TestEveryInputReadsBack(t *testing.T) {
 	for _, input := range inputs() {
 		for _, unit := range []int{1, 2, 4} {
 			n := (len(input) + unit - 1) / unit
-			for _, reach := range []int{16, 64, ReachMost(unit)} {
+			for _, reach := range []int{16, 64, reachMost(unit)} {
 				for _, cap := range []int{0, 3} {
 					for _, loop := range []int{-1, 0, n / 2} {
 						o := DefaultOptions(unit)
@@ -223,16 +223,16 @@ func least(input []uint32, at, begun, unit, reach, period, cap int) int {
 		return 0
 	}
 	best := inf
-	for n1 := 1; n1 <= min(RunMostAt(unit), n-at); n1++ {
-		best = min(best, RunHead(unit)+n1*unit+least(input, at+n1, next(at+n1), unit, reach, period, cap))
+	for n1 := 1; n1 <= min(runMostAt(unit), n-at); n1++ {
+		best = min(best, runHead(unit)+n1*unit+least(input, at+n1, next(at+n1), unit, reach, period, cap))
 	}
 	for offset := 1; offset <= min(reach, at); offset++ {
-		for l := 0; at+l < n && l < MatchMost && input[at+l] == input[at+l-offset]; {
+		for l := 0; at+l < n && l < matchMost && input[at+l] == input[at+l-offset]; {
 			l++
 			cost := 4
-			if unit == 1 && offset == 1 && l <= RunMost {
+			if unit == 1 && offset == 1 && l <= shortRunMost {
 				cost = 1
-			} else if offset <= NearMost {
+			} else if offset <= nearMost {
 				cost = 2
 			}
 			best = min(best, cost+least(input, at+l, next(at+l), unit, reach, period, cap))
