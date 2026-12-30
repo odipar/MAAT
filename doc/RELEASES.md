@@ -33,9 +33,34 @@ A release is tagged `go/vX.Y.Z`, which also versions the Go module
 a tag with the directory in front of it. The number is the tools', not the
 format's: the tools write version 3, and 1 for a file whose spans do not
 contain a call, under `-f` version 4 ([SPEC.md](SPEC.md) 8), and under
-`-c` version 5 ([SPEC.md](SPEC.md) 9). A module is versioned from v0.
+`-c` version 5 ([SPEC.md](SPEC.md) 9).
+
+## Version 1.0
+
+Five projects have the number 1.0.0 together. A tune goes through them from
+text to sound, and MAAT packs its columns:
+
+| Project | Release | What it contains |
+|---|---|---|
+| [MAAT](https://github.com/odipar/MAAT) | [`go/v1.0.0`](https://github.com/odipar/MAAT/releases/tag/go/v1.0.0) | The packer, and its decoders for the 68000 |
+| [DTX](https://github.com/odipar/DTX) | [`v1.0.0`](https://github.com/odipar/DTX/releases/tag/v1.0.0) | The tables, and their readers for the 68000 |
+| [YMXS](https://github.com/odipar/YMXS) | [`v1.0.0`](https://github.com/odipar/YMXS/releases/tag/v1.0.0) | The tune as text, and the rules of its playback |
+| [YMXR](https://github.com/odipar/YMXR) | [`v1.0.0`](https://github.com/odipar/YMXR/releases/tag/v1.0.0) | The encoder, and the 68000 player |
+| [YMX](https://github.com/odipar/YMX) | [`v1.0.0`](https://github.com/odipar/YMX/releases/tag/v1.0.0) | The overview of the projects |
+
+The file format is complete in 1.0.0. Every later release 1.x unpacks the
+files that 1.0.0 writes, with the packers in the three languages and with the
+decoders in 68k/.
 
 ## Published
+
+### go/v1.0.0, 2026-12-30
+
+<https://github.com/odipar/MAAT/releases/tag/go/v1.0.0>, built from the
+commit tagged `go/v1.0.0`.
+
+The packers and the decoders in 68k/ are those of 0.5.9, and the files are the
+same. The number is that of the [five projects](#version-10).
 
 ### go/v0.5.9, 2026-12-30
 
